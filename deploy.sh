@@ -75,7 +75,7 @@ def git(*a): return subprocess.run(['git', '-C', root, *a], capture_output=True,
 sha = git('rev-parse', 'HEAD')
 version = {'sha': sha or None, 'committed_at': git('log', '-1', '--format=%cI') or None, 'dirty': bool(git('status', '--porcelain'))} if sha else {'sha': None}
 with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
-    for top in ('app.py', 'requirements.txt', 'shelfscan', 'templates', 'data', 'tools'):
+    for top in ('app.py', 'requirements.txt', 'shelfscan', 'templates', 'pages', 'data', 'tools'):
         p = os.path.join(root, top)
         if not os.path.exists(p): continue
         files = [p] if os.path.isfile(p) else [os.path.join(d, f) for d, _, fs in os.walk(p) if '__pycache__' not in d for f in fs]

@@ -39,6 +39,8 @@ The worker copies a capture's photos into a temporary folder on the app's disk, 
 7. **Output:** the results page, plus `results.json` under the run in the store (linked from the page). The photo has numbered red boxes for pulls, blue for leads, and amber "?" boxes for spines where neither a title nor an author could be read; the page counts the spines read and unreadable, per photo and per shelf. The JSON includes every spine as read, so `tests/replay.py` can re-run new rules on old scans for free.
 8. **Feedback:** each pull has "Worth it" and "Not worth it" buttons, and each book in the "not pulled" list has "Should pull". The marks are saved with the capture, a mark can be cleared to leave the book unanswered, and `/marks.json` lists them all; `/eval` scores runs against them, for tuning the rules.
 
+**How a book is judged** (`/walkthrough`, linked from the scan page, behind the sign-in): a static page that walks one book of a stored run through each paid Claude step (with its cost and whether it covered the whole photo, a crop, a sheet or the book) and each check that can drop it, with the shelf photo, the B-numbered boxes and why the book got its outcome. It's one self-contained file, `pages/walkthrough.html`, built outside this repo from a read-only snapshot of 8 runs on 6 captures (from 29 October to 11 November 2026) plus made-up edge cases; new runs don't appear on it, and the steps are those of code `ffa0371`. `tests/walkthrough_check.py` checks it is served.
+
 Photos in one capture are read in parallel. If the app restarts in the middle of a run, the run starts again, and the crops already read cost nothing the second time.
 
 Saved responses are cached by a hash of the image and prompt, so running the same photo again costs nothing.

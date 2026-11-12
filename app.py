@@ -161,6 +161,13 @@ def index(credit_error=None, error=None):
 
 
 
+@app.route('/walkthrough')
+def walkthrough():
+    """A static page that walks one book of a stored run through each paid step and each check that can drop it. Its runs and
+    photos are a snapshot embedded in pages/walkthrough.html, not read from the store, so new runs don't appear on it."""
+    return stream(open(os.path.join(app.root_path, 'pages', 'walkthrough.html'), 'rb').read(), 'walkthrough.html', max_age=3600)
+
+
 @app.route('/credit', methods=['POST'])
 def set_credit():
     """Records the Anthropic balance shown in the Console; spending from then on is subtracted from it."""
