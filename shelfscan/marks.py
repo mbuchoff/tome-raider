@@ -97,11 +97,12 @@ def for_run(store, cid, results, marks=None):
     return out
 
 
-def set_mark(store, cid, run_id, key, verdict, results, now=None, note=KEEP):
+def set_mark(store, cid, run_id, key, verdict, results, now=None, note=KEEP, tags=KEEP):
     """Sets the verdict on the book with this key in this run's results ('' or None clears it: unanswered; KEEP leaves it),
     and its optional note (KEEP leaves it; '' removes it). A book with a note but no verdict keeps a mark that only holds
-    the note; it counts as unanswered. Raises ValueError for an unknown verdict and KeyError for a key the run doesn't
-    have. Returns dict(verdict, note, id, marked)."""
+    the note; it counts as unanswered. tags are optional what-went-wrong tags (a list of short strings; KEEP leaves them,
+    [] removes them); a mark holding only tags is kept like one holding only a note. Raises ValueError for an unknown
+    verdict and KeyError for a key the run doesn't have. Returns dict(verdict, note, tags, id, marked)."""
     if verdict is not KEEP:
         verdict = verdict or ''
         if verdict and verdict not in VERDICTS: raise ValueError(verdict)
@@ -114,22 +115,34 @@ def set_mark(store, cid, run_id, key, verdict, results, now=None, note=KEEP):
         cur = marks.get(mid) or {}
         v = cur.get('verdict', '') if verdict is KEEP else verdict
         n = cur.get('note', '') if note is KEEP else str(note or '').strip()[:500]
-        if v or n:
+        t = list(cur.get('tags') or []) if tags is KEEP else list(dict.fromkeys(str(x) for x in (tags or [])))[:12]
+        if v or n or t:
             mid = mid or secrets.token_hex(6)
             marks[mid] = {'verdict': v, 'note': n, 'label': item.get('label') or (b.get('title') or ''), 'category': item.get('category', ''),
-                          'value': (item.get('assessment') or {}).get('value'), 'run_id': run_id,
+                          'value': (item.get('assessment') or {}).get('value'), 'run_id': run_id, **({'tags': t} if t else {}),
                           'at': (now or datetime.datetime.now(datetime.timezone.utc)).isoformat(timespec='seconds'),
                           'book': {'photo': target['photo'], 'shelf': b['shelf'], 'x0': b['x0'], 'x1': b['x1'], 'y0': b.get('y0'),
                                    'y1': b.get('y1'), 'title': b.get('title') or '', 'author': b.get('author') or ''}}
         elif mid: del marks[mid]
-        else: return dict(verdict='', note='', id=None, marked=sum(1 for m in marks.values() if m.get('verdict')))
+        else: return dict(verdict='', note='', tags=[], id=None, marked=sum(1 for m in marks.values() if m.get('verdict')))
         try:
             if etag is None: store.put_json(repo.marks_key(cid), marks, if_none_match=True)
             else: store.put_json(repo.marks_key(cid), marks, if_match=etag)
         except Conflict: continue
         index.update_entry(store, cid)
-        return dict(verdict=v, note=n, id=mid if (v or n) else None, marked=sum(1 for m in marks.values() if m.get('verdict')))
+        return dict(verdict=v, note=n, tags=t, id=mid if (v or n or t) else None, marked=sum(1 for m in marks.values() if m.get('verdict')))
     raise Conflict(repo.marks_key(cid))
+
+
+def placed(store, cid, results):
+    """What a page needs to show and set this capture's marks on one run: dict(books={key: [x0, x1, y0, y1]} for every book
+    the run has (the box a mark set on that key is stored with; two stacked books can share a key, and only this one can
+    be marked), marks=[mark with its 'id' and the 'key' of the book it matches]). Unlike for_run, a mark on another copy of
+    a title stays on that copy."""
+    ms, _ = load(store, cid)
+    bs = books(results)
+    return dict(books={b['key']: [b['book']['x0'], b['book']['x1'], b['book'].get('y0'), b['book'].get('y1')] for b in bs},
+                marks=[dict(ms[mid], id=mid, key=k) for mid, k in match(ms, bs).items()])
 
 
 def capture_ids(store):

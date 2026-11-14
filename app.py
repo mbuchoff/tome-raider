@@ -163,17 +163,17 @@ def index(credit_error=None, error=None):
 
 @app.route('/walkthrough')
 def walkthrough():
-    """A static page that walks one book of a stored run through each paid step and each check that can drop it. Its runs and
-    photos are a snapshot embedded in pages/walkthrough.html, not read from the store, so new runs don't appear on it."""
-    return stream(open(os.path.join(app.root_path, 'pages', 'walkthrough.html'), 'rb').read(), 'walkthrough.html', max_age=3600)
+    """A static page that walks one book of a stored run through each paid step and each check that can drop it, and lets
+    you mark each book "should pull" / "should not pull", with tags and a note. Its runs and photos are a snapshot embedded
+    in pages/walkthrough-marks.html (27 runs as of 13 Nov 2026), so new runs don't appear on it; the marks are live: the page
+    reads them from /marks/placed.json and saves them with POST /captures/<cid>/marks, into each capture's marks.json."""
+    return stream(open(os.path.join(app.root_path, 'pages', 'walkthrough-marks.html'), 'rb').read(), 'walkthrough-marks.html', max_age=3600)
 
 
 @app.route('/walkthrough/marks')
 def walkthrough_marks():
-    """The walkthrough with a way to mark each book "should pull" / "should not pull", with tags and a note. It is a static
-    snapshot too (pages/walkthrough-marks.html: 27 runs and the marks.json marks on them as of 13 Nov 2026); edits are kept
-    in the browser and downloaded as JSON or CSV, not written to the store."""
-    return stream(open(os.path.join(app.root_path, 'pages', 'walkthrough-marks.html'), 'rb').read(), 'walkthrough-marks.html', max_age=3600)
+    """Its old address."""
+    return redirect('/walkthrough' + ('?' + request.query_string.decode() if request.query_string else ''))
 
 
 @app.route('/credit', methods=['POST'])
