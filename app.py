@@ -168,6 +168,14 @@ def walkthrough():
     return stream(open(os.path.join(app.root_path, 'pages', 'walkthrough.html'), 'rb').read(), 'walkthrough.html', max_age=3600)
 
 
+@app.route('/walkthrough/marks')
+def walkthrough_marks():
+    """The walkthrough with a way to mark each book "should pull" / "should not pull", with tags and a note. It is a static
+    snapshot too (pages/walkthrough-marks.html: 27 runs and the marks.json marks on them as of 13 Nov 2026); edits are kept
+    in the browser and downloaded as JSON or CSV, not written to the store."""
+    return stream(open(os.path.join(app.root_path, 'pages', 'walkthrough-marks.html'), 'rb').read(), 'walkthrough-marks.html', max_age=3600)
+
+
 @app.route('/credit', methods=['POST'])
 def set_credit():
     """Records the Anthropic balance shown in the Console; spending from then on is subtracted from it."""
