@@ -71,7 +71,7 @@ r = marks.set_mark(store, CID, RUN_A, key_a(p0), 'not', run_a)
 check('change to not keeps the mark', (r['verdict'], r['id'], r['marked']), ('not', mid, 1))
 check('should on a not-pulled book', marks.set_mark(store, CID, RUN_A, key_a(np_book), 'should', run_a)['marked'], 2)
 marks.set_mark(store, CID, RUN_A, key_a(p1), 'worth', run_a)
-check('clear (unanswer)', marks.set_mark(store, CID, RUN_A, key_a(p1), '', run_a), {'verdict': '', 'note': '', 'id': None, 'marked': 2})
+check('clear (unanswer)', marks.set_mark(store, CID, RUN_A, key_a(p1), '', run_a), {'verdict': '', 'note': '', 'tags': [], 'id': None, 'marked': 2})
 # notes: a note alone keeps a mark that counts as unanswered; a verdict set later keeps the note; clearing the verdict keeps it
 r = marks.set_mark(store, CID, RUN_A, key_a(p1), marks.KEEP, run_a, note=' first edition? check the jacket ')
 check('note on an unanswered book', (r['verdict'], r['note'], r['marked']), ('', 'first edition? check the jacket', 2))
@@ -153,6 +153,25 @@ check('POST with no verdict clears it, and the mark set on run A with it', (r.st
 check('bad verdict', post({'run_id': RUN_B, 'key': key_b(q0_first), 'verdict': 'maybe'}).status_code, 400)
 check('unknown book', post({'run_id': RUN_B, 'key': '1:9:1', 'verdict': 'worth'}).status_code, 404)
 check('unknown run', post({'run_id': 'nope', 'key': key_b(q0_first), 'verdict': 'worth'}).status_code, 404)
+# tags, the walkthrough's place check and /marks/placed.json
+kt = key_b(qb['pulls'][2]['book'])
+r = post({'run_id': RUN_B, 'key': kt, 'verdict': 'not', 'tags': ['edition', 'value'], 'note': 'book club'})
+check('POST stores tags with the mark', (r.status_code, r.get_json()['tags'], r.get_json()['verdict']), (200, ['edition', 'value'], 'not'))
+r = post({'run_id': RUN_B, 'key': kt, 'note': 'book club copy'})
+check('leaving tags out keeps them', r.get_json()['tags'], ['edition', 'value'])
+check('bad tags', [post({'run_id': RUN_B, 'key': kt, 'tags': t}).status_code for t in ('edition', ['<b>'], ['x'] * 13, [1])], [400] * 4)
+bt = qb['pulls'][2]['book']
+check('POST with the book\'s own box is accepted', post({'run_id': RUN_B, 'key': kt, 'box': [bt['x0'], bt['x1'], bt.get('y0'), bt.get('y1')]}).status_code, 200)
+check('POST with another box at that key is refused (a stacked book sharing its place)', post({'run_id': RUN_B, 'key': kt, 'box': [bt['x0'], bt['x1'] + 1, 0, 1]}).status_code, 409)
+r = post({'run_id': RUN_B, 'key': kt, 'verdict': '', 'note': '', 'tags': ['other']})
+check('a mark holding only tags is kept', (r.get_json()['verdict'], r.get_json()['tags'], r.get_json()['id'] is not None), ('', ['other'], True))
+pl = web.get(f'/marks/placed.json?run={CID}/{RUN_B}&run={CID}/20990101T000000Z-none').get_json()['runs']
+mine = [m for m in pl[RUN_B]['marks'] if m['key'] == kt]
+check('/marks/placed.json places the mark on its book, with its tags, and leaves out unknown runs',
+      (list(pl), len(mine), mine and mine[0]['tags'], pl[RUN_B]['books'][kt]), ([RUN_B], 1, ['other'], [bt['x0'], bt['x1'], bt.get('y0'), bt.get('y1')]))
+check('/marks/placed.json rejects a bad run', web.get('/marks/placed.json?run=../x').status_code, 400)
+r = post({'run_id': RUN_B, 'key': kt, 'verdict': '', 'note': '', 'tags': []})
+check('clearing verdict, note and tags removes the mark', (r.get_json()['id'], len([m for m in web.get(f'/marks/placed.json?run={CID}/{RUN_B}').get_json()['runs'][RUN_B]['marks'] if m['key'] == kt])), (None, 0))
 check('/marks.json and /feedback.json', (len(web.get('/marks.json').get_json()['marks']), web.get('/feedback.json').status_code), (len(after) - 1, 200))
 r = web.get('/eval')
 check('/eval renders', (r.status_code, b'Runs against marks' in r.data, b'Re-run every marked capture' in r.data), (200, True, True))
