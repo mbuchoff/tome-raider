@@ -1,7 +1,9 @@
-"""Checks the route walkthrough page: signed in it's served as the static file, signed out it's sent to sign in, and the
-scan page links to it. Offline, no Claude calls.
+"""Checks the walkthrough page: signed in it's pages/walkthrough/walk.html with its scripts inlined, signed out it's sent
+to sign in, it answers 503 when its private data isn't deployed, and the scan page links to it. Offline, no Claude calls.
+The real data (pages/walkthrough/data/*-real.js) is built outside the repository; without it the served-page checks
+check the 503 instead.
 usage: python tests/walkthrough_check.py"""
-import os, sys, tempfile
+import os, re, shutil, sys, tempfile
 os.environ.update(SHELFSCAN_HOME=tempfile.mkdtemp(), SHELFSCAN_PASSCODE='x', SHELFSCAN_INSECURE_COOKIE='1', ANTHROPIC_API_KEY='unused')
 for k in ('AZURE_STORAGE_CONNECTION_STRING', 'ANTHROPIC_ADMIN_KEY'): os.environ.pop(k, None)
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
@@ -17,17 +19,52 @@ def check(name, ok, detail=''):
     failed |= not ok
 
 
+WALK = os.path.join(ROOT, 'pages', 'walkthrough')
+template = open(os.path.join(WALK, 'walk.html'), encoding='utf-8').read()
+srcs = re.findall(r'<script src="([^"]+)"></script>', template)
+check('the template loads the page code, the made-up runs and the three real-data files',
+      set(srcs) == {'data/model.js', 'data/runs-fake.js', *web.WALKTHROUGH_DATA}, srcs)
+
 c = web.app.test_client()
 r = c.get('/walkthrough')
 check('signed out, the walkthrough sends you to sign in', r.status_code == 302 and '/login' in r.headers.get('Location', ''), r.status_code)
 
 c.post('/login', data={'passcode': 'x'})
 r = c.get('/walkthrough?data=real')
-page = open(os.path.join(ROOT, 'pages', 'walkthrough-marks.html'), 'rb').read()
-check('signed in, the walkthrough is the marks page byte for byte', r.status_code == 200 and r.data == page, r.status_code)
-check('it is served as HTML', r.mimetype == 'text/html', r.mimetype)
-check('it is not cached by shared caches', 'private' in r.headers.get('Cache-Control', ''), r.headers.get('Cache-Control'))
-check('it saves marks to the app', b"fetchJSON('/marks/placed.json?" in page and b'/captures/${encodeURIComponent(run.capture)}/marks' in page)
+if all(os.path.isfile(os.path.join(WALK, f)) for f in web.WALKTHROUGH_DATA):
+    page = r.data.decode('utf-8')
+    check('signed in, the walkthrough is served', r.status_code == 200, r.status_code)
+    check('it is served as HTML', r.mimetype == 'text/html', r.mimetype)
+    check('it is not cached by shared caches', 'private' in r.headers.get('Cache-Control', ''), r.headers.get('Cache-Control'))
+    check('every script is inlined', '<script src=' not in page and page.startswith(template[:template.index('<script src=')]))
+    check('each script file is in the page, its "</script" escaped',
+          all(re.sub(r'</(script)', r'<\\/\1', open(os.path.join(WALK, s), encoding='utf-8').read(), flags=re.I) in page for s in srcs))
+    check('it saves marks to the app', "fetchJSON('/marks/placed.json?" in page and '/captures/${encodeURIComponent(run.capture)}/marks' in page)
+    check("its runs are decided by today's rules", '"rules":"' in page and 'out0' in page)
+else:
+    print('(the real data is not here: checking the 503 instead)')
+    check('without its real data the walkthrough answers 503', r.status_code == 503, r.status_code)
+
+# a deploy without the private data: a plain 503, not a page with no runs
+tmp = tempfile.mkdtemp()
+os.makedirs(os.path.join(tmp, 'data'))
+shutil.copy(os.path.join(WALK, 'walk.html'), tmp)
+for s in ('data/model.js', 'data/runs-fake.js'): shutil.copy(os.path.join(WALK, s), os.path.join(tmp, s))
+web.app.config['WALKTHROUGH_DIR'] = tmp
+r = c.get('/walkthrough')
+check('a missing real-data file gives 503 with a plain message', r.status_code == 503 and r.mimetype == 'text/plain' and b'built outside' in r.data, (r.status_code, r.data[:80]))
+check('that answer is not cached', r.headers.get('Cache-Control') == 'no-store', r.headers.get('Cache-Control'))
+for i, s in enumerate(web.WALKTHROUGH_DATA): open(os.path.join(tmp, s), 'w').write(f'window.X{i} = "</script><b>x</b> </ScRiPt><i>y</i> </SCRIPT >";\n')
+r = c.get('/walkthrough')
+check('with the data the page is assembled, and "</script" in data is escaped in any case', r.status_code == 200
+      and b'window.X0 = "<\\/script><b>x</b> <\\/ScRiPt><i>y</i> <\\/SCRIPT >"' in r.data and not re.search(rb'</script[^>]*>\s*<[bi]>', r.data, re.I), r.status_code)
+bad = tempfile.mkdtemp(); shutil.copytree(tmp, bad, dirs_exist_ok=True)
+open(os.path.join(bad, 'walk.html'), 'w').write('<script src="../outside.js"></script>')
+try: web.walkthrough_page(bad); refused = False
+except ValueError: refused = True
+check('a script outside the walkthrough folder is refused', refused)
+web.app.config.pop('WALKTHROUGH_DIR')
+
 check('the scan page links to it', b'href="/walkthrough"' in c.get('/').data)
 check('the scan page no longer links to the old marks address', b'href="/walkthrough/marks"' not in c.get('/').data)
 r = c.get('/walkthrough/marks?data=fake')

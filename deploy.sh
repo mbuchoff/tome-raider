@@ -18,6 +18,14 @@ LOCATION=centralus             # this subscription has no Free (F1) App Service 
 : "${AZURE_CONFIG_DIR:?set AZURE_CONFIG_DIR to an isolated az profile folder, so a work login is never used}"
 export AZURE_CONFIG_DIR
 
+# the walkthrough's real data is gitignored and built outside the repository (see README.md); a deploy without it serves a
+# 503 at /walkthrough, so stop before touching Azure unless that is meant (WALKTHROUGH_DATA=skip)
+if [ "${1:-}" != "--settings-only" ] && [ "${WALKTHROUGH_DATA:-}" != "skip" ]; then
+  for f in runs-real photos-real marks-real; do
+    [ -s "$HERE/pages/walkthrough/data/$f.js" ] || { echo "pages/walkthrough/data/$f.js is missing: the walkthrough's data is built outside the repository (see README.md). Set WALKTHROUGH_DATA=skip to deploy without it." >&2; exit 1; }
+  done
+fi
+
 set -a; . "$NORRIS/azure.md"; set +a
 case "$AZURE_TENANT_ID" in 5d70cd3b*) echo "refusing: that is the ParcelShield tenant" >&2; exit 1;; esac
 az login --service-principal -u "$AZURE_CLIENT_ID" -p "$AZURE_CLIENT_SECRET" --tenant "$AZURE_TENANT_ID" -o none

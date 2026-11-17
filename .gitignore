@@ -12,3 +12,8 @@ version.json
 # the shop's sales spreadsheets live in the private storage container (reference/), not in the repository
 data/*.xlsx
 data/*.csv
+
+# the walkthrough's real data (sales-derived values, shelf photos, the SME's marks) is built outside the repository and
+# deployed from the working tree; only the page code and its made-up data are committed
+pages/walkthrough/data/*-real.js
+pages/walkthrough-marks.html

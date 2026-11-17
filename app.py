@@ -14,7 +14,7 @@ Settings (environment variables):
   SHELFSCAN_PHOTO_CAP    Claude spending cap per photo in $ (default 2.00); a run's cap is this times its photos
   SHELFSCAN_DAILY_CAP    Claude spending cap per UTC day in $ (default 10.00)
   SHELFSCAN_PRICE_FILES  comma-separated price files, if not the ones in data/"""
-import datetime, hmac, mimetypes, os, queue, secrets, shutil, threading, time
+import datetime, hmac, mimetypes, os, queue, re, secrets, shutil, threading, time
 from flask import Flask, Response, abort, redirect, render_template, request, session, url_for
 from werkzeug.utils import secure_filename
 from shelfscan import anthologies_web, credit, images, marks, marks_web, pipeline, repo, version
@@ -161,13 +161,40 @@ def index(credit_error=None, error=None):
 
 
 
+WALKTHROUGH_DATA = ('data/runs-real.js', 'data/photos-real.js', 'data/marks-real.js')     # private: gitignored, deployed
+SCRIPT_SRC = re.compile(r'<script src="([^"]+)"></script>')
+CLOSE_SCRIPT = re.compile(r'</(script)', re.I)       # inside an inlined script it would end the element: any case
+_walkthrough = {}
+
+
+def walkthrough_page(folder):
+    """The walkthrough as one page: folder/walk.html with each <script src> inlined (as the build's build_page.py does),
+    built once per folder; None when one of its private data files is missing."""
+    if folder not in _walkthrough:
+        if not all(os.path.isfile(os.path.join(folder, f)) for f in WALKTHROUGH_DATA): return None
+        root = os.path.realpath(folder)
+        def script(m):
+            path = os.path.realpath(os.path.join(root, m.group(1)))
+            if not path.startswith(root + os.sep): raise ValueError(f'script outside the walkthrough folder: {m.group(1)}')
+            return '<script>\n' + CLOSE_SCRIPT.sub(r'<\\/\1', open(path, encoding='utf-8').read()) + '\n</script>'
+        page = open(os.path.join(root, 'walk.html'), encoding='utf-8').read()
+        _walkthrough[folder] = SCRIPT_SRC.sub(script, page).encode('utf-8')
+    return _walkthrough[folder]
+
+
 @app.route('/walkthrough')
 def walkthrough():
     """A static page that walks one book of a stored run through each paid step and each check that can drop it, and lets
-    you mark each book "should pull" / "should not pull", with tags and a note. Its runs and photos are a snapshot embedded
-    in pages/walkthrough-marks.html (27 runs as of 13 Nov 2026), so new runs don't appear on it; the marks are live: the page
-    reads them from /marks/placed.json and saves them with POST /captures/<cid>/marks, into each capture's marks.json."""
-    return stream(open(os.path.join(app.root_path, 'pages', 'walkthrough-marks.html'), 'rb').read(), 'walkthrough-marks.html', max_age=3600)
+    you mark each book "should pull" / "should not pull", with tags and a note. Its runs and photos are a snapshot (27 runs
+    as of 13 Nov 2026, so new runs don't appear on it) whose decisions are today's rules re-applied to each run's stored
+    readings, with the run's own decision shown as "at the time". The page code is pages/walkthrough/; its real data
+    (pages/walkthrough/data/*-real.js) is built outside the repository and deployed from the working tree. The marks are
+    live: the page reads them from /marks/placed.json and saves them with POST /captures/<cid>/marks, into marks.json."""
+    page = walkthrough_page(app.config.get('WALKTHROUGH_DIR') or os.path.join(app.root_path, 'pages', 'walkthrough'))
+    if page is None:
+        return Response("The walkthrough's data isn't part of this deploy: pages/walkthrough/data/*-real.js are built outside "
+                        "the repository (see README.md).\n", status=503, mimetype='text/plain', headers={'Cache-Control': 'no-store'})
+    return stream(page, 'walkthrough.html', max_age=3600)
 
 
 @app.route('/walkthrough/marks')
