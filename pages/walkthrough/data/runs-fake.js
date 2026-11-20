@@ -109,6 +109,20 @@ window.TR3_FAKE = (() => {
   set(wasSkip, { out: O.pull, stop: -1, reason: '', n: 90, value: 120, basis: 'sales of this title by this author', why: '3 sales of this title by this author, median $120', guess: 0 });
   const run5 = Object.assign({}, run3, { id: 'fake-20261106T090000Z-replayed', capture: 'fake-replayed', created: '2026-11-06T09:00:00+00:00', status: 'done', error: null,
     missing: [], fields: F5, rows: r5, rules: 'ffa0371', changed: 2 });
+  // ---- run 6: run 5 with a new run (newrun_data.py): the binding close-up turned two skipped spines into hardcovers, one now a pull and one a
+  // lead, left one a paperback and got no answer for one; every other book decides as in the old run. The two that change
+  // are books the fake marks cover, so the SME's verdicts give a +1 and a -1.
+  const NK = ['out', 'stop', 'reason', 'n', 'value', 'basis', 'why', 'guess', 'copy', 'label', 'mask'];
+  const skips = r5.map((r, i) => i).filter(i => r5[i][at('out')] === O.skip && r5[i][at('label')] && r5[i] !== wasPull && r5[i] !== wasSkip);
+  const marked = [1, 4, 7, 10, 13, 16], [hA, hB] = skips.filter(i => marked.includes(i)), [pC, uD] = skips.filter(i => i !== hA && i !== hB);
+  const nrow = (i, o) => NK.map(k => k in o ? o[k] : r5[i][at(k)]);
+  const run6 = Object.assign({}, run5, { id: 'fake-20261106T100000Z-newrun', capture: 'fake-newrun', created: '2026-11-06T10:00:00+00:00' });
+  run6.next = { fields: NK, asked: 4, changed: 2, spent: 0.031, rows: {
+      [hA]: nrow(hA, { out: O.pull, stop: -1, reason: '', n: 91, value: 240, basis: 'sales of this title', why: '2 sales of this title by this author, median $240', guess: 0, mask: B.feet | B.dates | B.notes | B.firsts }),
+      [hB]: nrow(hB, { out: O.lead, stop: -1, reason: '', n: 92, value: null, basis: '', why: 'frequent author in the sales', guess: 0, mask: B.feet | B.dates | B.notes }) },
+    binding: { [hA]: ['hardcover', 'no', 'board edges proud of the pages, printed boards'], [hB]: ['hardcover', 'yes', 'a jacket over the boards'],
+      [pC]: ['paperback', 'no', 'creased card cover'], [uD]: ['', '', ''] },
+    photos: { 0: { asked: 4, hardcovers: 2, calls: 6, spent: 0.031 } } };
 
-  return { source: 'generated fake runs (edge cases)', runs: [run1, run2, run2b, run3, run4, run5], fields: FIELDS };
+  return { source: 'generated fake runs (edge cases)', runs: [run1, run2, run2b, run3, run4, run5, run6], fields: FIELDS };
 })();
