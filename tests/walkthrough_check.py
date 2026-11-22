@@ -76,4 +76,32 @@ r = c2.get('/walkthrough/marks')
 check('signed out, the old marks address sends you to sign in', r.status_code == 302 and '/login' in r.headers.get('Location', ''), r.status_code)
 r = c2.get('/marks/placed.json?run=abc123/20260101T000000Z-abcd')
 check('signed out, /marks/placed.json sends you to sign in', r.status_code == 302 and '/login' in r.headers.get('Location', ''), r.status_code)
+
+# starred runs: one shared set in the store, set only on stored runs
+from shelfscan import repo, stars
+RID, CID = '20260101T000000Z-abcd', 'abc123'
+for name, r in (('GET', c2.get('/walkthrough/stars.json')), ('POST', c2.post('/walkthrough/stars', json={'capture': CID, 'run_id': RID, 'starred': True}))):
+    check(f'signed out, {name} of the stars sends you to sign in', r.status_code == 302 and '/login' in r.headers.get('Location', ''), r.status_code)
+check('before any star, the stars are empty', c.get('/walkthrough/stars.json').get_json() == {'stars': {}})
+check('a run that is not stored cannot be starred', c.post('/walkthrough/stars', json={'capture': CID, 'run_id': RID, 'starred': True}).status_code == 404)
+web.store.put_json(repo.run_key(CID, RID), {'id': RID, 'status': 'done'})
+for bad in ({'capture': CID, 'run_id': RID}, {'capture': CID, 'run_id': RID, 'starred': 'yes'}, {'capture': 'a/b', 'run_id': RID, 'starred': True},
+            {'capture': CID, 'run_id': '../x', 'starred': True}):
+    check(f'a bad request is refused: {bad}', c.post('/walkthrough/stars', json=bad).status_code == 400)
+check('a form post (not JSON) is refused', c.post('/walkthrough/stars', data={'capture': CID, 'run_id': RID, 'starred': 'true'}).status_code == 400)
+r = c.post('/walkthrough/stars', json={'capture': CID, 'run_id': RID, 'starred': True})
+check('a stored run is starred', r.status_code == 200 and r.get_json()['ok'] and list(r.get_json()['stars']) == [RID], r.data[:120])
+check('the star is kept in the store with its capture and time', web.store.get_json(repo.STARS_KEY)[0][RID]['capture'] == CID and web.store.get_json(repo.STARS_KEY)[0][RID]['at'])
+c3 = web.app.test_client(); c3.post('/login', data={'passcode': 'x'})
+check('another signed-in browser sees the same star', list(c3.get('/walkthrough/stars.json').get_json()['stars']) == [RID])
+at = web.store.get_json(repo.STARS_KEY)[0][RID]['at']
+check('starring it again changes nothing', c.post('/walkthrough/stars', json={'capture': CID, 'run_id': RID, 'starred': True}).get_json()['stars'][RID]['at'] == at)
+r = c3.post('/walkthrough/stars', json={'capture': CID, 'run_id': RID, 'starred': False})
+check('unstarred from the other browser, it is gone for both', r.get_json()['stars'] == {} and c.get('/walkthrough/stars.json').get_json() == {'stars': {}})
+check('unstarring a run that has no star is fine', c.post('/walkthrough/stars', json={'capture': CID, 'run_id': '20260101T000000Z-ffff', 'starred': False}).get_json() == {'ok': True, 'stars': {}})
+full = {f'20260101T0000{i:02d}Z-{i:04x}': {'capture': CID, 'at': '2026-01-01T00:00:00+00:00'} for i in range(stars.MOST)}
+web.store.put_json(repo.STARS_KEY, full)
+r = c.post('/walkthrough/stars', json={'capture': CID, 'run_id': RID, 'starred': True})
+check(f'at most {stars.MOST} stars', r.status_code == 400 and 'at most' in r.get_json()['error'], r.data[:120])
+web.store.delete(repo.STARS_KEY)
 sys.exit(1 if failed else 0)

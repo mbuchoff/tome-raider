@@ -12,6 +12,7 @@ def results_key(cid, rid): return f'captures/{cid}/runs/{rid}/results.json'
 def run_file_key(cid, rid, name): return f'captures/{cid}/runs/{rid}/files/{name}'
 INDEX_KEY = 'captures/index.json'
 ALIASES_KEY = 'captures/aliases.json'           # {merged capture id -> the capture it was merged into}
+STARS_KEY = 'walkthrough/stars.json'           # the walkthrough's starred runs: {run id -> {capture, at}}
 SETTINGS = ('category', 'overrides', 'publishers', 'minimum', 'note', 'second_read')
 
 
