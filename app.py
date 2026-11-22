@@ -189,7 +189,8 @@ def walkthrough():
     as of 13 Nov 2026, so new runs don't appear on it) whose decisions are today's rules re-applied to each run's stored
     readings, with the run's own decision shown as "at the time". The page code is pages/walkthrough/; its real data
     (pages/walkthrough/data/*-real.js) is built outside the repository and deployed from the working tree. The marks are
-    live: the page reads them from /marks/placed.json and saves them with POST /captures/<cid>/marks, into marks.json."""
+    live: the page reads them from /marks/placed.json and saves them with POST /captures/<cid>/marks, into marks.json. Its
+    starred runs are shared too: /walkthrough/stars.json and POST /walkthrough/stars (shelfscan/stars.py)."""
     page = walkthrough_page(app.config.get('WALKTHROUGH_DIR') or os.path.join(app.root_path, 'pages', 'walkthrough'))
     if page is None:
         return Response("The walkthrough's data isn't part of this deploy: pages/walkthrough/data/*-real.js are built outside "

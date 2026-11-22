@@ -1,10 +1,11 @@
 """Routes for marks and scoring (see DESIGN.md), as a Flask blueprint the app registers: POST /captures/<cid>/marks sets
 or clears a mark, /marks.json lists them, /marks/placed.json places them on given runs' books (for the walkthrough page), /eval scores runs against them and re-runs the marked captures.
+The walkthrough's starred runs are here too: /walkthrough/stars.json lists them and POST /walkthrough/stars sets one.
 
 The app sets app.config['STORE'] (the store) and app.config['START_RUN'] = function(cid) -> run id."""
 import re
 from flask import Blueprint, abort, current_app, redirect, render_template, request, url_for
-from . import evaluate, marks, repo
+from . import evaluate, marks, repo, stars
 from .store import Conflict, NotFound, open_store
 
 bp = Blueprint('marks', __name__)
@@ -57,6 +58,25 @@ def placed_marks():
         except NotFound: continue
         out[rid] = dict(capture=cid, **marks.placed(store(), cid, results))
     return {'runs': out}
+
+
+@bp.route('/walkthrough/stars.json')
+def walkthrough_stars():
+    """{stars: {run id: {capture, at}}}: the walkthrough's starred runs, one set shared by everyone signed in."""
+    return {'stars': stars.load(store())[0]}
+
+
+@bp.route('/walkthrough/stars', methods=['POST'])
+def star_run():
+    """JSON {capture, run_id, starred}: stars (starred true) or unstars (false) a stored run. Answers {ok, stars}."""
+    data = request.get_json(silent=True) or {}
+    cid, run_id, starred = str(data.get('capture') or ''), str(data.get('run_id') or ''), data.get('starred')
+    if not cid.isalnum() or not RUN_ID.match(run_id) or not isinstance(starred, bool): abort(400)
+    if starred and not store().exists(repo.run_key(cid, run_id)): abort(404)
+    try: s = stars.set_star(store(), cid, run_id, starred)
+    except ValueError as e: return {'ok': False, 'error': str(e)}, 400
+    except Conflict: abort(409)
+    return {'ok': True, 'stars': s}
 
 
 @bp.route('/marks.json')
