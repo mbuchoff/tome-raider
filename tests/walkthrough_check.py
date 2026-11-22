@@ -65,7 +65,9 @@ except ValueError: refused = True
 check('a script outside the walkthrough folder is refused', refused)
 web.app.config.pop('WALKTHROUGH_DIR')
 
-check('the scan page links to it', b'href="/walkthrough"' in c.get('/').data)
+home = c.get('/').data
+check('the scan page links to it once, at the top, before the scan form',
+      home.count(b'href="/walkthrough"') == 1 and home.index(b'href="/walkthrough"') < home.index(b'<form') and b'Walk through the runs' in home)
 check('the scan page no longer links to the old marks address', b'href="/walkthrough/marks"' not in c.get('/').data)
 r = c.get('/walkthrough/marks?data=fake')
 check('the old marks address redirects to it, keeping the query', r.status_code == 302 and r.headers.get('Location', '').endswith('/walkthrough?data=fake'), (r.status_code, r.headers.get('Location')))
