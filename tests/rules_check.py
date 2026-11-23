@@ -506,4 +506,39 @@ want_firsts = []
 rules.evaluate([book('The Iron Gate', 'Orrin Blake', look='modern', spine_text='The Iron Gate / Orrin Blake', marks='')], lambda s: 'thrift', firsts, lambda c: 100,
                firsts=want_firsts)
 check('a copy that is not listed is not compared', want_firsts, [])
+
+# a hardcover without its jacket, read as a paperback: titles that sell as hardcovers get a close-up of their binding (the
+# bookshop, 19 November 2026: Moonraker and a UK Harry Potter, both hardcovers the app skipped as paperbacks)
+bound = refdata.Reference(price_files=[sheet('bound.csv', ['Title', 'Sale Price', 'Sale Date'], [
+    ['Orrin Blake The Glass Harbor 1958 first edition hardcover', '$400.00', 'Jan 1, 2025'],
+    ['The Glass Harbor by Orrin Blake 1958', '$250.00', 'Feb 1, 2025'],
+    ['The Salt Road, Orrin Blake, paperback', '$150.00', 'Mar 1, 2025'],
+    ['The Salt Road, Orrin Blake, mass market paperback', '$140.00', 'Mar 2, 2025'],
+    ['Copper Lane by Orrin Blake 1961', '$60.00', 'Apr 1, 2025']])])
+def pb(title, author='Orrin Blake', **kw): return book(title, author, format='paperback', look='old', **kw)
+def rare(s): return 'rare'
+def bound_min(cat): return 100
+glass = pb('The Glass Harbor', x0=10, x1=60, y0=50, y1=850)
+picked = rules.binding_candidates([glass, pb('The Salt Road'), pb('Copper Lane'), pb('The Glass Harbor', author='')], rare, bound, bound_min)
+check('only the paperback whose title sells as a hardcover at the minimum is looked at again', [b['title'] for b in picked], ['The Glass Harbor'])
+check('not on a cheap shelf', rules.binding_candidates([pb('The Glass Harbor')], lambda s: 'cheap', bound, lambda c: 50), [])
+check('not a hardcover already', rules.binding_candidates([book('The Glass Harbor', 'Orrin Blake')], rare, bound, bound_min), [])
+class BindingClaude:
+    calls = 0
+    def ask(self, model, image, prompt, *a):
+        BindingClaude.calls += 1
+        self.prompt = prompt
+        return 'n\tbinding\tjacket\tclues\n1\thardcover\tno\tboard edges proud of the pages, printed boards\n2\tpaperback\tno\tcreased card cover\n'
+salt = pb('The Salt Road', x0=100, x1=150, y0=50, y1=850)
+copper = pb('Copper Lane', x0=200, x1=250, y0=50, y1=850)
+fake_b = BindingClaude()
+check('three spines asked about, one a hardcover', reader.check_bindings(fake_b, im, [glass, salt, copper], None), 1)
+check('the hardcover is read as one now, with what was read first',
+      (glass['format'], glass['binding']), ('hardcover', {'binding': 'hardcover', 'jacket': 'no', 'clues': 'board edges proud of the pages, printed boards', 'read_as': 'paperback'}))
+check('a paperback stays one', (salt['format'], salt['binding']['binding']), ('paperback', 'paperback'))
+check('one with no answer is marked as asked', copper['binding'], {})
+check('spines already asked about are not asked again', (reader.check_bindings(fake_b, im, [glass, salt, copper], None), BindingClaude.calls), (0, 1))
+check('nor picked again', rules.binding_candidates([glass, salt, copper], rare, bound, bound_min), [])
+pulls, leads, *_ = rules.evaluate([glass, salt], rare, bound, bound_min)
+check('as a hardcover it is valued from its sales and pulled', [(x['book']['title'], x['assessment']['value']) for x in pulls], [('The Glass Harbor', 325.0)])
 sys.exit(1 if check.failed else 0)

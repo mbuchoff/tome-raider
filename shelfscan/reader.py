@@ -87,6 +87,21 @@ n\tfrom\tto\tclues
 - clues: the details that placed it, under 15 words."""
 DATE_MAX = 40               # candidate spines per photo
 
+# how a spine the first read called a paperback is bound, from a close-up: a hardcover without its dust jacket (pictorial
+# boards, plain cloth) is easily read as a paperback at shelf scale (rules.binding_candidates picks which ones to ask about)
+BINDING_PROMPT = """These are close-ups of book spines from a bookshelf photo, numbered above each one, for a tool that spots collectible books.
+For each one, say how the book is bound, judging from the construction you can see, not from the title or the design.
+
+Reply with TSV only: a header row, then one row per number, no prose and no code fence. Columns:
+n\tbinding\tjacket\tclues
+- binding: hardcover, paperback or unclear. A hardcover shows rigid boards: board edges standing proud of the pages at the head
+  or foot, a hinge or joint groove beside the spine, cloth or printed boards. A paperback shows a flexible card cover flush with
+  the pages, often creased, curled or worn white along the spine. Say unclear when the construction is hidden.
+- jacket: yes if a separate dust jacket is visible, no if the boards themselves are printed or bare cloth shows, unclear otherwise.
+- clues: the details you judged from, under 12 words."""
+BINDING_COLS = ['n', 'binding', 'jacket', 'clues']
+BINDING_MAX = 24            # spines per photo
+
 
 def parse(text):
     rows = []
@@ -253,6 +268,31 @@ def date_copies(claude, im, books, budget):
                 dated += 1
             else: b['printed'] = {}
     return dated
+
+
+def check_bindings(claude, im, books, budget):
+    """Looks again, from enlarged close-ups, at how each given spine is bound, and saves it on the reading as book['binding'] =
+    {binding, jacket, clues, read_as} ({} when there was no answer). One said to be a hardcover gets format 'hardcover', so the
+    rules value it as one and the usual checks of a pull or lead follow; read_as keeps the format first read. Returns how many
+    became hardcovers."""
+    todo = [b for b in books if 'binding' not in b][:BINDING_MAX]
+    changed = 0
+    for sheet, idx in images.spine_sheets(im, todo, max_sheets=2):
+        text = claude.ask(SONNET, sheet, BINDING_PROMPT, 2000, 2000, budget)
+        for ln in text.replace('```tsv', '').replace('```', '').strip().splitlines():
+            f = [x.strip().strip('"').strip() for x in ln.split('\t')]
+            if len(f) < 2 or f[0].lower() == 'n': continue
+            r = dict(zip(BINDING_COLS, (f + [''] * len(BINDING_COLS))[:len(BINDING_COLS)]))
+            try: b = todo[idx[int(r['n']) - 1]]
+            except (ValueError, IndexError): continue
+            if 'binding' in b: continue
+            binding = r['binding'].lower() if r['binding'].lower() in ('hardcover', 'paperback', 'unclear') else 'unclear'
+            b['binding'] = dict(binding=binding, jacket=r['jacket'].lower(), clues=r['clues'], read_as=b.get('format') or '')
+            if binding == 'hardcover':
+                b['format'] = 'hardcover'
+                changed += 1
+    for b in todo: b.setdefault('binding', {})      # asked about, with no answer: not asked again
+    return changed
 
 
 def read_photo(claude, im, budget, wants_second=lambda shelf: False, progress=None, note=lambda shelf: ''):
