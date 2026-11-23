@@ -729,3 +729,24 @@ def evaluate(books, shelf_category, ref, minimum_for, wants=None, firsts=None):
     for i, p in enumerate(pulls + leads, 1): p['n'] = i
     not_pulled.sort(key=lambda x: (x['book']['shelf'], x['book']['pos']))
     return pulls, leads, not_pulled, skipped
+
+
+def binding_candidates(books, shelf_category, ref, minimum_for):
+    """The books to look at again up close, for how they're bound (reader.check_bindings): read as paperbacks and skipped for
+    it, on a rare or extremely rare shelf, by a known author, whose title as a hardcover would be valued from its own sales at
+    or above the shelf's minimum, with at least one of those sales not described as a paperback. A hardcover without its dust
+    jacket (pictorial boards, plain cloth) is easily read as a paperback at shelf scale, and a paperback is skipped before any
+    later check could see it (the bookshop, 19 November 2026: Moonraker and a UK Harry Potter, both hardcovers). Books already
+    looked at are left out."""
+    out = []
+    for b in books:
+        if 'binding' in b or (b.get('format') or '').lower() != 'paperback' or not clean(b.get('author')): continue
+        cat = 'signed' if b.get('from_note') == 'signed' else shelf_category(b['shelf'])
+        if cat not in RARE_SHELVES: continue
+        minimum = minimum_for(cat)
+        if assess(b, cat, ref, minimum)['reason'] != 'paperback not on the whitelist': continue
+        a = assess(dict(b, format='hardcover'), cat, ref, minimum)
+        if (a['decision'] in ('pull', 'lead') and a['basis'] == 'sales of this title' and (a['value'] or 0) >= minimum
+                and any(not PAPERBACK_WORDS.search(s['title']) for s in a['comps'])):
+            out.append(b)
+    return out

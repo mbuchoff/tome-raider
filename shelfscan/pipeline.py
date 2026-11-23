@@ -111,6 +111,14 @@ def run(job_dir, claude, now=time.time, on_progress=None):
             print(f'photo {k}: no author lookups ({type(e).__name__}: {e})', flush=True)
         wants = []          # leatherbound copies with no publisher on the spine, to compare with their title's sale photos
         pulls, leads, not_pulled, skipped = rules.evaluate(books, shelf_category, ref, minimum_for, wants)
+        # paperbacks whose titles sell as hardcovers, up close: a hardcover without its dust jacket is easily read as a
+        # paperback at shelf scale, and a paperback is skipped before any check below could see it
+        bindings = rules.binding_candidates(books, shelf_category, ref, minimum_for)
+        if bindings:
+            progress(k, 'looking again at the bindings of paperbacks that sell as hardcovers')
+            if reader.check_bindings(claude, im, bindings, budget):
+                wants = []
+                pulls, leads, not_pulled, skipped = rules.evaluate(books, shelf_category, ref, minimum_for, wants)
         # the feet of the candidates' spines, up close: book-club logos and reprint imprints there are easy to miss at shelf scale
         progress(k, 'checking the feet of the candidate spines')
         if reader.check_feet(claude, im, [c['book'] for x in pulls + leads for c in [x] + x['copies']], budget):
