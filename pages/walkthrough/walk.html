@@ -191,7 +191,6 @@
   .mk.bad { color: #a3302a; background: #fbe7e5; border-color: #eaa9a3; }
   .mk.nv { color: #57534e; background: #f1efeb; border-color: #d6d3cd; font-weight: 600; }
   .mk.wide { width: auto; min-width: 16px; padding: 0 4px; border-radius: 9px; }
-  .arrow2 { color: #8a8f98; margin: 0 3px; font-size: 11px; }
   .cmp { display: grid; grid-template-columns: max-content 1fr; gap: 3px 10px; margin: 10px 0 4px; padding: 8px 10px; border: 1px solid #e7e2da; border-radius: 8px; background: #fbfaf7; font-size: 13px; }
   .cmp dt { color: #6b665f; } .cmp dd { margin: 0; } .cmp .mk { margin-left: 4px; }
   .nextbar { margin: 0 0 10px; padding: 7px 10px; border: 1px solid #e7e2da; border-radius: 8px; background: #fbfaf7; font-size: 13px; line-height: 1.6; }
@@ -272,6 +271,59 @@
   /* starred runs (21 Nov) */
   .runpick .star { flex: none; font: 18px/1 system-ui; border: 0; background: none; color: #a39e96; cursor: pointer; padding: 0 2px; }
   .runpick .star.on { color: #b08d2e; } .runpick .star:disabled { opacity: .4; cursor: default; }
+  /* the baseline and the candidates (23 Nov): up to five flowcharts side by side; the panel scrolls sideways, the baseline
+     and the header row stay in view */
+  /* Steps gets the width all five need before the photo gets any spare (the user, 23 Nov: "it cuts off D") */
+  .walk.many { grid-template-columns: 240px minmax(560px, max(1140px, 46vw)) minmax(420px, 1fr); }
+  .walk.many.folded { grid-template-columns: 240px 46px minmax(420px, 1fr); }
+  @media (max-width: 1250px) { .walk.many, .walk.many.folded { grid-template-columns: 240px minmax(0, 1fr); } .walk.many .route { max-height: 420px; } }
+  .walk.many .route:not(.folded) { container-type: inline-size; }
+  .walk.many .rin { min-width: 1040px; }
+  .walk.many .rin > :not(.flow2), .walk.many .flow2 > .ph, .walk.many .flow2 > .legend2 { position: sticky; left: 0; width: 100cqw; }
+  .flow2.n5 .frow, .flow2.n5 .arow, .flow2.n5 .fh { display: flex; gap: 0 10px; }
+  .flow2.n5 .frow > div, .flow2.n5 .arow > div, .flow2.n5 .fh > div { flex: 1 1 0; min-width: 0; }
+  .flow2.n5 .frow > div:first-child, .flow2.n5 .arow > div:first-child, .flow2.n5 .fh > div:first-child { position: sticky; left: -12px; z-index: 1; background: #fff; border-right: 1px solid #ece8e0; padding-right: 6px; margin-right: -5px; }
+  .route .flow2.n5 button { font-size: 11.5px; padding: 5px; gap: 4px; } .route .flow2.n5 .kd { width: 11px; } .route .flow2.n5 .tx { overflow-wrap: anywhere; }
+  .route .flow2.n5 button { position: relative; } .route .flow2.n5 button > .st { position: absolute; top: 4px; right: 6px; padding: 0; } .route .flow2.n5 .tx::before { content: ''; float: right; width: 14px; height: 14px; }
+  .walk.many .camera > .colname { max-width: calc(100% - 340px); overflow: hidden; } .walk.many .camera > .colname span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .flow2.n1 .frow, .flow2.n1 .arow, .flow2.n1 .fh { grid-template-columns: minmax(0, 1fr); }
+  .flow2 .fh { z-index: 3; align-items: stretch; }
+  .flow2 .fh > div { display: flex; flex-direction: column; gap: 2px; text-align: left; padding: 2px 4px; border-radius: 6px; }
+  .flow2 .fh > div.on { background: #f1eee8; }
+  .flow2.n5 .fh > div:first-child:not(.on) { background: #fff; }
+  .flow2 .fh b { font: 600 11px system-ui; letter-spacing: .05em; text-transform: uppercase; color: #4a4540; }
+  .route .flow2 .fh .when { font: 10.5px/1.3 system-ui; letter-spacing: 0; text-transform: none; text-align: left; color: #8a857d; flex: 1; }
+  .route .flow2 .fh .res { font: 600 11.5px/1.35 system-ui; letter-spacing: 0; text-transform: none; text-align: left; color: #4a4540; overflow-wrap: anywhere; }
+  .route .flow2 .fh .res span { font: inherit; letter-spacing: 0; text-transform: none; }
+  .route .flow2 .fh .res .mk { font: 600 11px system-ui; }
+  .flow2 .base0 { display: flex; flex-direction: column; align-items: center; }
+  .flow2 .base0 .vl { flex: 1; width: 0; min-height: 10px; border-left: 1.5px solid #ddd8cf; }
+  .flow2 .base0 .note { text-align: center; font-size: 10.5px; padding: 2px 4px; color: #a39e96; }
+  .flow2 button .free { color: #9a958d; }
+  .ct { margin: 4px 0 8px; font-size: 11.5px; border-top: 1px solid #ece8e0; }
+  .ct.none { padding: 6px 4px; color: #6b665f; } .ct .note { font-weight: 400; }
+  .ct .ch, .ct .cr { display: flex; gap: 0 10px; border-bottom: 1px solid #f1eee8; } .ct .ch { background: #faf8f4; }
+  .ct .ch > div, .ct .cr > div { flex: 1 1 0; min-width: 0; padding: 4px; overflow-wrap: anywhere; line-height: 1.4; }
+  .ct .ch > div:first-child, .ct .cr > div:first-child { position: sticky; left: -12px; z-index: 1; background: #fff; border-right: 1px solid #ece8e0; padding-right: 6px; margin-right: -5px; }
+  .ct .ch > div:first-child { background: #faf8f4; } .ct .cr.here > div { background: #f6f2ea; }
+  .ct .was { display: block; color: #57534e; } .ct .same { color: #b5aea3; } .ct .mk { margin-left: 3px; }
+  .route .flow2 .ct button { display: inline; width: auto; height: auto; min-height: 0; margin: 0; border: 0 !important; background: none; padding: 0; font: 600 11.5px/1.4 system-ui; color: #3b3630; text-align: left; border-radius: 0 !important; cursor: pointer; }
+  .route .flow2 .ct button:hover { text-decoration: underline; } .route .flow2 .ct .cr > div:first-child button { color: #3b5b8a; text-decoration: underline; }
+  .bh { margin: 8px 0 4px; padding: 5px 6px; font-size: 11.5px; color: #6b665f; border-top: 1px solid #e0dbd2; background: #faf8f4; border-radius: 4px; } .bh.chg { color: #3b3630; background: #f3ede1; margin-top: 2px; } .bh b { font-weight: 600; } .bh span { display: block; } .bh span .note, .bh span .tk { display: inline; }
+  .blist button.cd { background: #fbf8f1; border: 1px solid #ebe3d3; border-radius: 6px; margin-bottom: 3px; } .blist button.out.cd { opacity: .8; }
+  .blist .cg { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 3px; margin: 4px -22px 1px 0; }
+  .blist .cc { font: 10.5px/1.3 system-ui; color: #b5aea3; text-align: center; border: 1px solid #f0ebe2; border-radius: 4px; padding: 2px 1px; background: #fff; overflow-wrap: anywhere; } .blist .cc b { display: block; font: 600 10px system-ui; color: #a39e96; }
+  .blist .cc.chg { color: #3b3630; font-weight: 600; border-color: #d9cfbd; } .blist .cc.chg b { color: #4a4540; } .blist .cc > span { display: block; } .blist .cc .mk { display: inline-block; margin: 1px 0 0; }
+  .nextbar .cr { white-space: nowrap; }
+  .candbar { margin: 6px 0; font-size: 12px; }
+  .candbar p { margin: 0 0 4px; }
+  .candlist { width: 100%; border-collapse: collapse; font-size: 11.5px; margin: 4px 0; }
+  .candlist th { font: 600 10.5px system-ui; color: #8a857d; text-align: left; padding: 2px 5px; border-bottom: 1px solid #ebe8e2; }
+  .candlist td { padding: 3px 5px; border-bottom: 1px solid #f1eee8; vertical-align: top; overflow-wrap: anywhere; }
+  .route .candlist button { display: inline; width: auto; border: 0 !important; background: none; padding: 0; font: inherit; color: #3b5b8a; text-decoration: underline; border-radius: 0 !important; }
+  .candlist td.same { color: #b5aea3; }
+  .story .text ul.sold { margin: 6px 0; padding-left: 18px; } .story .text ul.sold li { margin: 1px 0; overflow-wrap: anywhere; }
+  .candlist .here td { background: #faf8f4; }
 </style>
 </head>
 <body>
@@ -359,7 +411,13 @@ function verdict(b, P) {
 const q = new URLSearchParams(location.search);
 let stored = null; try { stored = localStorage.getItem('tr-data'); } catch (e) {}
 const S = { open: new Set(), mode: q.get('data') || window.TR_MODE || stored || 'real', run: null, book: null, at: 0, focus: 'book', only: true, zoomBook: false, labels: true, f: 'all', ph: 'all', s: '', col: 'new', fold: (() => { try { return localStorage.getItem('tr-steps-folded') === '1'; } catch (e) { return false; } })() };
-const readHash = () => { const h = new URLSearchParams(location.hash.slice(1)); S.run = h.get('run') || null; const bk = Number(h.get('book')), st = Number(h.get('step')); S.book = h.get('book') != null && Number.isInteger(bk) && bk >= 0 ? bk : null; S.at = Number.isInteger(st) && st >= 0 ? st : 0; S.focus = h.get('focus') === 'step' ? 'step' : 'book'; S.col = h.get('col') === 'old' ? 'old' : 'new'; };
+// the candidate changes (run.cand, 23 Nov): the SME's suggestion 1, searching the Specialty Genres sales more often, in four
+// versions for the SME to choose from. They only change the Steps; the app's scans and the rest of this page don't have them.
+const CANDS = ['A', 'B', 'C', 'D'], CBIT = { new: 1, A: 2, B: 4, C: 8, D: 16 };
+const COLNAME = { old: 'Old run', new: 'Baseline', A: 'Candidate A', B: 'Candidate B', C: 'Candidate C', D: 'Candidate D' };
+const CWHEN = { new: 'what scans do today', A: "Specialty Genres too, when the other files' sales are all signed", B: 'Specialty Genres too, when the other files have at most 1 unsigned sale',
+  C: 'Specialty Genres too, when the other files have at most 2 unsigned sales', D: 'Specialty Genres too, always' };
+const readHash = () => { const h = new URLSearchParams(location.hash.slice(1)); S.run = h.get('run') || null; const bk = Number(h.get('book')), st = Number(h.get('step')); S.book = h.get('book') != null && Number.isInteger(bk) && bk >= 0 ? bk : null; S.at = Number.isInteger(st) && st >= 0 ? st : 0; S.focus = h.get('focus') === 'step' ? 'step' : 'book'; S.col = CANDS.includes(h.get('col')) ? h.get('col') : 'new'; S.reveal = S.col !== 'new'; };
 readHash();
 let timer = null;
 const DATA = () => (S.mode === 'fake' ? window.TR3_FAKE : window.TR3_REAL) || { runs: [] };
@@ -390,10 +448,9 @@ function callOf(b, m) { // was the app's outcome right, by the SME's verdict? le
   return right ? { k: 'ok', sign: '✓', text: 'correct', tip: `SME: ${VLABEL[m.verdict]}. The app ${PICKED(b.outcome) ? 'picked it' : "didn't pick it"}, so its call was right.` }
     : { k: 'bad', sign: '✗', text: 'wrong', tip: `SME: ${VLABEL[m.verdict]}. The app ${PICKED(b.outcome) ? 'picked it' : "didn't pick it"}, so its call was wrong.` };
 }
-const tally = run => { let ok = 0, bad = 0, net = 0; for (const b of run.books) { const c = run.next ? symOf(run, b) : callOf(b, markOf(run.id, b.id)); if (c && c.k === 'ok') ok++; else if (c && c.k === 'bad') bad++; if (c && c.d) net += c.d; }
-  return ok + bad ? ` · <b class="tk ok"${run.next ? ' title="the new run gets these right"' : ''}>✓${ok}</b> <b class="tk bad"${run.next ? ' title="the new run gets these wrong"' : ''}>✗${bad}</b>${net ? ` <b class="tk ${net > 0 ? 'ok' : 'bad'}" title="right in the new run, minus right in the old run">${net > 0 ? '+' : '−'}${Math.abs(net)}</b>` : ''}` : ''; };
-const netOf = run => { let net = 0, plus = 0, minus = 0; for (const b of run.books) { const c = symOf(run, b); if (c && c.d) { net += c.d; c.d > 0 ? plus++ : minus++; } } return { net, plus, minus }; };
-const markSign = (run, b) => { const c = run.next ? symOf(run, b) : callOf(b, markOf(run.id, b.id)); if (c && run.next && c.k !== 'nv') return `<span class="mk ${c.k}${c.sign.length > 1 ? ' wide' : ''}" title="${esc(c.text[0].toUpperCase() + c.text.slice(1) + ': ' + c.tip)}" aria-label="${c.text}">${c.sign}</span>`; return c ? `<span class="mk ${c.k}" title="${esc(c.text[0].toUpperCase() + c.text.slice(1) + ': ' + c.tip)}" aria-label="${c.text}">${c.sign}</span>` : '<span class="mk"></span>'; };
+const tally = run => { let ok = 0, bad = 0; for (const b of run.books) { const c = callOf(b.nx, markOf(run.id, b.id)); if (c && c.k === 'ok') ok++; else if (c && c.k === 'bad') bad++; }
+  return ok + bad ? ` · <b class="tk ok"${run.next ? ' title="the baseline gets these right"' : ''}>✓${ok}</b> <b class="tk bad"${run.next ? ' title="the baseline gets these wrong"' : ''}>✗${bad}</b>` : ''; };
+const markSign = (run, b) => { const c = callOf(b.nx, markOf(run.id, b.id)); return c ? `<span class="mk ${c.k}" title="${esc(c.text[0].toUpperCase() + c.text.slice(1) + ': ' + c.tip)}" aria-label="${c.text}">${c.sign}</span>` : '<span class="mk"></span>'; };
 // the ▾ editor in Books: one open at a time; a draft (kept across re-renders, e.g. Play) until Save
 let inl = null; // { key, run, id, verdict, tags, tagsSet, note, dirty }
 function inlineEditor(run, b) {
@@ -402,7 +459,7 @@ function inlineEditor(run, b) {
   const owner = live() ? liveOwner(run, b) : b;
   const blocked = owner === b ? '' : owner ? `The app can't store a mark for this book: it's stacked with ${owner.tag || 'another book'} at the same place on the shelf, and the app keeps one mark per place. Mark ${owner.tag || 'that book'} instead.` : "The app doesn't have this book in its results, so it can't store a mark for it.";
   d.blocked = !!blocked;
-  return `<div class="ied" id="ied" data-key="${esc(d.key)}"><div class="row"><span class="note">${run.next ? `The new run ${(x => x.outcome === 'pull' ? 'pulls this book' : x.outcome === 'lead' ? 'lists this book as a lead' : "doesn't pull this book")(b.nx || b)}${b.nchanged ? ` (old run: ${esc(OUTCOMES[b.outcome].name.toLowerCase())})` : ''}` : `The app${run.rules ? " with today's rules" : ''} ${b.outcome === 'pull' ? 'pulls this book' : b.outcome === 'lead' ? 'lists this book as a lead' : "doesn't pull this book"}${b.changed ? ` (at the time: ${esc(OUTCOMES[b.h.outcome].name.toLowerCase())})` : ''}`}. You say:</span><br>${[['pull', 'Should pull'], ['not', 'Should not pull'], ['', 'No verdict']].map(([v, t]) => `<button class="vbtn ${(v === 'pull' ? d.verdict === 'worth' || d.verdict === 'should' : d.verdict === v) ? 'on' : ''}" data-iv="${v}">${t}</button>`).join('')}</div>
+  return `<div class="ied" id="ied" data-key="${esc(d.key)}"><div class="row"><span class="note">${run.next ? `The baseline ${(x => x.outcome === 'pull' ? 'pulls this book' : x.outcome === 'lead' ? 'lists this book as a lead' : "doesn't pull this book")(b.nx)}` : `The app${run.rules ? " with today's rules" : ''} ${b.outcome === 'pull' ? 'pulls this book' : b.outcome === 'lead' ? 'lists this book as a lead' : "doesn't pull this book"}${b.changed ? ` (at the time: ${esc(OUTCOMES[b.h.outcome].name.toLowerCase())})` : ''}`}. You say:</span><br>${[['pull', 'Should pull'], ['not', 'Should not pull'], ['', 'No verdict']].map(([v, t]) => `<button class="vbtn ${(v === 'pull' ? d.verdict === 'worth' || d.verdict === 'should' : d.verdict === v) ? 'on' : ''}" data-iv="${v}">${t}</button>`).join('')}</div>
     <div class="row"><span class="note">What went wrong${guessed && tags.length ? ' (dashed = guessed from the note)' : ''}:</span><br>${TAGS.map(([k, n]) => `<span class="pill ${tags.includes(k) ? 'on' : ''} ${guessed && tags.includes(k) ? 'guess' : ''}" data-it="${k}" role="button" tabindex="0">${esc(n)}</span>`).join('')}</div>
     <textarea id="ilnote" placeholder="Why? e.g. 'Modern Library copy, not a first'" aria-label="Note for ${esc(b.tag || 'this book')}">${esc(d.note)}</textarea>
     <div><button class="save" id="ilsave" ${d.dirty && !blocked && !d.saving ? '' : 'disabled'}>${d.saving ? 'Saving…' : 'Save'}</button><button id="ilcancel">Cancel</button><span class="note" id="ilmsg">${blocked ? esc(blocked) : live() ? (m.app.length ? "Saved in the app's marks." : 'Not marked yet. Save puts it in the app\'s marks.') : m.edited ? 'Changed in this browser.' : m.app.length ? "Starts from the app's mark." : 'Not marked yet.'}</span></div></div>`;
@@ -643,14 +700,75 @@ function nextOf(r, b) {
   if (bd) v.binding = { binding: bd[0], jacket: bd[1], clues: bd[2] };
   return v;
 }
-// the SME's verdict against the old run and the new one: +1 / -1 / =, green when the new run matches the SME, red when not
-function symOf(run, b) {
-  const m = markOf(run.id, b.id), c1 = callOf(b.nx || b, m); if (!c1) return null;
-  if (c1.k === 'nv') return { k: 'nv', sign: '✎', d: 0, text: 'noted', tip: c1.tip };
-  const c0 = callOf(b, m), d = (c1.k === 'ok') - (c0.k === 'ok'), nx = b.nx || b;
-  const said = x => PICKED(x.outcome) ? `picks it (${OUTCOMES[x.outcome].name.toLowerCase()})` : `doesn't pick it (${OUTCOMES[x.outcome].name.toLowerCase()})`;
-  return { k: c1.k, sign: d > 0 ? '+1' : d < 0 ? '−1' : '=', d, text: d > 0 ? 'one more right' : d < 0 ? 'one more wrong' : c1.k === 'ok' ? 'right in both runs' : 'wrong in both runs',
-    tip: `SME: ${VLABEL[m.verdict]}. Old run ${said(b)}: ${c0.k === 'ok' ? 'right' : 'wrong'}. New run ${said(nx)}: ${c1.k === 'ok' ? 'right' : 'wrong'}.` };
+// a book in candidate k: the baseline's view of it, with the candidate's decision where it differs (run.cand.rows)
+function candOf(r, b, k) {
+  const base = b.nx || b, row = r.cand.rows[k] && r.cand.rows[k][b.id];
+  if (!row) return base;
+  const v = Object.create(base);
+  r.next.fields.forEach((f, j) => { v[f] = row[j]; });
+  v.outcome = OUTS[v.out] || 'skip'; v.stopId = v.stop >= 0 ? GATES[v.stop]?.id : null; v.e = new Set(BITS.filter((x, j) => v.mask & (1 << j))); v.first = undefined;
+  return v;
+}
+const inCol = (run, b, col) => CANDS.includes(col) && b.cv ? b.cv[col] : col === 'old' ? b : b.nx || b;
+// the SME's verdict on a candidate against the baseline: +1 / -1 / =, green when the candidate matches the SME, red when not
+function candSign(run, b, k) {
+  const m = markOf(run.id, b.id), c1 = callOf(b.cv[k], m); if (!c1 || c1.k === 'nv') return null;
+  const d = (c1.k === 'ok') - (callOf(b.nx || b, m).k === 'ok');
+  return { k: c1.k, d, sign: d > 0 ? '+1' : d < 0 ? '−1' : '=', tip: `SME: ${VLABEL[m.verdict]}. ${d > 0 ? `One more right than the baseline` : d < 0 ? 'One more wrong than the baseline' : c1.k === 'ok' ? 'Right, as in the baseline' : 'Wrong, as in the baseline'}.` };
+}
+// what the candidates change over every run: the books whose place on the list changes, how many listed books only change
+// value, and the SME's marks (each mark once, on the run it was set on)
+function candTotals() {
+  const runs = DATA().runs.filter(r => r.cand).map(r => getRun(r.id)), on = v => v.out <= 1, t = { books: [], plus: {}, minus: {}, value: {} };
+  CANDS.forEach(k => { t.plus[k] = t.minus[k] = t.value[k] = 0; });
+  for (const run of runs) for (const id of new Set(CANDS.flatMap(k => Object.keys(run.cand.rows[k] || {})))) { const b = run.books[id]; if (!b) continue;
+    const base = b.nx || b;
+    if (CANDS.some(k => on(b.cv[k]) !== on(base))) t.books.push({ run, b });
+    CANDS.forEach(k => { if (on(base) && on(b.cv[k]) && b.cv[k].value !== base.value) t.value[k]++; }); }
+  for (const r of allMarks().out) { const run = getRun(r.run), b = run && run.cand && run.books[+(/&book=(\d+)/.exec(r.link) || [])[1]]; if (!b) continue;
+    CANDS.forEach(k => { const c = candSign(run, b, k); if (c && c.d > 0) t.plus[k]++; if (c && c.d < 0) t.minus[k]++; }); }
+  t.books.sort((a, c) => String(c.run.created || '').localeCompare(String(a.run.created || '')) || a.b.id - c.b.id);
+  return t;
+}
+// what each candidate changes in a run against the baseline, book by book: 'list' (it goes on or off the list of pulls and
+// leads), 'out' (another outcome, the same place on the list) or 'value' (a listed book's value). A pull's number that moves
+// because another book joins or leaves the list isn't a change. Doesn't depend on the marks, so it is worked out once.
+const KINDS = ['list', 'out', 'value'];
+function candDiff(run) {
+  if (!run.cand) return [];
+  if (!run.cdiff) { const on = v => v.out <= 1, kind = (c, n) => on(c) !== on(n) ? 'list' : c.out !== n.out ? 'out' : on(n) && c.value !== n.value ? 'value' : '';
+    const rank = x => Math.min(...CANDS.filter(k => x.kinds[k]).map(k => KINDS.indexOf(x.kinds[k])));
+    run.cdiff = [...new Set(CANDS.flatMap(k => Object.keys(run.cand.rows[k] || {})))].map(id => run.books[id]).filter(Boolean)
+      .map(b => ({ b, kinds: Object.fromEntries(CANDS.map(k => [k, kind(b.cv[k], b.nx)])) })).filter(x => CANDS.some(k => x.kinds[k]))
+      .sort((x, y) => rank(x) - rank(y) || x.b.id - y.b.id); }
+  return run.cdiff;
+}
+// by the SME's marks on this run: what a candidate gains and loses, and the books it puts on or takes off the list with no verdict
+function candNet(run, k) { const o = { plus: 0, minus: 0, free: 0 };
+  for (const x of candDiff(run)) { if (x.kinds[k] !== 'list') continue; const c = candSign(run, x.b, k); if (!c) o.free++; else if (c.d > 0) o.plus++; else if (c.d < 0) o.minus++; }
+  return o; }
+const netText = (run, k) => { const o = candNet(run, k); return [o.plus ? '+' + o.plus : '', o.minus ? '−' + o.minus : '', o.free ? o.free + ' unmarked' : ''].filter(Boolean).join(' '); };
+const netHtml = (run, k) => { const o = candNet(run, k); return [o.plus ? `<b class="tk ok">+${o.plus}</b>` : '', o.minus ? `<b class="tk bad">−${o.minus}</b>` : '', o.free ? `<span class="note">${o.free} unmarked</span>` : ''].filter(Boolean).join(' '); };
+// the candidates that say the same, together: A–D +1
+function byText(f) { const m = new Map(); for (const k of CANDS) { const t = f(k); if (t) m.set(t, [...(m.get(t) || []), k]); }
+  return [...m].map(([t, ks]) => [ks.length > 2 && CANDS.indexOf(ks[ks.length - 1]) - CANDS.indexOf(ks[0]) === ks.length - 1 ? `${ks[0]}–${ks[ks.length - 1]}` : ks.join(' '), t]); }
+const candMk = (run, b, k) => { const c = candSign(run, b, k); return c && c.d ? ` <span class="mk ${c.k} wide"${tipAttr(`Candidate ${k}. ${esc(c.tip)}`)}>${c.sign}</span>` : ''; };
+// the four cells, A to D, on the row of a book a candidate changes
+function candCells(run, x) {
+  return `<span class="cg">${CANDS.map(k => { const c = x.b.cv[k], o = OUTCOMES[c.outcome], kd = x.kinds[k];
+    return `<span class="cc${kd ? ' chg' : ''}"><b>${k}</b><span${kd && kd !== 'value' ? ` style="color:${o.color}"` : ''}>${!kd ? 'same' : kd === 'value' ? esc(money(c.value)) : esc(o.name)}</span>${kd ? candMk(run, x.b, k) : ''}</span>`; }).join('')}</span>`;
+}
+// the table over the flowcharts: this run's books that a candidate changes, each candidate's column over its flowchart
+function runTable(run, b) {
+  const d = candDiff(run);
+  if (!d.length) return `<div class="ct none"><b>In this run</b> no candidate changes a book.</div>`;
+  let ok = 0, bad = 0; for (const x of run.books) { const c = callOf(x.nx, markOf(run.id, x.id)); if (c && c.k === 'ok') ok++; else if (c && c.k === 'bad') bad++; }
+  const said = v => `<span style="color:${OUTCOMES[v.outcome].color}">● ${esc(OUTCOMES[v.outcome].name)}${v.n ? ' #' + v.n : ''}</span>${v.out <= 1 && v.value != null ? ` about ${esc(money(v.value))}` : ''}`;
+  const go = (x, col, html) => `<button type="button" data-crun="${esc(run.id)}" data-cbook="${x.b.id}" data-ccol="${col}">${html}</button>`;
+  const row = x => { const base = x.b.nx, c = callOf(base, markOf(run.id, x.b.id));
+    return `<div class="cr${x.b.id === b.id ? ' here' : ''}" data-id="${x.b.id}"><div>${go(x, 'new', `${x.b.tag ? x.b.tag + ' ' : ''}${esc(short(x.b.label || '(nothing readable)', 60))}`)}<span class="was">${said(base)}${c && c.k !== 'nv' ? ` <span class="mk ${c.k}"${tipAttr(esc(c.tip))}>${c.sign}</span>` : ''}</span></div>` +
+      CANDS.map(k => `<div>${x.kinds[k] ? go(x, k, x.kinds[k] === 'value' ? `about ${esc(money(x.b.cv[k].value))}` : said(x.b.cv[k]) + candMk(run, x.b, k)) : '<span class="same">same</span>'}</div>`).join('') + '</div>'; };
+  return `<div class="ct"><div class="ch"><div><b>In this run</b>${ok + bad ? ` <span class="note">baseline <b class="tk ok">✓${ok}</b> <b class="tk bad">✗${bad}</b></span>` : ' <span class="note">no marks</span>'}</div>${CANDS.map(k => `<div><b>${k}</b> ${netHtml(run, k) || `<span class="note">${d.some(x => x.kinds[k]) ? '=' : 'no change'}</span>`}</div>`).join('')}</div>${d.map(row).join('')}</div>`;
 }
 // decoded runs, cached
 const cache = new Map();
@@ -661,7 +779,7 @@ function getRun(id) {
   const books = r.rows.map((a, i) => { const b = { id: i }; F.forEach((f, j) => b[f] = a[j]); b.outcome = OUTS[b.out] || 'skip';
     b.e = new Set(BITS.filter((x, j) => b.mask & (1 << j))); b.stopId = b.stop >= 0 ? GATES[b.stop]?.id : null;
     if (/was a pull before/.test(b.reason || '')) b.first = 'pull'; b.h = thenOf(b); b.changed = b.h !== b && b.h.out !== b.out;
-    b.nx = nextOf(r, b); b.nchanged = !!r.next && b.nx.out !== b.out; return b; });
+    b.nx = nextOf(r, b); if (r.next && r.cand) b.cv = Object.fromEntries(CANDS.map(k => [k, candOf(r, b, k)])); return b; });
   const per = r.photos.map((p, i) => { const mine = books.filter(b => b.p === i), cnt = k => mine.filter(b => b.e.has(k)).length;
     const c = {}; BITS.forEach(k => c[k] = cnt(k));
     const keys = [...new Set(mine.filter(b => b.tile != null && b.shelf != null).map(b => b.shelf * 1e4 + b.tile))].sort((x, y) => x - y);
@@ -675,14 +793,14 @@ function getRun(id) {
     .forEach((b, k) => b.tag = 'B' + (k + 1));
   const newer = hasStep(r, 'catalog');
   const lacks = Object.keys(SINCE).filter(k => !hasStep(r, k));
-  const run = Object.assign({}, r, { books, per, newer, lacks, nextChanged: books.filter(b => b.nchanged).length, spines: books.length, pulls: books.filter(b => b.out === 0 && !b.copy).length, leads: books.filter(b => b.out === 1 && !b.copy).length });
+  const run = Object.assign({}, r, { books, per, newer, lacks, spines: books.length, pulls: books.filter(b => b.out === 0 && !b.copy).length, leads: books.filter(b => b.out === 1 && !b.copy).length });
   run.tl = timeline(run);
   costs(run);
   cache.set(k, run); return run;
 }
 function summary(r) { // cheap, for the picker (no decoding of every row)
-  const out = r.fields.indexOf('out'), cp = r.fields.indexOf('copy');
-  let pulls = 0, leads = 0; for (const a of r.rows) { if (!a[cp]) { if (a[out] === 0) pulls++; else if (a[out] === 1) leads++; } }
+  const F = r.fields, N = r.next;   // on a run with a new run, the baseline's counts
+  let pulls = 0, leads = 0; r.rows.forEach((a, i) => { const w = N && N.rows[i], get = k => w ? w[N.fields.indexOf(k)] : a[F.indexOf(k)]; if (!get('copy')) { if (get('out') === 0) pulls++; else if (get('out') === 1) leads++; } });
   return { pulls, leads, spines: r.rows.length };
 }
 
@@ -812,17 +930,19 @@ function gateLine(b, pass) {    // the rule checks, as one line: how many it pas
   const k = FILTERS.findIndex(g => g.id === b.stopId), g = FILTERS[k];
   return g ? `✓ ${k} passed · ✕ <b>${esc(g.q)}</b> → ${esc((OUTCOMES[b.outcome] || OUTCOMES[g.stop]).name)}` : `✕ stopped (${esc(b.reason || 'no reason stored')})`;
 }
-// a book's route. On a run with a new run (run.next) it has two: the old run's (today's rules on the run's readings) and the
-// new run's (the same, with the binding close-up right after the first rules pass); col picks one, S.col by default.
+// a book's route. On a run with a new run (run.next) col picks one, S.col by default: 'new' is the baseline (today's rules and the
+// binding close-up, what scans do today), 'A' to 'D' the candidates (run.cand), 'old' the run before the close-up (only for
+// the costs; not drawn).
 function route(run, b0, col) {
-  if (run.next) return (col || S.col) === 'old' ? routeThen(run, b0, 'old') : routeThen(run, b0.nx || b0, 'new', b0);
+  if (run.next) { const c = col || S.col;
+    return c === 'old' ? routeThen(run, b0, 'old') : CANDS.includes(c) && b0.cv ? routeThen(run, b0.cv[c], 'new', b0, c) : routeThen(run, b0.nx || b0, 'new', b0); }
   const h = b0.h || b0, steps = routeThen(run, h);
   if (run.rules) steps.push(todayStep(run, b0, h));
   return steps;
 }
-// the new run's one new step, in its place right after the first rules pass: the binding close-up
-const NEXT_STAGE = { id: 'binding', actor: 'sonnet', title: 'Look again at the binding', file: 'rules.binding_candidates, reader.check_bindings (branch binding-closeup)',
-  detail: 'New in this run. A spine read as a paperback is skipped at the first rules pass, before any check could see it, and a hardcover without its dust jacket is easily read as one. So each spine skipped as a paperback on a rare or extremely rare shelf, by a known author, whose title as a hardcover would be valued from its own sales at or above the minimum (one of them not a paperback), gets a close-up: Sonnet says hardcover, paperback or unclear from how it is bound. A hardcover goes back through the rules as one, with the usual checks of a pull or lead. In the app it runs right after the first rules pass.' };
+// the binding close-up, in its place right after the first rules pass
+const NEXT_STAGE = { id: 'binding', actor: 'sonnet', title: 'Look again at the binding', file: 'rules.binding_candidates, reader.check_bindings',
+  detail: 'A spine read as a paperback is skipped at the first rules pass, before any check could see it, and a hardcover without its dust jacket is easily read as one. So each spine skipped as a paperback on a rare or extremely rare shelf, by a known author, whose title as a hardcover would be valued from its own sales at or above the minimum (one of them not a paperback), gets a close-up: Sonnet says hardcover, paperback or unclear from how it is bound. A hardcover goes back through the rules as one, with the usual checks of a pull or lead. In the app it runs right after the first rules pass.' };
 const PAIDNAME = { feet: 'its spine foot read', edition: 'its leather edition matched', dates: 'its printing dated', notes: 'Opus notes', firsts: 'its spine compared with first-edition photos' };
 function bindingStep(run, b, nx) {      // b: the book in the old run; nx: the same book in the new run
   const P = (run.next.photos || {})[b.p] || null, bd = nx.binding, o1 = OUTCOMES[nx.outcome];
@@ -830,7 +950,7 @@ function bindingStep(run, b, nx) {      // b: the book in the old run; nx: the s
   let state, text;
   if (!bd) {
     state = 'skip';
-    text = `New in this run: a close-up of the binding of the spines the first rules pass set aside as paperbacks, when their titles sell as hardcovers. ${P && P.asked ? `On this photo ${plural(P.asked, 'spine')} got one; this book wasn't one of them.` : 'No spine on this photo was one of them.'}`;
+    text = `A close-up of the binding of the spines the first rules pass set aside as paperbacks, when their titles sell as hardcovers. ${P && P.asked ? `On this photo ${plural(P.asked, 'spine')} got one; this book wasn't one of them.` : 'No spine on this photo was one of them.'}`;
   } else if (bd.binding !== 'hardcover') {
     state = 'done';
     text = `Sonnet looked at how it's bound, up close: <b>${esc(bd.binding || 'no answer')}</b>${how}. So it stays a paperback, and stays out: <b>${esc(o1.name)}</b>${nx.reason ? ` (${esc(nx.reason)})` : ''}.`;
@@ -838,11 +958,35 @@ function bindingStep(run, b, nx) {      // b: the book in the old run; nx: the s
     state = nx.out <= 1 || EVIDENCE.some(k => nx.e.has(k)) ? 'pass' : 'exit';
     text = `Sonnet looked at how it's bound, up close: <b>hardcover</b>${how}. The rules ran again with it as a hardcover: ${state === 'pass' ? 'it came out a pull or lead, so it goes on to the paid checks below.' : `still out: <b>${esc(o1.name)}</b>${nx.reason ? ` (${esc(nx.reason)})` : ''}.`}`;
   }
-  return { id: 'binding', kind: 'pay', st: NEXT_STAGE, state, text, title: NEXT_STAGE.title, isNew: true, zoom: 'photo', hl: 'binding', who: nx,
+  return { id: 'binding', kind: 'pay', st: NEXT_STAGE, state, text, title: NEXT_STAGE.title, zoom: 'photo', hl: 'binding', who: nx,
     reeval: !!bd && bd.binding === 'hardcover', gates: state === 'exit', line: bd ? `close-up: ${bd.binding || 'no answer'}${bd.jacket ? ', jacket: ' + bd.jacket : ''}${state === 'pass' ? ' → back in as a hardcover' : ''}` : '',
     pay: { binding: true, n: P ? P.calls : 0, cost: P ? P.spent : 0, measured: true, model: 'Sonnet', scope: "the photo's binding close-up and the checks after it", short: P && P.asked ? plural(P.asked, 'spine') : 'no spines', mine: 0 },
-    batch: P && P.asked ? `Sonnet, one call per sheet of close-ups: ${plural(P.asked, 'spine')} on this photo, ${P.hardcovers ? `${P.hardcovers === 1 ? 'one' : num(P.hardcovers)} said to be ${P.hardcovers === 1 ? 'a hardcover' : 'hardcovers'}` : 'none of them a hardcover'}. With the checks that followed, the new run's calls on this photo cost ${usd3(P.spent)} (${plural(P.calls, 'call')}).`
-      : 'No spine on this photo was set aside as a paperback whose title sells as a hardcover, so the new run made no calls here.' };
+    batch: P && P.asked ? `Sonnet, one call per sheet of close-ups: ${plural(P.asked, 'spine')} on this photo, ${P.hardcovers ? `${P.hardcovers === 1 ? 'one' : num(P.hardcovers)} said to be ${P.hardcovers === 1 ? 'a hardcover' : 'hardcovers'}` : 'none of them a hardcover'}. With the checks that followed, the calls on this photo cost ${usd3(P.spent)} (${plural(P.calls, 'call')}).`
+      : 'No spine on this photo was set aside as a paperback whose title sells as a hardcover, so no call was made here.' };
+}
+// a candidate's one new step, right before the rules: the Specialty Genres sales
+const NICHE_STAGE = { id: 'niche', actor: 'code', title: 'Search Specialty Genres too', file: 'refdata.comps (a candidate: not in the app)',
+  detail: 'A candidate change, not in the app. Today the rules value a book from the Specialty Genres sales only when the other sales files have no sale of its title. Each candidate also adds them in more cases: A when the sales that could value the copy are all signed; B and C whenever A does, and also when the other files have few unsigned sales of the title (at most 1, at most 2); D always. Plain code, free: it is part of looking up a book\'s sales, so it happens each time the rules run.' };
+function nicheStep(run, v, b0, k) {       // v: the book in candidate k; b0: the book in the old run
+  const base = b0.nx || b0, L = run.cand.look[b0.id], sold = run.cand.sales[b0.id], o0 = OUTCOMES[base.outcome], o1 = OUTCOMES[v.outcome], nm = COLNAME[k];
+  const said = x => `<b>${esc(OUTCOMES[x.outcome].name)}${x.n ? ' #' + x.n : ''}</b>${x.out > 1 && x.reason ? ` (${esc(x.reason)})` : x.value != null ? ` (about ${esc(money(x.value))})` : ''}`;
+  let state, text, line = '';
+  if (!L) { state = 'unreached'; text = `The rules never look up this book's sales${base.stopId && GATES.findIndex(g => g.id === base.stopId) < GATES.findIndex(g => g.id === 'g_match') ? `: it is out before that, at the check <b>“${esc(GATES.find(g => g.id === base.stopId).q)}”</b>` : ''}, so no candidate changes anything.`; }
+  else {
+    const [main, uns, niche, bits] = L, others = main ? `The other sales files have <b>${plural(main, 'sale')}</b> of this title, ${uns === 0 ? (main === 1 ? 'signed' : 'all signed') : uns === main ? (main === 1 ? 'unsigned' : 'all unsigned') : `${num(uns)} unsigned`}` : 'The other sales files have <b>no sale</b> of this title';
+    const only = uns > 0 && (bits & CBIT.A) && main ? ', and only the signed ones could value this copy' : '';
+    const listed = sold && sold.length ? `<ul class="sold">${sold.map(x => `<li><b>${esc(money(x[0]))}</b>${x[1] ? ` · ${esc(x[1])}` : ''} · ${esc(x[2])}</li>`).join('')}${niche > sold.length ? `<li class="note">and ${num(niche - sold.length)} more</li>` : ''}</ul>` : '';
+    if (!(bits & CBIT[k])) { state = 'skip'; text = `${others}, so ${esc(nm)} doesn't search Specialty Genres for it${niche ? ` (which has ${plural(niche, 'sale')} of it)` : ''}. Same as the baseline: ${said(base)}.`; }
+    else {
+      state = 'done';
+      const why = k === 'D' ? `${others}. ${esc(nm)} always searches Specialty Genres as well` : bits & 1 ? `${others}, so Specialty Genres is searched, as in the baseline` : `${others}${only}, so ${esc(nm)} searches Specialty Genres as well`;
+      line = niche ? `${plural(niche, 'sale')} there` : 'no sale there';
+      const same = v.out === base.out && v.value === base.value;
+      text = `${why}: <b>${niche ? plural(niche, 'sale') : 'no sale'}</b> of this title there.${niche ? listed : ''} ${same ? `Nothing changes: ${said(v)}, as in the baseline.` : `<b>${esc(nm)}:</b> ${said(v)}. <b>Baseline:</b> ${said(base)}.`}`;
+    }
+  }
+  return { id: 'niche', kind: 'filter', st: NICHE_STAGE, state, text, title: NICHE_STAGE.title, isNew: true, free: true, zoom: 'photo', hl: 'none', line,
+    batch: `Plain code, no Claude call, no cost: ${esc(nm)}'s sales lookup, for every book on this photo whose sales the rules look up.` };
 }
 // the last step on a replayed run: today's rules over everything the run read and found (free; nothing is read again)
 const EVIDENCE_NAME = { feet: 'a read of its spine foot', dates: 'a printing date', notes: 'Opus notes' };
@@ -863,8 +1007,13 @@ function todayStep(run, b, h) {
     batch: `Plain code, no Claude call, no cost: today's rules over all ${plural(P.mine ? P.mine.length : P.books || 0, 'spine')} on this photo, using this run's readings and what its paid checks found. Nothing is read again.`,
     zoom: 'photo', hl: 'outcome', gates: true, title: run.next ? "Old run: today's rules" : "Today's rules", line: gateLine(b, nowC) };
 }
-function routeThen(run, b, as, b0) {   // as: 'old' or 'new' on a run with a new run (b0: the book in the old run); else the run at the time
+function routeThen(run, b, as, b0, cand) {   // as: 'old' or 'new' on a run with a new run (b0: the book in the old run; cand: a candidate's letter); else the run at the time
   const P = run.per[b.p] || {}, e = b.e, newer = run.newer, steps = [], C = P.cost || { n: {}, usd: {} };
+  const who = as === 'old' ? 'the old run' : cand ? 'candidate ' + cand : 'the baseline';
+  // a check that a live scan would make for a book this replay puts on the list, but the replay (free) doesn't pay for
+  const untested = k => !!as && as !== 'old' && (lateC || listed) && hasStep(run, k) && !e.has(k) && !(k !== 'notes' && e.has('flat')) && !(k === 'feet' && e.has('short')) && !(k === 'notes' && b.copy);
+  const markUntested = k => { const x = steps[steps.length - 1]; if (x.id !== k || x.state !== 'skip' || !untested(k)) return; x.untested = true; if (!lateC) x.text = `The baseline doesn't list it, so this check wasn't made, and this free replay doesn't pay for it. A live scan would.`; };
+  const base = cand ? b0.nx || b0 : b, moved = !!cand && b.out !== base.out, listed = moved && b.out <= 1 && base.out > 1;
   const others = (k) => P.c[k] - (e.has(k) ? 1 : 0);
   const isC = (b.out <= 1);
   // the new run brings back a spine the first pass set aside as a paperback when the close-up says it's a hardcover
@@ -897,7 +1046,7 @@ function routeThen(run, b, as, b0) {   // as: 'old' or 'new' on a run with a new
     if (state === 'unreached' || out) mine = 0;
     add(id, 'pay', n ? state : state === 'done' ? 'done' : 'skip', text, batch, Object.assign({ pay: { n, cost, measured, model: MODEL[PAID[id].m], scope: scope.what, short: scope.short, mine } }, extra || {}));
     steps[steps.length - 1].pay.mine = steps[steps.length - 1].state === 'unreached' ? 0 : mine;
-    if (fresh(id)) { const x = steps[steps.length - 1]; x.fresh = true; x.text = '<b>New run, after the close-up:</b> ' + x.text; x.pay = Object.assign({}, x.pay, { fresh: true, mine: 0 }); }
+    if (fresh(id)) { const x = steps[steps.length - 1]; x.fresh = true; x.text = '<b>After the close-up:</b> ' + x.text; x.pay = Object.assign({}, x.pay, { fresh: true, mine: 0 }); }
   };
   const sheets = k => '≈' + plural(C.n[k] || 0, 'sheet');
 
@@ -946,21 +1095,23 @@ function routeThen(run, b, as, b0) {   // as: 'old' or 'new' on a run with a new
     if (last && EV.slice(EV.indexOf(last) + 1).some(eligible)) exitAfter = last; }
   const dropNote = () => ` <b>The rules ran again right after this step and dropped it: ${esc(OUTCOMES[b.outcome].name)}</b>${b.reason ? ` (${esc(b.reason)})` : ''}. <span class="note">(Inferred: it had this step but not the next one it qualified for. The run stores only the last decision.)</span>`;
   const markExit = k => { if (exitAfter !== k) return; const x = steps[steps.length - 1]; x.state = 'exit'; out = true; x.text += dropNote(); x.gates = true; x.line = gateLine(b, false); };
-  if (rescued) add('rules', 'filter', 'aside', `The first rules pass would skip it here${gq(b0)}: <b>${esc(OUTCOMES[b0.outcome].name)}</b>${b0.reason ? ` (${esc(b0.reason)})` : ''}.${readPb(b0)} But its title sells as a hardcover, at or above this shelf's minimum, so the new run sets it aside instead of dropping it, and takes a close-up of its binding next.`,
-    `Plain code, no Claude call, no cost: all <b>${plural(spines, 'spine')}</b> on this photo in one pass. Only pulls and leads go on; in the new run, spines set aside as paperbacks whose titles sell as hardcovers get a close-up first.`,
+  if (cand) { const x = nicheStep(run, b, b0, cand); if (out) x.state = 'unreached'; steps.push(x); }
+  if (rescued) add('rules', 'filter', 'aside', `The first rules pass would skip it here${gq(b0)}: <b>${esc(OUTCOMES[b0.outcome].name)}</b>${b0.reason ? ` (${esc(b0.reason)})` : ''}.${readPb(b0)} But its title sells as a hardcover, at or above this shelf's minimum, so it is set aside instead of dropped, and gets a close-up of its binding next.`,
+    `Plain code, no Claude call, no cost: all <b>${plural(spines, 'spine')}</b> on this photo in one pass. Only pulls and leads go on; spines set aside as paperbacks whose titles sell as hardcovers get a close-up first.`,
     { zoom: 'photo', hl: 'outcome', gates: true, who: b0, title: 'Rules: pull or lead so far?', line: gateLine(b0, false) });
   else add('rules', 'filter', firstExit ? 'exit' : 'pass',
     firstExit ? `The rules dropped it here${gq(b)}: <b>${esc(OUTCOMES[b.outcome].name)}</b>${b.reason ? ` (${esc(b.reason)})` : ''}.${readPb(b)} It gets none of the paid evidence steps below.${!nb ? ''
         : nb.binding === 'hardcover' ? ` <b>The new run doesn't stop here:</b> its title sells as a hardcover, so the new run takes a close-up of its binding (see the New run flowchart).`
         : as === 'old' ? ` The new run took a close-up of its binding, since its title sells as a hardcover, and it stays out there too (close-up: ${esc(nb.binding || 'no answer')}).`
-        : ' Its title sells as a hardcover, so the new run takes a close-up of its binding next, in case the read was wrong.'}`
+        : ' Its title sells as a hardcover, so it gets a close-up of its binding next, in case the read was wrong.'}`
+      : listed ? `With its Specialty Genres sales it comes out a pull or lead, so it goes on to the paid evidence steps. The baseline ends it as <b>${esc(OUTCOMES[base.outcome].name)}</b>${base.reason ? ` (${esc(base.reason)})` : ''}.`
       : b.first ? `First decision: <b>${esc(OUTCOMES[b.first].name)}</b>. As a pull or lead it goes on to the paid evidence steps, and the rules run again after each.`
         : 'It came out a pull or lead (the run does not store which), so it goes on to the paid evidence steps. The rules run again after each, so it can still be dropped.',
     `Plain code, no Claude call, no cost: all <b>${plural(spines, 'spine')}</b> on this photo in one pass. Only pulls and leads go on.`,
     { zoom: 'photo', hl: 'outcome', gates: firstExit, title: 'Rules: pull or lead so far?', line: firstExit ? gateLine(b, false) : '✓ pull or lead: goes on' });
   if (as === 'new') { const x = bindingStep(run, b0, b); if (out && x.state === 'skip') x.state = 'unreached';   // already out, and not looked at
     steps.push(x); if (x.state === 'exit') out = true; }
-  const candText = (k, what) => lateC ? `At the time it wasn't a pull or lead, so its ${what} was not read, and the ${as} run doesn't pay for that check again.`
+  const candText = (k, what) => lateC ? `At the time it wasn't a pull or lead, so its ${what} was not read, and this free replay doesn't pay for that check.`
     : !(isC || b.first || wasCand) ? `Not a pull or lead at this point, so its ${what} was not read.`
     : e.has('flat') ? `It lies flat, and flat books are left out of this step, so its ${what} was not read.`
     : k === 'feet' && e.has('short') ? 'Its box on the photo is not tall enough for a close-up of the foot (a stacked or short spine), so its foot was not read.'
@@ -971,7 +1122,7 @@ function routeThen(run, b, as, b0) {   // as: 'old' or 'new' on a run with a new
   pay('feet', e.has('feet') ? 'done' : 'skip', e.has('feet') ? 'Sonnet read its spine foot, where publishers, reprint series and book clubs put logos. The rules ran again: a book-club or reprint foot drops it.' : candText('feet', 'foot'),
     batchFor('feet', 'Read', `up to ${CAPS.feet} feet a photo, on at most ${SHEETS.feet} sheets of three rows, one Sonnet call per sheet`),
     { what: `sheets of spine feet: ${sheets('feet')} holding ${plural(P.c.feet, 'foot', 'feet')}, one call per sheet`, short: `${sheets('feet')} · ${plural(P.c.feet, 'foot', 'feet')}`, share: P.c.feet }, { zoom: 'photo', hl: 'feet', reeval: e.has('feet') });
-  markExit('feet');
+  markUntested('feet'); markExit('feet');
   if (hasStep(run, 'edition')) pay('edition', e.has('edition') ? 'done' : 'skip', e.has('edition') ? 'Leatherbound with no publisher on the spine: Haiku compared it with up to 5 sale photos. The rules ran again.' : 'Not a leatherbound copy without a publisher.',
     batchFor('edition', 'Compared', 'Haiku calls, 4 at a time'), { what: 'just this book: one Haiku call per book', short: 'just this book', share: P.c.edition }, { zoom: 'photo', hl: 'edition', reeval: e.has('edition') });
   markExit('edition');
@@ -979,42 +1130,52 @@ function routeThen(run, b, as, b0) {   // as: 'old' or 'new' on a run with a new
     : e.has('dates') ? 'Sonnet estimated when this copy was printed, so it is valued from sales of its own years. The rules ran again: its value can fall below the minimum.' : candText('dates', 'printing date'),
     batchFor('dates', 'Dated', `up to ${CAPS.dates} spines a photo, on at most ${SHEETS.dates} sheets of two rows, one Sonnet call per sheet`),
     { what: `sheets of spines to date: ${sheets('dates')} holding ${plural(P.c.dates, 'spine')}, one call per sheet`, short: `${sheets('dates')} · ${plural(P.c.dates, 'spine')}`, share: P.c.dates }, { zoom: 'photo', hl: 'dates', reeval: e.has('dates') });
-  markExit('dates');
-  pay('notes', e.has('notes') ? 'done' : 'skip', e.has('notes') ? 'Opus wrote bibliographic notes: first edition, issue points, lookalikes. The rules ran again.' : lateC ? `At the time it wasn't a pull or lead, so it got no notes, and the ${as} run doesn't pay for them again.` : isC || wasCand ? 'Not in this photo\'s notes.' : 'Only pulls and leads get notes.',
+  markUntested('dates'); markExit('dates');
+  pay('notes', e.has('notes') ? 'done' : 'skip', e.has('notes') ? 'Opus wrote bibliographic notes: first edition, issue points, lookalikes. The rules ran again.' : lateC ? `At the time it wasn't a pull or lead, so it got no notes, and this free replay doesn't pay for them.` : isC || wasCand ? 'Not in this photo\'s notes.' : 'Only pulls and leads get notes.',
     P.c.notes ? `<b>One Opus call</b> for ${plural(P.c.notes, 'candidate')} on this photo (up to ${CAPS.notes})${e.has('notes') ? ', this one included' : ''}.` + (P.c.notes >= CAPS.notes && P.cands0 > CAPS.notes ? ` <b>Cap reached:</b> ${plural(P.cands0 - CAPS.notes, 'candidate')} went without.` : '') : 'No notes on this photo.',
     { what: `the photo's candidates: one Opus call for all ${plural(P.c.notes, 'pull or lead', 'pulls and leads')} on the photo`, short: `1 call · ${plural(P.c.notes, 'candidate')}`, share: P.c.notes }, { zoom: 'photo', hl: 'notes', reeval: e.has('notes') });
-  markExit('notes');
+  markUntested('notes'); markExit('notes');
   if (hasStep(run, 'firsts')) pay('firsts', e.has('firsts') ? 'done' : 'skip', e.has('firsts') ? 'Haiku compared its spine with first-edition photos. Adds a line to the card; the value does not change.' : 'Not valued from first-edition sales.',
     batchFor('firsts', 'Compared', 'Haiku calls, 4 at a time'), { what: 'just this book: one Haiku call per book', short: 'just this book', share: P.c.firsts }, { zoom: 'photo', hl: 'firsts' });
+  if (cand && listed && steps[steps.length - 1].id === 'firsts' && !e.has('firsts') && (((run.cand.extra || {})[cand] || {})[b0.id] & 1)) { const x = steps[steps.length - 1];
+    if (x.state === 'skip') { x.untested = true; x.text = 'Valued from first-edition sales, so a live scan would compare its spine with their photos. This free replay doesn\'t pay for that; the value would not change.'; } }
   const reruns = 1 + ['feet', 'edition', 'dates', 'notes'].filter(k => P.c[k]).length + (P.c.firsts ? 2 : 0);
   add('final', 'filter', firstExit ? 'unreached' : isC ? 'pass' : 'exit',
     firstExit || exitAfter ? 'The rules ran again over the whole photo, but this book was already out.'
-      : isC ? `Last rules run for this photo: it passed every check and ${as ? `the ${as} run ends it as` : run.rules ? 'the run ended with it as' : 'ends as'} <b>${esc(OUTCOMES[b.outcome].name)}${b.n ? ' #' + b.n : ''}</b>.`
+      : isC ? `Last rules run for this photo: it passed every check and ${as ? `${who} ends it as` : run.rules ? 'the run ended with it as' : 'ends as'} <b>${esc(OUTCOMES[b.outcome].name)}${b.n ? ' #' + b.n : ''}</b>.${listed ? ` The baseline ends it as <b>${esc(OUTCOMES[base.outcome].name)}</b>${base.reason ? ` (${esc(base.reason)})` : ''}.${(lack => lack.length ? ` <b>Not tested:</b> as a new pull or lead it would also get ${lack.join(', ')} in a live scan, and that could still drop it.` : '')([['feet', 'a read of its spine foot'], ['dates', 'a printing date'], ['notes', 'Opus notes']].filter(x => !e.has(x[0]) && !(x[0] !== 'notes' && e.has('flat')) && !(x[0] === 'notes' && b.copy)).map(x => x[1]))}` : ''}`
         : `Dropped on a later rules run, after the evidence passes (the run does not store which one): <b>${esc(OUTCOMES[b.outcome].name)}</b>${b.reason ? ` (${esc(b.reason)})` : ''}.`,
     `The rules ran <b>${plural(reruns, 'time')}</b> on this photo (up to 7), each time over all ${plural(spines, 'spine')}. Free.`,
     { zoom: 'photo', hl: 'outcome', gates: !firstExit && !exitAfter, title: as ? 'Apply the rules, last time' : run.rules ? 'At the time: the last rules run' : 'Rules, last run: still a pull or lead?', line: firstExit || exitAfter ? 'already out' : gateLine(b, isC) });
-  if (as) steps.forEach(x => { x.col = as; if (!x.who) x.who = b; });
+  if (as) steps.forEach(x => { x.col = cand || as; if (!x.who) x.who = b; });
   return steps;
 }
 
 const FINAL = { id: 'final', actor: 'code', title: 'Apply the rules, last time', file: 'rules.evaluate / assess' };
 const TITLE = { shelves: 'Find the shelves', read: 'Read the spines', second: 'Opus second read', closeup: 'Close-ups of unclear spines', note: 'Apply the scan note',
-  feet: 'Read spine feet', edition: 'Match leather editions', dates: 'Date the copies', notes: 'Opus bibliographic notes', firsts: 'Compare with first editions', today: "Today's rules", binding: 'Look again at the binding' };
+  feet: 'Read spine feet', edition: 'Match leather editions', dates: 'Date the copies', notes: 'Opus bibliographic notes', firsts: 'Compare with first editions', today: "Today's rules", binding: 'Look again at the binding', niche: 'Search Specialty Genres too' };
 const titleOf = s => s.title || TITLE[s.id] || s.st.title;
-const actorOf = s => s.id === 'final' || s.id === 'rules' || s.id === 'dedupe' || s.id === 'today' ? 'code' : s.id === 'binding' ? 'sonnet' : s.st.actor;
+const actorOf = s => s.id === 'final' || s.id === 'rules' || s.id === 'dedupe' || s.id === 'today' || s.id === 'niche' ? 'code' : s.id === 'binding' ? 'sonnet' : s.st.actor;
 const PHASE = { shelves: 'Read (photos side by side)', read: 'Read (photos side by side)', second: 'Read (photos side by side)', dedupe: 'Read (photos side by side)',
   closeup: 'Read (photos side by side)', note: 'Wait for every photo', rules: 'Decide (photos side by side)',
-  feet: 'Decide (photos side by side)', edition: 'Decide (photos side by side)', dates: 'Decide (photos side by side)', notes: 'Decide (photos side by side)', firsts: 'Decide (photos side by side)', final: 'Decide (photos side by side)', today: "Today's rules, on what this run read", binding: 'Decide (photos side by side)' };
+  feet: 'Decide (photos side by side)', edition: 'Decide (photos side by side)', dates: 'Decide (photos side by side)', notes: 'Decide (photos side by side)', firsts: 'Decide (photos side by side)', final: 'Decide (photos side by side)', today: "Today's rules, on what this run read", binding: 'Decide (photos side by side)', niche: 'Decide (photos side by side)' };
 const atEnd = s => s.id === 'final' || s.id === 'today' || s.state === 'exit';
 // which books made it to each route step: every book's route is worked out once per run.
 // "made it" = the book was still in when this step ran (it may still have been dropped AT this step); "out" = it had already left.
-function reach(run, col) {    // on a run with a new run, per route: col 'old' or 'new' (S.col by default)
+function reach(run, col) {    // on a run with a new run, per route: the baseline's, a candidate's or (for the costs) the old one (S.col by default)
   const key = run.next ? col || S.col : 'one'; run.reached = run.reached || {};
   if (run.reached[key]) return run.reached[key];
+  // a candidate: the baseline's, worked out again only for the books the candidate changes
+  if (CANDS.includes(key) && run.cand) {
+    const m = new Map([...reach(run, 'new')].map(([id, set]) => [id, new Set(set)]));
+    for (const id of Object.keys(run.cand.rows[key] || {})) { const x = run.books[id]; m.forEach(set => set.delete(x.id));
+      for (const s of route(run, x, key)) { if (!m.has(s.id)) m.set(s.id, new Set()); if (s.state !== 'unreached' && s.state !== 'na') m.get(s.id).add(x.id); } }
+    m.set('niche', new Set(Object.keys(run.cand.look).map(Number)));
+    return run.reached[key] = m;
+  }
   const m = new Map();
   let shares = 0;
   for (const x of run.books) for (const s of route(run, x, key)) { if (!m.has(s.id)) m.set(s.id, new Set()); if (s.state !== 'unreached' && s.state !== 'na') m.get(s.id).add(x.id); if (s.pay) shares += s.pay.mine || 0; }
-  if (key !== 'new') run.shareSum = shares;          // what the run paid: the old route's shares
+  if (key === 'old' || key === 'one') run.shareSum = shares;          // what the run paid: the old route's shares
   return run.reached[key] = m;
 }
 
@@ -1040,7 +1201,7 @@ function runPicker() {
   for (const [label, list] of groups) { const parent = label ? sel.appendChild(Object.assign(document.createElement('optgroup'), { label })) : sel;
   for (const r of list) {
     const x = summary(r), cats = [...new Set(r.photos.map(p => catName(p).toLowerCase()))].join(', ') || 'no photos';
-    const o = new Option(`${st[r.id] ? '★ ' : ''}${whenText(r.created)} · ${short(r.capture, 18)} · ${cats} · ${plural(x.spines, 'spine')}, ${plural(x.pulls, 'pull')}, ${plural(x.leads, 'lead')}${r.status && r.status !== 'done' ? ' · ' + r.status : ''}${(n => n ? ` · ✎ ${num(n)} marked` : '')(marksOnRun(r.id))}${r.next && (r.next.asked || r.next.changed) ? (n => ` · new run: ${plural(r.next.changed, 'change')}${n.net ? ` (${n.net > 0 ? '+' : '−'}${Math.abs(n.net)})` : ''}`)(netOf(getRun(r.id))) : ''}`, r.id);
+    const o = new Option(`${st[r.id] ? '★ ' : ''}${whenText(r.created)} · ${short(r.capture, 18)} · ${cats} · ${plural(x.spines, 'spine')}, ${plural(x.pulls, 'pull')}, ${plural(x.leads, 'lead')}${r.status && r.status !== 'done' ? ' · ' + r.status : ''}${(n => n ? ` · ✎ ${num(n)} marked` : '')(marksOnRun(r.id))}${r.cand ? byText(k => netText(getRun(r.id), k)).map(([ks, t]) => ` · ${ks} ${t}`).join('') : ''}`, r.id);
     o.title = `${r.id}\n${r.photos.map(p => p.name).join('\n')}`; parent.appendChild(o);
   } }
   sel.value = S.run;
@@ -1052,32 +1213,33 @@ function runPicker() {
     : `${on ? 'Unstar' : 'Star'} this run. ${shared ? 'Stars are saved in the app: everyone signed in sees the same ones.' : 'Stars here are kept in this browser only.'}`;
   sb.onclick = () => { if (r) toggleStar(r); };
   if (r) { const info = document.getElementById('runinfo'), w = when(r.created);
-    info.innerHTML = `${shared && STARS.err && STARS.state === 'on' ? `<b>Star not saved:</b> ${esc(STARS.err)} · ` : ''}${usd(r.spent)} of ${usd(r.cap)} cap · took ${dur(r.seconds)} · code <code>${esc(r.baseline || '—')}</code>${r.reread ? ' · re-read' : ''}${r.next ? ` · old run: today's rules <code>${esc(r.rules)}</code> on this run's readings · new run: + the binding close-up, ${r.next.asked ? `${plural(r.next.asked, 'spine')} looked at, ${usd3(r.next.spent)}, ${r.next.changed ? plural(r.next.changed, 'book') + ' decided differently' : 'no decision changed'}` : 'no spine qualified, so no change'}` : r.rules ? ` · decisions: today's rules <code>${esc(r.rules)}</code> on this run's readings, ${r.changed ? plural(r.changed, 'book') + ' decided differently than at the time' : 'the same as at the time'}` : ''}`;
+    info.innerHTML = `${shared && STARS.err && STARS.state === 'on' ? `<b>Star not saved:</b> ${esc(STARS.err)} · ` : ''}${usd(r.spent)} of ${usd(r.cap)} cap · took ${dur(r.seconds)} · code <code>${esc(r.baseline || '—')}</code>${r.reread ? ' · re-read' : ''}${r.next ? ` · decisions: the baseline (rules <code>${esc(r.rules)}</code> and the binding close-up) on this run's readings · close-up: ${r.next.asked ? `${plural(r.next.asked, 'spine')}, ${usd3(r.next.spent)}` : 'no spine qualified'}` : r.rules ? ` · decisions: today's rules <code>${esc(r.rules)}</code> on this run's readings, ${r.changed ? plural(r.changed, 'book') + ' decided differently than at the time' : 'the same as at the time'}` : ''}`;
     info.title = `${DATA().source || ''}. Started ${w.utc}.`; }
   sel.onchange = () => { stop(); inl = null; S.run = sel.value; S.book = null; S.at = 0; S.focus = 'book'; S.f = 'all'; S.ph = 'all'; S.s = ''; render(); };
 }
 
 const ORDER = [0, 1, 2, 3];
 function bookList(run, made, stepName) {
-  const qq = S.s.toLowerCase();
-  const hits = run.books.filter(b => (S.f === 'all' || (S.f === 'marked' ? hasMark(run.id, b.id) : S.f === 'changed' ? (run.next ? b.nchanged : b.changed) : b.outcome === S.f)) && (S.ph === 'all' || b.p === +S.ph) && (!qq || (b.tag || '').toLowerCase() === qq || (b.label || '').toLowerCase().includes(qq) || (b.spine || '').toLowerCase().includes(qq) || (b.reason || '').toLowerCase().includes(qq)))
-    .sort((a, b) => (run.next ? a.nx.out - b.nx.out : a.out - b.out) || (a.p - b.p) || ((a.shelf ?? 99) - (b.shelf ?? 99)) || ((a.pos ?? 0) - (b.pos ?? 0)));
-  const counts = run.books.reduce((a, b) => (a[b.outcome] = (a[b.outcome] || 0) + 1, a), {});
-  const cap = 150;
+  const qq = S.s.toLowerCase(), cd = new Map(candDiff(run).map(x => [x.b.id, x])), order = [...cd.keys()], at = b => cd.has(b.id) ? order.indexOf(b.id) : order.length;
+  const hits = run.books.filter(b => (S.f === 'all' || (S.f === 'marked' ? hasMark(run.id, b.id) : S.f === 'changed' ? !run.next && b.changed : S.f === 'cand' ? cd.has(b.id) : b.nx.outcome === S.f)) && (S.ph === 'all' || b.p === +S.ph) && (!qq || (b.tag || '').toLowerCase() === qq || (b.label || '').toLowerCase().includes(qq) || (b.spine || '').toLowerCase().includes(qq) || (b.reason || '').toLowerCase().includes(qq)))
+    .sort((a, b) => (at(a) - at(b)) || (run.next ? a.nx.out - b.nx.out : a.out - b.out) || (a.p - b.p) || ((a.shelf ?? 99) - (b.shelf ?? 99)) || ((a.pos ?? 0) - (b.pos ?? 0)));
+  const counts = run.books.reduce((a, b) => (a[b.nx.outcome] = (a[b.nx.outcome] || 0) + 1, a), {});
+  const cap = 150, nChg = hits.filter(b => cd.has(b.id)).length, whole = ['all', 'cand'].includes(S.f) && S.ph === 'all' && !qq, nets = !whole ? '' : byText(k => netHtml(run, k)).map(([ks, t]) => `<b>${ks}</b> ${t}`).join(' · ');
+  const head = i => !run.cand ? '' : i === 0 && nChg ? `<div class="bh chg"><b>A–D change ${num(nChg)} of ${plural(hits.length, 'book')}</b>${nets ? `<span>${nets}</span>` : ''}</div>` : i === nChg ? `<div class="bh"><b>Same in A, B, C and D: ${nChg ? 'the other ' : hits.length > 1 ? 'all ' : ''}${plural(hits.length - nChg, 'book')}</b></div>` : '';
   const nOut = run.books.length - made.size;
   return `<div class="colname"><b>Books</b><span>every spine in this run</span></div>
     <div class="reach ${S.focus === 'step' ? 'focus' : ''}" id="reach">${S.focus === 'step' ? '<b>Step selected.</b> ' : ''}At step <b>${esc(stepName)}</b>: <b>${plural(made.size, 'book')}</b> made it this far (bold${S.focus === 'step' ? ', thick boxes on the photo' : ''})${nOut ? `, ${num(nOut)} already out (grey)` : ', none out yet'}.${S.focus === 'step' ? ' Click a book to select it instead.' : ''}</div>
     <input type="search" id="bs" placeholder="Search ${plural(run.books.length, 'book')} or type a box, e.g. B12…" value="${esc(S.s)}" aria-label="Search books">
-    <div class="filt" id="bf">${['all', ...OUTS, 'marked', ...((run.next ? run.nextChanged : run.rules && run.changed) ? ['changed'] : [])].map(f => `<button data-f="${f}" class="${S.f === f ? 'on' : ''}"${f === 'changed' ? ` title="${run.next ? 'Books the new run decides differently than the old run' : 'Books today\'s rules decide differently than the run did at the time'}"` : ''}>${f === 'all' ? 'All' : f === 'marked' ? '✎ Marked' : f === 'changed' ? 'Changed' : esc(OUTCOMES[f].name)} <small>${num(f === 'all' ? run.books.length : f === 'marked' ? marksOnRun(run.id) : f === 'changed' ? (run.next ? run.nextChanged : run.changed) : counts[f] || 0)}${f === 'marked' ? tally(run) : ''}</small></button>`).join('')}</div>
+    <div class="filt" id="bf">${['all', ...OUTS, 'marked', ...(run.cand ? ['cand'] : []), ...(!run.next && run.rules && run.changed ? ['changed'] : [])].map(f => `<button data-f="${f}" class="${S.f === f ? 'on' : ''}"${f === 'changed' ? ` title="Books today's rules decide differently than the run did at the time"` : f === 'cand' ? ' title="Books a candidate decides or values differently than the baseline"' : ''}>${f === 'all' ? 'All' : f === 'marked' ? '✎ Marked' : f === 'changed' ? 'Changed' : f === 'cand' ? 'A–D change' : esc(OUTCOMES[f].name)} <small>${num(f === 'all' ? run.books.length : f === 'marked' ? marksOnRun(run.id) : f === 'changed' ? run.changed : f === 'cand' ? cd.size : counts[f] || 0)}${f === 'marked' ? tally(run) : ''}</small></button>`).join('')}</div>
     ${run.per.length > 1 ? `<div class="filt" id="bp">${['all', ...run.per.map(p => p.i)].map(p => `<button data-p="${p}" class="${String(S.ph) === String(p) ? 'on' : ''}">${p === 'all' ? 'All photos' : 'Photo ' + (p + 1)}</button>`).join('')}</div>` : ''}
-    <div class="blist" id="bl">${hits.slice(0, cap).map(b => { const o = OUTCOMES[b.outcome], open = inl && inl.key === bkey(run.id, b.id);
-      return `<div class="brow"><button data-id="${b.id}" class="${b.id === S.book && S.focus === 'book' ? 'on' : ''} ${made.has(b.id) ? 'in' : 'out'}" ${tipAttr(`<b>${esc(o.name)}${b.n ? ' #' + b.n : ''}</b>${b.reason ? ': ' + esc(b.reason) : b.why ? ': ' + esc(short(b.why, 140)) : ''}<br><span style="opacity:.7">${made.has(b.id) ? 'made it to the selected step' : 'already out before the selected step'}</span>`)}>${b.tag ? `<span class="btag">${b.tag}</span>` : ''}<span class="tag" style="color:${o.color}"><i style="background:${o.color}"></i>${esc(o.name)}${b.n ? ' #' + b.n : ''}</span>${b.nchanged ? `<span class="arrow2" title="old run → new run">→</span><span class="tag" style="color:${OUTCOMES[b.nx.outcome].color}"><i style="background:${OUTCOMES[b.nx.outcome].color}"></i>${esc(OUTCOMES[b.nx.outcome].name)}${b.nx.n ? ' #' + b.nx.n : ''}</span>` : ''}${markSign(run, b)} ${esc(short(b.label || (b.leg === 'u' ? '(unreadable spine)' : '(nothing readable)'), 90))}<small>photo ${b.p + 1} · ${b.shelf == null ? 'no shelf' : `shelf ${b.shelf}, spine ${num(b.pos)} of ${num(b.of)}`}${b.copy ? ' · copy' : ''}${run.next ? (b.nx.binding ? ` · close-up: ${esc(b.nx.binding.binding || 'no answer')}` : '') : b.changed ? ` · was ${esc(OUTCOMES[b.h.outcome].name.toLowerCase())}` : ''}</small></button><button class="bx ${open ? 'open' : ''}" data-x="${b.id}" title="${open ? 'Close without saving' : markOf(run.id, b.id).has ? 'Edit this mark' : 'Mark this book'}" aria-expanded="${open}" aria-label="${open ? 'Close the editor' : 'Mark ' + esc(b.tag || 'this book')}">${open ? '▴' : '▾'}</button></div>${open ? inlineEditor(run, b) : ''}`; }).join('') || '<p class="note">No books match.</p>'}
+    <div class="blist" id="bl">${hits.slice(0, cap).map((b, i) => { const x = b.nx, o = OUTCOMES[x.outcome], open = inl && inl.key === bkey(run.id, b.id);
+      return head(i) + `<div class="brow"><button data-id="${b.id}" class="${b.id === S.book && S.focus === 'book' ? 'on' : ''} ${made.has(b.id) ? 'in' : 'out'}${cd.has(b.id) ? ' cd' : ''}" ${tipAttr(`<b>${esc(o.name)}${x.n ? ' #' + x.n : ''}</b>${x.reason ? ': ' + esc(x.reason) : x.why ? ': ' + esc(short(x.why, 140)) : ''}<br><span style="opacity:.7">${made.has(b.id) ? 'made it to the selected step' : 'already out before the selected step'}</span>`)}>${b.tag ? `<span class="btag">${b.tag}</span>` : ''}<span class="tag" style="color:${o.color}"><i style="background:${o.color}"></i>${esc(o.name)}${x.n ? ' #' + x.n : ''}</span>${markSign(run, b)} ${esc(short(b.label || (b.leg === 'u' ? '(unreadable spine)' : '(nothing readable)'), 90))}<small>photo ${b.p + 1} · ${b.shelf == null ? 'no shelf' : `shelf ${b.shelf}, spine ${num(b.pos)} of ${num(b.of)}`}${x.copy ? ' · copy' : ''}${cd.has(b.id) && x.out <= 1 && CANDS.some(k => cd.get(b.id).kinds[k] === 'value') ? ` · baseline ${esc(money(x.value))}` : ''}${run.next ? (x.binding ? ` · close-up: ${esc(x.binding.binding || 'no answer')}` : '') : b.changed ? ` · was ${esc(OUTCOMES[b.h.outcome].name.toLowerCase())}` : ''}</small>${cd.has(b.id) ? candCells(run, cd.get(b.id)) : ''}</button><button class="bx ${open ? 'open' : ''}" data-x="${b.id}" title="${open ? 'Close without saving' : markOf(run.id, b.id).has ? 'Edit this mark' : 'Mark this book'}" aria-expanded="${open}" aria-label="${open ? 'Close the editor' : 'Mark ' + esc(b.tag || 'this book')}">${open ? '▴' : '▾'}</button></div>${open ? inlineEditor(run, b) : ''}`; }).join('') || '<p class="note">No books match.</p>'}
     ${hits.length > cap ? `<p class="note">Showing ${cap} of ${num(hits.length)}. Search to narrow it down.</p>` : ''}</div>`;
 }
 
 // photo with boxes; the layer is transformed to zoom on a region
 function camera(run, b, s, made) {
-  const P = run.per[b.p], img = PHOTOS()[P.key], V = r => s.col === 'new' ? r.nx || r : r;   // the run this step is in
+  const P = run.per[b.p], img = PHOTOS()[P.key], V = r => s.col ? inCol(run, r, s.col) : r;   // the flowchart this step is in
   const rows = P.mine.filter(r => r.x1 > r.x0 && r.y1 > r.y0);
   const W = img ? img.w : P.w || Math.max(100, ...rows.map(r => r.x1)) * 1.02, H = img ? img.h : P.h || Math.max(100, ...rows.map(r => r.y1)) * 1.04;
   const inBatch = r => { const hl = s.hl; if (hl === 'shelf') return r.shelf === b.shelf && r.shelf != null; if (hl === 'tile') return r.ck === b.ck && b.ck != null;
@@ -1202,23 +1364,22 @@ function wirePanZoom() {
 
 function stepsFor(run, b) { return route(run, b); }
 
-// the book card's comparison: the SME's mark, the old run, the new run, and the +1 / -1 / = between them
+// the book card's comparison: the SME's mark, the baseline, and what the close-up found
 function compareBox(run, b) {
-  const nx = b.nx || b, m = markOf(run.id, b.id), c = symOf(run, b), bd = nx.binding;
+  const nx = b.nx, m = markOf(run.id, b.id), bd = nx.binding;
   const dec = x => `<b style="color:${OUTCOMES[x.outcome].color}">${esc(OUTCOMES[x.outcome].name)}${x.n ? ' #' + x.n : ''}</b>${x.out > 1 && x.reason ? ` <span class="note">(${esc(x.reason)})</span>` : x.value != null ? ` <span class="note">about ${esc(money(x.value))}</span>` : ''}`;
   const sme = !m.has ? '<span class="note">not marked</span>' : `<b>${esc(VLABEL[m.verdict || ''])}</b>${m.note && m.note.trim() ? ` <span class="note">“${esc(short(m.note.trim(), 160))}”</span>` : ''}`;
   const mk = (cc, k) => cc && cc.k !== 'nv' ? `<span class="mk ${k}" title="${k === 'ok' ? 'matches the SME' : "doesn't match the SME"}">${k === 'ok' ? '✓' : '✗'}</span>` : '';
-  const c0 = m.has ? callOf(b, m) : null, c1 = m.has ? callOf(nx, m) : null;
-  return `<dl class="cmp"><dt>The SME</dt><dd>${sme}</dd><dt>Old run</dt><dd>${dec(b)}${mk(c0, c0 && c0.k)}</dd><dt>New run</dt><dd>${dec(nx)}${mk(c1, c1 && c1.k)}${c && c.k !== 'nv' ? ` <span class="mk ${c.k}${c.sign.length > 1 ? ' wide' : ''}" title="${esc(c.tip)}">${c.sign}</span> <span class="note">${esc(c.text)}</span>` : ''}</dd>
+  const c1 = m.has ? callOf(nx, m) : null;
+  return `<dl class="cmp"><dt>The SME</dt><dd>${sme}</dd><dt>Baseline</dt><dd>${dec(nx)}${mk(c1, c1 && c1.k)}</dd>
     ${bd ? `<dt>Close-up</dt><dd>Sonnet: <b>${esc(bd.binding || 'no answer')}</b>${bd.jacket ? `, dust jacket: ${esc(bd.jacket)}` : ''}${bd.clues ? ` <span class="note">“${esc(bd.clues)}”</span>` : ''}</dd>` : ''}</dl>`;
 }
-// the runs the new run changes, with the SME's marks: one click to each
+// the runs where a candidate puts a book on the list or takes one off it, with the SME's marks: one click to each
 function nextBar() {
-  const rs = byNewest().filter(r => r.next); if (!rs.length) return '';
-  const hit = rs.map(r => ({ r, run: getRun(r.id) })).filter(x => x.run.nextChanged || x.r.next.asked);
-  const tot = rs.reduce((a, r) => { const n = netOf(getRun(r.id)); a.plus += n.plus; a.minus += n.minus; return a; }, { plus: 0, minus: 0 });
-  return `<div class="nextbar"><b>New run:</b> a close-up of the binding of spines read as paperbacks whose titles sell as hardcovers. ${plural(hit.reduce((a, x) => a + (x.r.next.asked || 0), 0), 'spine')} on ${plural(hit.length, 'run')} got one${tot.plus || tot.minus ? `; by the SME's marks, <b class="tk ok">+${tot.plus}</b>${tot.minus ? ` <b class="tk bad">−${tot.minus}</b>` : ''}` : ''}. ${hit.map(x => { const n = netOf(x.run);
-      return `<button data-run="${esc(x.r.id)}" class="${x.r.id === S.run ? 'on' : ''}" title="${esc(x.r.id)}">${esc(whenText(x.r.created))}</button>${n.net ? `<b class="tk ${n.net > 0 ? 'ok' : 'bad'}">${n.net > 0 ? '+' : '−'}${Math.abs(n.net)}</b>` : ''}${x.run.nextChanged ? ` <span class="note">(${plural(x.run.nextChanged, 'book')} changed)</span>` : ''}`; }).join(' · ')}</div>`;
+  const rs = byNewest().filter(r => r.cand); if (!rs.length) return '';
+  const hit = rs.map(r => ({ r, t: byText(k => netHtml(getRun(r.id), k)) })).filter(x => x.t.length);
+  return `<div class="nextbar"><b title="+1 / −1: by the SME's marks, a book the candidate gets right and the baseline doesn't, or the reverse. Unmarked: a book it puts on or takes off the list that the SME hasn't judged.">Candidates against the baseline, by run:</b> ${hit.map(({ r, t }) =>
+      `<span class="cr"><button data-run="${esc(r.id)}" class="${r.id === S.run ? 'on' : ''}" title="${esc(r.id)}">${esc(whenText(r.created))}</button> ${t.map(([ks, x]) => `<b>${ks}</b> ${x}`).join(' ')}</span>`).join(' · ')}${rs.length > hit.length ? ` · <span class="note">none in the other ${num(rs.length - hit.length)} runs</span>` : ''}</div>`;
 }
 // steps are named S1, S2, … like books (B1, B2, …): by their place in the run's route (on a run with a new run, the new
 // route, so a step keeps its name in both flowcharts and the old one has no S-number for the close-up)
@@ -1229,14 +1390,15 @@ function stepNos(run) {
     run.sno = new Map(ids.map((id, i) => [id, 'S' + (i + 1)])); }
   return run.sno;
 }
-// the route on a run with a new run: the old run's flowchart and the new run's, side by side, the same step at the same
-// height. In the new one the rules step and the close-up are two branches from one dot that join again: a book goes on if
-// either lets it through. Passing steps are green, failing ones red; steps a run never reaches are faded.
+// the route on a run with a new run: the baseline's flowchart and, with candidates, A's to D's, side by side, the same step at
+// the same height. The rules step and the close-up are two branches from one dot that join again: a book goes on if either
+// lets it through. Passing steps are green, failing ones red; steps a book never reaches are faded.
 const ICON = { done: '✓', pass: '✓', aside: '✕', exit: '✕', skip: '○', unreached: '·', na: '–' };
-const stateName = x => ({ done: 'ran on this book', pass: x.kind === 'filter' ? 'passed' : 'ran on its crop', aside: 'failed: set aside for a close-up', skip: 'not needed for this book (it ran on others)', unreached: 'never reached: already out', exit: 'dropped here', na: 'not in this run' }[x.state]);
-const toneOf = x => x.state === 'exit' || x.state === 'aside' || (x.isNew && x.state === 'done') ? 'fail' : x.state === 'pass' || x.state === 'done' ? 'ok' : 'none';
+const stateName = x => x.untested ? 'not tested in this free replay' : ({ done: 'ran on this book', pass: x.kind === 'filter' ? 'passed' : 'ran on its crop', aside: 'failed: set aside for a close-up', skip: 'not needed for this book (it ran on others)', unreached: 'never reached: already out', exit: 'dropped here', na: 'not in this run' }[x.state]);
+const toneOf = x => x.state === 'exit' || x.state === 'aside' || (x.id === 'binding' && x.state === 'done') ? 'fail' : x.state === 'pass' || x.state === 'done' ? 'ok' : 'none';
+const colsOf = run => run.cand ? ['new', ...CANDS] : ['new'];
 function routeFlow(run, b) {
-  const so = route(run, b, 'old'), sn = route(run, b, 'new'), nx = b.nx || b, R = { old: reach(run, 'old'), new: reach(run, 'new') }, total = run.books.length, no = stepNos(run);
+  const cols = colsOf(run), Rt = Object.fromEntries(cols.map(c => [c, route(run, b, c)])), R = Object.fromEntries(cols.map(c => [c, reach(run, c)])), total = run.books.length, no = stepNos(run);
   const why = v => /paperback not on the whitelist/.test(v.reason || '') ? 'read as a paperback (not on the whitelist)' : `${OUTCOMES[v.outcome].name}${v.reason ? ': ' + v.reason : ''}`;
   // a step this book didn't need (○), in a few words; the Step panel has the long version
   const P = run.per[b.p] || {}, noteRun = run.per.some(q => q.note);
@@ -1247,42 +1409,63 @@ function routeFlow(run, b) {
       feet: e.has('flat') ? 'not read: it lies flat' : e.has('short') ? 'not read: its box is too short' : 'not read', dates: e.has('flat') ? 'not read: it lies flat' : 'not read',
       notes: "not in this photo's notes", firsts: 'not needed: not valued from first-edition sales' }[x.id] || 'not needed for this book'; };
   const node = (x, col, k, sub0) => {
-    const t = toneOf(x), sub = sub0 != null ? sub0 : x.id === 'binding' ? x.line || 'not this book' : t === 'fail' ? why(x.who) : x.state === 'skip' ? skipWhy(x) : '';
-    const tipHtml = stepHelp(x, run.per[b.p]) + `<br><br><span style="opacity:.7">${col === 'old' ? 'Old run' : 'New run'}: ${esc(stateName(x))} · ${num((R[col].get(x.id) || new Set()).size)} of ${num(total)} books made it here</span>`;
+    const t = x.id === 'niche' && x.state === 'done' && !/^no sale/.test(x.line) ? 'ok' : x.id === 'niche' ? 'none' : toneOf(x), sub = sub0 != null ? sub0 : x.id === 'niche' ? x.line : x.id === 'binding' ? x.line || 'not this book' : t === 'fail' ? why(x.who) : x.untested ? 'not tested here' : x.state === 'skip' ? skipWhy(x) : '';
+    const tipHtml = stepHelp(x, run.per[b.p]) + `<br><br><span style="opacity:.7">${esc(COLNAME[col])}: ${esc(x.id === 'niche' ? ({ done: 'searched', skip: 'not searched for this book', unreached: 'never reached' })[x.state] : stateName(x))} · ${num((R[col].get(x.id) || new Set()).size)} of ${num(total)} books made it here</span>`;
     return `<button class="${x.kind} ${x.state} tone-${t}${S.col === col && S.at === k ? ' cur' : ''}" data-col="${col}" data-k="${k}" data-step="${esc(x.id)}"${tipAttr(tipHtml)}>` +
-      `<span class="kd">${x.kind === 'pay' ? '$' : '◆'}</span><span class="tx"><span class="t1"><span class="stag">${no.get(x.id) || ''}</span>${x.isNew ? '<span class="newtag">NEW</span>' : ''}${esc(titleOf(x))}${x.reeval && x.state !== 'unreached' ? `<span class="rr"${tipAttr(rrTip(run))}>↻</span>` : ''}</span>${sub ? `<span class="sub">${esc(sub)}</span>` : ''}</span>` +
-      `<span class="st">${t === 'ok' ? '✓' : t === 'fail' ? '✕' : ICON[x.state] || ''}</span></button>`;
+      `<span class="kd">${x.free ? '<span class="free">+</span>' : x.kind === 'pay' ? '$' : '◆'}</span><span class="tx"><span class="t1">${no.get(x.id) ? `<span class="stag">${no.get(x.id)}</span>` : ''}${x.isNew ? '<span class="newtag">NEW</span> ' : ''}${esc(titleOf(x))}${x.reeval && x.state !== 'unreached' ? `<span class="rr"${tipAttr(rrTip(run))}>↻</span>` : ''}</span>${sub ? `<span class="sub">${esc(sub)}</span>` : ''}</span>` +
+      `<span class="st">${t === 'ok' ? '✓' : t === 'fail' ? '✕' : x.untested ? '?' : ICON[x.state] || ''}</span></button>`;
   };
   // a step only some books need: a ◇ question, then a "yes" path through the step and a "no" path around it, joining at a dot;
   // the answer is circled in green after the question and on the branch taken; the "no" branch is a dotted bypass line
   const GATE_Q = { second: 'Rare shelf, second read on?', closeup: 'Hard to read?', note: 'Named in the scan note?', feet: 'Pull or lead, standing upright?',
     edition: 'Leatherbound, no publisher on the spine?', dates: 'Pull or lead, standing upright?', notes: 'Pull or lead?', firsts: 'Valued from first-edition sales?' };
+  const NICHE_Q = { A: 'No unsigned sale elsewhere?', B: 'At most 1 unsigned sale elsewhere?', C: 'At most 2 unsigned sales elsewhere?' };
+  const askOf = (x, col) => x.id === 'niche' ? NICHE_Q[col] : GATE_Q[x.id];
   const cellFor = (x, col, k) => {
-    if (!GATE_Q[x.id] || x.state === 'na') return `<div class="solo"><div class="vl"></div>${node(x, col, k)}<div class="vl"></div></div>`;
+    if (!askOf(x, col) || x.state === 'na') return `<div class="solo"><div class="vl"></div>${node(x, col, k)}<div class="vl"></div></div>`;
     // a step this run never reached keeps its question and both branches, faded, with no answer
-    const reached = x.state !== 'unreached', yes = reached && x.state !== 'skip', no = reached && !yes;
-    return `<div class="dec${reached ? '' : ' never'}"><div class="q"><span class="dia">◇</span>${esc(GATE_Q[x.id])}${reached ? ` <span class="ans">${yes ? 'Yes' : 'No'}</span>` : ''}</div><div class="brk"></div><div class="br2">` +
+    const reached = x.state !== 'unreached', yes = reached && (x.state !== 'skip' || !!x.untested), no = reached && !yes;
+    return `<div class="dec${reached ? '' : ' never'}"><div class="q"><span class="dia">◇</span>${esc(askOf(x, col))}${reached ? ` <span class="ans">${yes ? 'Yes' : 'No'}</span>` : ''}</div><div class="brk"></div><div class="br2">` +
       `<div class="yb${yes ? ' on' : ''}"><div class="lab"><span>yes</span></div>${node(x, col, k, no ? '' : null)}</div>` +
       `<div class="nb${no ? ' on' : ''}"><div class="lab"><span>no</span></div><div class="line"></div></div></div><div class="brk up"></div><div class="dot"></div></div>`;
   };
   const end = (v, mark) => { const o = OUTCOMES[v.outcome];
     return `<div class="end" style="border-color:${o.color}"><b style="color:${o.color}">● ${esc(o.name)}${v.n ? ' #' + v.n : ''}</b>${v.out > 1 && v.reason ? ` <span class="note">(${esc(v.reason)})</span>` : v.value != null ? ` <span class="note">about ${esc(money(v.value))}</span>` : ''}${mark || ''}</div>`; };
-  const c = symOf(run, b), sign = c && c.k !== 'nv' ? ` <span class="mk ${c.k}${c.sign.length > 1 ? ' wide' : ''}"${tipAttr(esc(c.tip))}>${c.sign}</span>` : '';
-  let out = `<div class="flow2"><div class="fh"><span class="${S.col === 'old' ? 'on' : ''}">Old run</span><span class="${S.col === 'new' ? 'on' : ''}">New run</span></div>`, ph = '';
-  sn.forEach((x, kn) => {          // the new route has every step of the old one, plus the close-up
-    if (x.id === 'binding') return;      // drawn with the rules step, as its other branch
-    const ko = so.findIndex(y => y.id === x.id), y = so[ko], p = PHASE[x.id] || '';
-    out += p !== ph ? `<div class="ph${p.startsWith('Wait') ? ' bar' : ''}">${esc(p)}</div>` : '<div class="arow"><div>▼</div><div>▼</div></div>'; ph = p;
-    if (x.id !== 'rules' || !sn.some(z => z.id === 'binding')) { out += `<div class="frow" data-step="${esc(x.id)}">${cellFor(y, 'old', ko)}${cellFor(x, 'new', kn)}</div>`; return; }
-    const bk = sn.findIndex(z => z.id === 'binding'), bx = sn[bk];
+  // the SME's mark: the baseline right or wrong, a candidate against the baseline
+  const signOf = col => { const c = col === 'new' ? (x => x && x.k !== 'nv' ? { k: x.k, sign: x.sign, tip: `SME: ${VLABEL[markOf(run.id, b.id).verdict]}. The baseline is ${x.k === 'ok' ? 'right' : 'wrong'}.` } : null)(callOf(b.nx || b, markOf(run.id, b.id))) : candSign(run, b, col);
+    return c ? ` <span class="mk ${c.k}${c.sign.length > 1 ? ' wide' : ''}"${tipAttr(esc(c.tip))}>${c.sign}</span>` : ''; };
+  const res = col => { const v = inCol(run, b, col), o = OUTCOMES[v.outcome]; return `<span class="res"><span style="color:${o.color}">● ${esc(o.name)}${v.n ? ' #' + v.n : ''}</span>${v.out <= 1 && v.value != null ? ` about ${esc(money(v.value))}` : ''}${signOf(col)}</span>`; };
+  let out = `<div class="flow2 n${cols.length}">${run.cand && cols.length > 1 ? runTable(run, b) : ''}<div class="fh">${cols.map(c => `<div class="${S.col === c ? 'on' : ''}" data-col="${c}"><b>${esc(c === 'new' ? COLNAME.new : c)}</b>${cols.length > 1 ? `<span class="when">${esc(CWHEN[c])}</span>` : ''}${res(c)}</div>`).join('')}</div>`, ph = '';
+  const at = (col, id) => Rt[col].findIndex(y => y.id === id), cell = (col, id) => { const k = at(col, id); return cellFor(Rt[col][k], col, k); };
+  const arows = () => `<div class="arow">${cols.map(() => '<div>▼</div>').join('')}</div>`;
+  // the rules step and the close-up: two branches from one dot that join again
+  const split = col => { const kr = at(col, 'rules'), bk = at(col, 'binding'), x = Rt[col][kr], bx = Rt[col][bk];
     const bd = bx.who.binding, bsub = !bd ? (x.state === 'pass' ? `not needed: it passed ${no.get('rules')}` : 'not this book')
       : bd.binding === 'hardcover' ? (bx.state === 'pass' ? 'hardcover → back in' : 'hardcover, still out') : bd.binding ? `still a ${bd.binding}` : 'no answer';
     const rsub = x.state === 'pass' ? '' : /paperback not on the whitelist/.test(x.who.reason || '') ? 'read as a paperback' : null;
-    out += `<div class="frow split" data-step="rules"><div class="solo"><div class="vl"></div>${node(y, 'old', ko)}<div class="vl"></div></div>` +
-      `<div class="alt"><div class="dot" title="either branch lets it through"></div><div class="brk"></div><div class="br2">${node(x, 'new', kn, rsub)}${node(bx, 'new', bk, bsub)}</div><div class="brk up"></div><div class="dot" title="the branches join"></div></div></div>`;
+    return `<div class="alt"><div class="dot" title="either branch lets it through"></div><div class="brk"></div><div class="br2">${node(x, col, kr, rsub)}${node(bx, col, bk, bsub)}</div><div class="brk up"></div><div class="dot" title="the branches join"></div></div>`; };
+  const L = run.cand && run.cand.look[b.id], baseNote = !L ? "its sales are never looked up" : L[3] & CBIT.new ? `the other files have no sale, so Specialty Genres is searched today too: ${L[2] ? plural(L[2], 'sale') + ' there' : 'none there'}` : `the other files have ${plural(L[0], 'sale')}, so Specialty Genres isn't searched`;
+  Rt.new.forEach(x => {          // the baseline's steps, in order; a candidate has one more, right before the rules
+    if (x.id === 'binding') return;      // drawn with the rules step, as its other branch
+    const p = PHASE[x.id] || '';
+    out += p !== ph ? `<div class="ph${p.startsWith('Wait') ? ' bar' : ''}">${esc(p)}</div>` : arows(); ph = p;
+    if (x.id !== 'rules') { out += `<div class="frow" data-step="${esc(x.id)}">${cols.map(c => cell(c, x.id)).join('')}</div>`; return; }
+    if (cols.length > 1) out += `<div class="frow" data-step="niche">${cols.map(c => c === 'new' ? `<div class="base0"><div class="vl"></div><div class="note">${baseNote}</div><div class="vl"></div></div>` : cell(c, 'niche')).join('')}</div>${arows()}`;
+    out += `<div class="frow split" data-step="rules">${cols.map(split).join('')}</div>`;
   });
-  out += `<div class="frow ends"><div>${end(b, '')}</div><div>${end(nx, sign)}</div></div>`;
-  return out + `<div class="legend2"><span class="sw" style="background:#eef6f0;border-color:#bcdcc5"></span>passed, or ran on this book · <span class="sw" style="background:#fbefed;border-color:#e8c0ba"></span>failed or dropped · ○ not needed for this book (it ran on others) · faded: never reached. A ◇ question decides whether a step runs for this book: its answer is circled in green, and a dotted line is the way around a step. In the new run a book goes on past the second ● if either branch lets it through: it passes ${no.get('rules')}, or ${no.get('binding') || 'the close-up'} finds a hardcover. Click a step to read that run's version of it.</div></div>`;
+  out += `<div class="frow ends">${cols.map(c => `<div>${end(inCol(run, b, c), signOf(c))}</div>`).join('')}</div>`;
+  return out + `<div class="legend2"><span class="sw" style="background:#eef6f0;border-color:#bcdcc5"></span>passed, or ran on this book · <span class="sw" style="background:#fbefed;border-color:#e8c0ba"></span>failed or dropped · ○ not needed for this book (it ran on others) · faded: never reached · ? a check a live scan would make, not tested here. A ◇ question decides whether a step runs for this book: its answer is circled in green, and a dotted line is the way around a step. A book goes on past the second ● if either branch lets it through: it passes ${no.get('rules')}, or ${no.get('binding') || 'the close-up'} finds a hardcover.${cols.length > 1 ? ' <b>NEW</b> steps (+, free) are only in the candidates: nothing in the app has them. A sign after an outcome is the SME\'s mark: ✓ / ✗ for the baseline, +1 / −1 / = against the baseline for a candidate.' : ''} Click a step to read that flowchart's version of it.</div></div>`;
+}
+// above the flowcharts: what the candidates are, and the books whose place on the list they change (a click opens one)
+function candBar(run, b) {
+  const t = candTotals(), pm = k => `${t.plus[k] ? ` <b class="tk ok">+${t.plus[k]}</b>` : ''}${t.minus[k] ? ` <b class="tk bad">−${t.minus[k]}</b>` : ''}${t.plus[k] || t.minus[k] ? '' : ' 0'}`;
+  const cell = (v, base, sign) => { const o = OUTCOMES[v.outcome]; return `<td class="${v.out === base.out ? 'same' : ''}"><span${v.out === base.out ? '' : ` style="color:${o.color}"`}>${esc(o.name)}</span>${sign && sign.d ? ` <span class="mk ${sign.k} wide"${tipAttr(esc(sign.tip))}>${sign.sign}</span>` : ''}</td>`; };
+  const rows = t.books.map(({ run: r, b: x }) => { const m = markOf(r.id, x.id), base = x.nx || x, first = CANDS.find(k => (x.cv[k].out <= 1) !== (base.out <= 1));
+    return `<tr class="${r.id === run.id && x.id === b.id ? 'here' : ''}"><td><button type="button" data-crun="${esc(r.id)}" data-cbook="${x.id}" data-ccol="${first}">${x.tag ? x.tag + ' ' : ''}${esc(short(x.label || '(nothing readable)', 44))}</button> <span class="note">${esc(whenText(r.created))}</span></td><td>${m.verdict ? esc(VLABEL[m.verdict]) : '<span class="note">no mark</span>'}</td>${cell(base, base)}${CANDS.map(k => cell(x.cv[k], base, candSign(r, x, k))).join('')}</tr>`; }).join('');
+  return `<div class="candbar"><p><b>Candidate change:</b> search the Specialty Genres sales more often. It is not in the app: A to D are a free replay of the readings already stored.</p>` +
+    `<details class="more" data-k="cand"${S.open.has('cand') ? ' open' : ''}><summary>Over all runs: <b>${plural(t.books.length, 'book')}</b> on or off the list · by the SME's marks ${CANDS.map(k => `<b>${k}</b>${pm(k)}`).join(' · ')}</summary><div class="in">` +
+    `<table class="candlist"><thead><tr><th>Book</th><th>SME</th><th>Baseline</th>${CANDS.map(k => `<th>${k}</th>`).join('')}</tr></thead><tbody>${rows || `<tr><td colspan="7" class="note">No book's place on the list changes.</td></tr>`}</tbody></table>` +
+    `<div class="note">These are the books, over all runs, that a candidate puts on the list of pulls and leads or takes off it. Each mark counts once, on the run it was set on. Books that stay on the list with another value: ${CANDS.map(k => `${k} ${num(t.value[k])}`).join(', ')}.</div></div></details></div>`;
 }
 function renderWalk() {
   const run = getRun(S.run), el = document.getElementById('main');
@@ -1290,6 +1473,7 @@ function renderWalk() {
   const warn = (run.error ? `<div class="warn">Run ${esc(run.status)}: ${esc(run.error)}</div>` : '') + ((run.missing || []).length ? `<div class="warn">${plural(run.missing.length, 'photo')} in this capture had no results: ${run.missing.map(m => esc(short(m, 40))).join(', ')}.</div>` : '');
   if (!run.books.length) { el.innerHTML = `<div class="panel">${warn}<p class="empty">This run has no spines to follow${run.per.length ? '' : ' (no photo was read)'}. Pick another run from the Run drop-down at the top.</p></div>`; return; }
   if (S.book == null || !run.books[S.book]) { S.book = (run.books.find(b => b.out === 0 && !b.copy) || run.books[0]).id; S.at = 0; }
+  if (run.next && !colsOf(run).includes(S.col)) S.col = 'new';
   const b = run.books[S.book], h = b.h || b, steps = stepsFor(run, b);
   S.at = Math.max(0, Math.min(S.at, steps.length - 1));
   const s = steps[S.at], R = reach(run, S.col), made = R.get(s.id) || new Set(), total = run.books.length;
@@ -1314,39 +1498,39 @@ function renderWalk() {
   if (run.lacks.length) rt += `<div class="note" style="margin-top:8px">Not in this run's code (${esc(run.baseline || '?')}): ${run.lacks.map(k => esc(SINCE[k][2])).join(', ')}. Those steps came later, so they are left out of this route.</div>`;
   if (!run.next && (run.rules ? steps[steps.length - 1].state === 'pass' : exitAt < 0)) rt += `<div class="exitline" style="color:${OUTCOMES[b.outcome].color}">● ${run.rules ? "Today's rules end it as" : 'Made it to the end'}: ${esc(OUTCOMES[b.outcome].name)}${b.n ? ' #' + b.n : ''}</div>`;
   const C0 = P0.cost || {}, NP = run.next && (run.next.photos || {})[b.p];
-  const newCost = NP && NP.asked ? `<br>The new run spent <b>${usd3(NP.spent)}</b> more on this photo (${plural(NP.calls, 'call')}): the binding close-up of ${plural(NP.asked, 'spine')} and the checks after it. Not split per book.` : '';
+  const newCost = NP && NP.asked ? `<br>The close-up test of 20 Nov spent <b>${usd3(NP.spent)}</b> more on this photo (${plural(NP.calls, 'call')}): the binding close-up of ${plural(NP.asked, 'spine')} and the checks after it. Not split per book.` : '';
   const costHead = `<div class="costhead"><div><span class="big2">≈ ${usd3(mineTotal)}</span> this book's share</div>
     <div class="note">Photo ${b.p + 1}: ${P0.spent == null ? 'cost not stored' : `<b>${usd3(P0.spent)}</b> measured, ${plural(P0.calls || 0, 'paid call')}`}${C0.cached ? `, ${plural(C0.cached, 'call')} answered from saved responses ($0)` : ''} · run ${usd3(run.spent)}.
     The calls per step and the split across steps are estimates${C0.measured ? '' : ' (no measured cost to split, so these are rough prices from the code)'}.${C0.over ? ` <b>The stored numbers don't add up:</b> the steps need at least ${plural(C0.planned, 'call')}, but the photo records ${plural(C0.made, 'call')}.` : ''}${C0.other ? ` About ${usd3(C0.otherUsd)} (${plural(C0.other, 'call')}) can't be placed in a step from what the run stores.` : ''}
     ${run.shareSum != null && run.spent != null ? (run.spent - run.shareSum >= 0.0005 ? `All books' shares on this run add up to ${usd3(run.shareSum)} of ${usd3(run.spent)}; the other ${usd3(run.spent - run.shareSum)} paid for calls no single book can be charged with (crops with no books, a scan note that placed none, unplaced calls).` : `All books' shares on this run add up to its ${usd3(run.spent)}.`) : ''}${newCost}</div></div>`;
   const v = s.who || (s.today ? b : h), o = OUTCOMES[v.outcome], oNow = OUTCOMES[(run.next ? b.nx || b : b).outcome];     // the decision this step is about
   const dd = (k, sum, body) => `<details class="more" data-k="${k}"${S.open.has(k) ? ' open' : ''}><summary>${sum}</summary><div class="in">${body}</div></details>`;
-  const y = s.pay, payHtml = y && (y.binding || y.fresh) ? dd('cost', `What it cost: <b>${y.binding ? (y.n ? '≈' + usd3(y.cost) : '$0') : 'paid in the new run'}</b>`,
-      NP && NP.asked ? `The new run's calls on this photo: <b>${usd3(NP.spent)}</b> for ${plural(NP.calls, 'call')}: the binding close-up of ${plural(NP.asked, 'spine')} and the checks after it. The run doesn't store how that splits across steps or books.` : 'The new run made no calls on this photo: $0.')
+  const y = s.pay, payHtml = y && (y.binding || y.fresh) ? dd('cost', `What it cost: <b>${y.binding ? (y.n ? '≈' + usd3(y.cost) : '$0') : 'paid in the close-up test'}</b>`,
+      NP && NP.asked ? `The close-up test's calls on this photo (20 Nov): <b>${usd3(NP.spent)}</b> for ${plural(NP.calls, 'call')}: the binding close-up of ${plural(NP.asked, 'spine')} and the checks after it. The run doesn't store how that splits across steps or books.` : 'No call was made on this photo: $0.')
     : y ? dd('cost', `What it cost: <b>${y.n ? (y.measured ? '≈' : '~') + usd3(y.cost) : '$0'}</b>${y.n ? ` · this book ${y.mine ? '≈ ' + usd3(y.mine) : '$0'}` : ''}`, `${y.n ? `<b>${y.measured ? '≈' : '~'}${usd3(y.cost)}</b> for ${SHEET[s.id] ? 'about ' : ''}${plural(y.n, `${y.model} call`)}${s.id === 'note' ? ' for the whole run' : ` on photo ${b.p + 1}`}${s.id === 'note' && y.measured ? ' (measured: the run total minus every photo\'s total)' : y.measured ? ' (the photo\'s measured cost, split by estimated call counts and the code\'s prices)' : ' (rough: from the code\'s prices only)'}.<br>
     <b>Paid for:</b> ${esc(y.scope)}.<br><b>This book's share:</b> ${y.mine ? '≈ ' + usd3(y.mine) : s.state === 'unreached' ? '$0, it was already out' : '$0, it was not part of this step'}.` : `No ${y.model} calls for this step on this photo: $0.`}`) : s.kind === 'filter' ? '<div class="note" style="margin-top:8px">Free: plain code, no Claude call.</div>' : '';
   const cam = camera(run, b, s, made), a = ACTORS[actorOf(s)];
   const t = stepTime(run, b, s.id), L = run.tl.lanes;
-  const fileRef = s.id === 'final' ? FINAL.file : s.id === 'binding' ? NEXT_STAGE.file : s.id === 'today' ? `rules.evaluate / assess, today's code (${run.rules})` : s.st.file;
+  const fileRef = s.id === 'final' ? FINAL.file : s.id === 'binding' ? NEXT_STAGE.file : s.id === 'niche' ? NICHE_STAGE.file : s.id === 'today' ? `rules.evaluate / assess, today's code (${run.rules})` : s.st.file;
   const gatesHtml0 = s.gates ? `<div class="gates">${(() => { let stopped = false; return GATES.map(g => { const st = stopped ? 'unreached' : v.stopId === g.id ? (stopped = true, 'stop') : 'pass';
       const o = st === 'stop' ? OUTCOMES[v.outcome] || OUTCOMES[g.stop] : null; return `<div class="${st}"><i style="${o ? `background:${o.color};border-color:${o.color}` : st === 'pass' ? 'background:#8fa58f;border-color:#8fa58f' : ''}"></i><span>${esc(g.q)}${g.help ? hint(gateHelp(g, PB)) : ''}${st === 'stop' ? ` → <b>${esc(o.name)}</b>` : ''}</span></div>`; }).join(''); })()}</div>` : '';
   const gatesHtml = gatesHtml0;
-  const before = ['shelves', 'read', 'second', 'dedupe', 'closeup', 'note'].includes(s.id);
-  const sofar = before ? `Not decided at this step: ${hasStep(run, 'note') ? 'nothing is decided until every photo has been read and the rules run' : 'the rules run once this photo has been read (this run\'s code did not wait for the other photos)'}. It ends as <b style="color:${oNow.color}">${esc(oNow.name)}</b> (see the Book card below).`
+  const before = ['shelves', 'read', 'second', 'dedupe', 'closeup', 'note', 'niche'].includes(s.id);
+  const sofar = s.id === 'niche' ? `Not decided at this step: the rules run next, with the sales this step adds. ${esc(COLNAME[s.col])} ends it as <b style="color:${o.color}">${esc(o.name)}</b>.` : before ? `Not decided at this step: ${hasStep(run, 'note') ? 'nothing is decided until every photo has been read and the rules run' : 'the rules run once this photo has been read (this run\'s code did not wait for the other photos)'}. It ends as <b style="color:${oNow.color}">${esc(oNow.name)}</b> (see the Book card below).`
     : s.state === 'aside' ? 'Set aside as a paperback for now: the close-up of its binding, next, decides whether it comes back.'
-    : atEnd(s) ? `${s.col ? (s.col === 'old' ? 'The old run' : 'The new run') : s.today ? (run.next ? "The old run (today's rules)" : "Today's rules") : run.rules ? 'At the time, final' : 'Final'}: <b style="color:${o.color}">${esc(o.name)}${v.n ? ' #' + v.n : ''}</b>${v.reason ? ` (${esc(v.reason)})` : ''}`
+    : atEnd(s) ? `${s.col ? esc(COLNAME[s.col]) : s.today ? (run.next ? "The old run (today's rules)" : "Today's rules") : run.rules ? 'At the time, final' : 'Final'}: <b style="color:${o.color}">${esc(o.name)}${v.n ? ' #' + v.n : ''}</b>${v.reason ? ` (${esc(v.reason)})` : ''}`
       : v.first ? `First decision was <b>${esc(OUTCOMES[v.first].name)}</b>; it can still change.` : 'Decided, and can still change: the run stores only the last decision, shown at the end.';
   // the panels are rebuilt on every render: remember where the book list and route were scrolled to
-  const keep = ['bl', 'route'].map(id => [id, document.getElementById(id)?.scrollTop || 0]);
+  const keep = ['bl', 'route'].map(id => [id, document.getElementById(id)?.scrollTop || 0, document.getElementById(id)?.scrollLeft || 0]);
   const ae = document.activeElement, typing = ae && (ae.id === 'fbnote' || ae.id === 'ilnote') ? [ae.selectionStart, ae.selectionEnd, ae.scrollTop, ae.id] : null;
-  el.innerHTML = `${nextBar()}${warn}<div class="walk${run.next ? ' two' : ''}${S.fold ? ' folded' : ''}">
+  el.innerHTML = `${nextBar()}${warn}<div class="walk${run.cand ? ' many' : run.next ? ' two' : ''}${S.fold ? ' folded' : ''}">
     <div class="panel books">${bookList(run, made, `${stepNos(run).get(s.id) || ''} ${titleOf(s)}`.trim())}</div>
-    ${S.fold ? `<div class="panel route folded" id="route"><button class="fold" id="fold" type="button" aria-expanded="false" aria-label="Show the steps" title="Show the steps">»</button><div class="vlab">Steps</div></div>` : `<div class="panel route" id="route"><div class="colname"><b>Steps</b><span>${b.tag ? esc(b.tag) + "'s" : "this book's"} path${run.next ? ', old run and new run' : ''}</span><button class="fold" id="fold" type="button" aria-expanded="true" aria-label="Collapse the steps" title="Collapse the steps">«</button></div>${costHead}<div class="note"><b>$</b> paid Claude call · <b>◆</b> check that can drop a book${hint('Click a step to select it: every book that made it that far turns bold in <b>Books</b> and gets a thick outline on the <b>Photo</b>. Hover over a step for what it does.<br><br>The counts after the first rules run are partly inferred: a run stores only each book\'s last decision and which evidence steps it got, so where a book left between rules runs is worked out from those.')}</div>${rt}</div>`}
+    ${S.fold ? `<div class="panel route folded" id="route"><button class="fold" id="fold" type="button" aria-expanded="false" aria-label="Show the steps" title="Show the steps">»</button><div class="vlab">Steps</div></div>` : `<div class="panel route" id="route"><div class="rin"><div class="colname"><b>Steps</b><span>${b.tag ? esc(b.tag) + "'s" : "this book's"} path${run.cand ? ': the baseline and candidates A to D' : run.next ? ', as in the baseline' : ''}</span><button class="fold" id="fold" type="button" aria-expanded="true" aria-label="Collapse the steps" title="Collapse the steps">«</button></div>${costHead}<div class="note"><b>$</b> paid Claude call · <b>◆</b> check that can drop a book${hint('Click a step to select it: every book that made it that far turns bold in <b>Books</b> and gets a thick outline on the <b>Photo</b>. Hover over a step for what it does.<br><br>The counts after the first rules run are partly inferred: a run stores only each book\'s last decision and which evidence steps it got, so where a book left between rules runs is worked out from those.')}</div>${run.cand ? candBar(run, b) : ''}${rt}</div></div>`}
     <div>
       <div class="camera" id="cam">${cam.html}</div>
       <div class="panel story">
         <div class="colname"><b>Step</b><span>the step you picked</span></div>
-        <div class="count">${s.col ? `<b>${s.col === 'old' ? 'Old run' : 'New run'}</b> · ` : ''}Step ${S.at + 1} of ${steps.length} <span class="chip">${esc(a.name)}</span>${s.isNew ? '<span class="chip">new in this run</span>' : ''}${s.fresh ? '<span class="chip">paid in the new run</span>' : ''}${s.state === 'aside' ? '<span class="chip">set aside, then looked at again</span>' : ''}${s.state === 'skip' ? '<span class="chip" style="background:#a8a29e">ran, not on this book</span>' : s.state === 'unreached' ? '<span class="chip" style="background:#a8a29e">never reached: already out</span>' : s.state === 'exit' ? `<span class="chip" style="background:${o.color}">dropped here</span>` : s.state === 'pass' && s.kind === 'filter' ? '<span class="chip" style="background:#15803d">passed</span>' : ''}${s.reeval ? '<span class="chip">↻ rules ran again</span>' : ''}</div>
+        <div class="count">${s.col ? `<b>${esc(COLNAME[s.col])}</b> · ` : ''}Step ${S.at + 1} of ${steps.length} <span class="chip">${esc(a.name)}</span>${s.isNew ? '<span class="chip">only in the candidates</span>' : ''}${s.fresh ? '<span class="chip">paid in the close-up test</span>' : ''}${s.state === 'aside' ? '<span class="chip">set aside, then looked at again</span>' : ''}${s.untested ? '<span class="chip" style="background:#a8a29e">not tested in this free replay</span>' : s.state === 'skip' ? `<span class="chip" style="background:#a8a29e">${s.id === 'niche' ? 'not searched for this book' : 'ran, not on this book'}</span>` : s.state === 'unreached' ? '<span class="chip" style="background:#a8a29e">never reached: already out</span>' : s.state === 'exit' ? `<span class="chip" style="background:${o.color}">dropped here</span>` : s.state === 'pass' && s.kind === 'filter' ? '<span class="chip" style="background:#15803d">passed</span>' : ''}${s.reeval ? '<span class="chip">↻ rules ran again</span>' : ''}</div>
         <h2>${stepNos(run).get(s.id) ? `<span class="btag">${stepNos(run).get(s.id)}</span>` : ''}${esc(titleOf(s))}${hint(stepHelp(s, P0))}</h2>
         <div class="text">${s.text}</div>
         ${payHtml}
@@ -1358,15 +1542,20 @@ function renderWalk() {
       </div>
       <div class="panel card whycard"><div class="colname"><b>Book card</b><span>${S.focus === 'step' ? 'the book whose steps are shown' : 'the selected book'}</span></div><h3>${b.tag ? `<span class="btag">${b.tag}</span>` : ''}${esc(b.label || (b.leg === 'u' ? '(unreadable spine)' : '(nothing readable)'))}</h3>
         ${run.next ? verdict(b.nx || b, PB) + compareBox(run, b) : verdict(b, PB)}
-        ${b.changed ? `<div class="vval note">At the time (code <code>${esc(run.baseline || '?')}</code>) the run decided <b>${esc(OUTCOMES[h.outcome].name)}${h.n ? ' #' + h.n : ''}</b>${h.reason ? ` (${esc(h.reason)})` : ''}. ${run.next ? `The old run is today's rules (code <code>${esc(run.rules)}</code>) on the same readings.` : `Today's rules (code <code>${esc(run.rules)}</code>) decide as above, from the same readings.`}</div>` : ''}
-        ${dd('tale', run.next ? `Full story, step by step (${S.col === 'old' ? 'old' : 'new'} run)` : 'Full story, step by step', `<ol class="tale">${steps.map(x => `<li class="${x.state}"><b>${esc(`${stepNos(run).get(x.id) || ''} ${titleOf(x)}`.trim())}</b> <span class="st2">${esc({ done: 'this book', pass: x.kind === 'filter' ? 'passed' : 'ran on its crop', aside: 'set aside, then looked at again', skip: 'ran, not on this book', unreached: 'never reached', exit: 'dropped here', na: 'not in this run' }[x.state])}</span><br>${x.text}</li>`).join('')}</ol>`)}
+        ${(run.next ? h.out !== b.nx.out : b.changed) ? `<div class="vval note">At the time (code <code>${esc(run.baseline || '?')}</code>) the run decided <b>${esc(OUTCOMES[h.outcome].name)}${h.n ? ' #' + h.n : ''}</b>${h.reason ? ` (${esc(h.reason)})` : ''}. ${run.next ? `The baseline (rules <code>${esc(run.rules)}</code> and the binding close-up) decides as above, from the same readings.` : `Today's rules (code <code>${esc(run.rules)}</code>) decide as above, from the same readings.`}</div>` : ''}
+        ${dd('tale', run.next ? `Full story, step by step (${esc(COLNAME[S.col] || COLNAME.new)})` : 'Full story, step by step', `<ol class="tale">${steps.map(x => `<li class="${x.state}"><b>${esc(`${stepNos(run).get(x.id) || ''} ${titleOf(x)}`.trim())}</b> <span class="st2">${esc(x.untested ? 'not tested in this free replay' : x.id === 'niche' ? ({ done: 'searched', skip: 'not searched for this book', unreached: 'never reached' })[x.state] : { done: 'this book', pass: x.kind === 'filter' ? 'passed' : 'ran on its crop', aside: 'set aside, then looked at again', skip: 'ran, not on this book', unreached: 'never reached', exit: 'dropped here', na: 'not in this run' }[x.state])}</span><br>${x.text}</li>`).join('')}</ol>`)}
         ${dd('rule', "This book's shelf rule", catRule(PB) + `<br><span class="note">The last check, “${esc(GATES.find(g => g.id === 'g_category').q)}”, applies it.</span>`)}
         ${dd('spine', 'What Sonnet read on the spine', `<div class="spine">${esc(b.spine || '(no spine text read)')}</div>`)}
         <dl><dt>Photo</dt><dd title="${esc(run.per[b.p].name)}">${esc(short(run.per[b.p].name, 48))} <span class="note">(${esc(run.per[b.p].category || '?')})</span></dd>
           <dt>Where</dt><dd>${b.shelf == null ? 'no shelf' : `shelf ${b.shelf}, spine ${num(b.pos)} of ${num(b.of)}, crop ${b.crop ?? '?'}`}</dd>
 </dl>${feedbackBox(run, b)}</div>
     </div></div>`;
-  for (const [id, y] of keep) { const n = document.getElementById(id); if (n) n.scrollTop = y; }
+  for (const [id, y, x] of keep) { const n = document.getElementById(id); if (n) { n.scrollTop = y; n.scrollLeft = x; } }
+  // a step chosen from "Where the candidates differ": scroll the Steps panel to it, beside the baseline
+  if (S.reveal) { S.reveal = false; const rp = document.getElementById('route'), cur = rp && rp.querySelector('.flow2 button.cur'), c0 = rp && rp.querySelector('.flow2 .fh > div');
+    if (cur && c0) { const a = cur.getBoundingClientRect(), p = rp.getBoundingClientRect(), hd = rp.querySelector('.flow2 .fh').offsetHeight;
+      const left = p.left + c0.offsetWidth + 14; if (a.left < left || a.right > p.right - 14) rp.scrollLeft += a.left - left;
+      if (a.top < p.top + hd || a.bottom > p.bottom - 8) rp.scrollTop += a.top - p.top - hd - 60; } }
   if (typing) { const ta = document.getElementById(typing[3]); if (ta) { ta.focus({ preventScroll: true }); ta.setSelectionRange(typing[0], typing[1]); ta.scrollTop = typing[2]; } }
   wireFeedback(run, b);
   // a book chosen on the photo may be outside the visible part of the list: scroll only as far as needed
@@ -1385,7 +1574,10 @@ function renderWalk() {
     const sel = ev.target.closest('button[data-id], button[data-sel]'), id = sel && (sel.dataset.id ?? sel.dataset.sel); if (id != null) { stop(); S.book = +id; S.at = 0; S.focus = 'book'; bookChosen = true; render(); } };
   const fo = document.getElementById('fold');
   if (fo) fo.onclick = ev => { ev.stopPropagation(); S.fold = !S.fold; try { localStorage.setItem('tr-steps-folded', S.fold ? '1' : ''); } catch (e) {} render(); };
-  document.getElementById('route').onclick = ev => { const t = ev.target.closest('button'), k = t?.dataset.k; if (k != null && +k >= 0) { stop(); if (t.dataset.col) S.col = t.dataset.col; S.at = +k; S.focus = 'step'; render(); } };
+  document.getElementById('route').onclick = ev => { const t = ev.target.closest('button');
+    if (t && t.dataset.crun) { stop(); inl = null; S.run = t.dataset.crun; S.book = +t.dataset.cbook; S.col = t.dataset.ccol; S.f = 'all'; S.ph = 'all'; S.s = ''; S.focus = 'book'; bookChosen = true; revealBook = true; S.reveal = true;
+      S.at = Math.max(0, route(getRun(S.run), getRun(S.run).books[S.book], S.col).findIndex(x => x.id === 'niche')); render(); return; }
+    const k = t?.dataset.k; if (k != null && +k >= 0) { stop(); if (t.dataset.col) S.col = t.dataset.col; S.at = +k; S.focus = 'step'; render(); } };
   document.getElementById('back').disabled = S.at === 0; document.getElementById('next').disabled = S.at === steps.length - 1;
   document.getElementById('back').onclick = () => { stop(); go(-1); };
   document.getElementById('next').onclick = () => { stop(); go(1); };
@@ -1394,7 +1586,8 @@ function renderWalk() {
   document.getElementById('lb').onclick = () => { S.labels = !S.labels; render(); };
   document.getElementById('layer').onclick = ev => { if (dragged) { dragged = false; return; } const id = ev.target.closest('rect[data-id]')?.dataset.id; if (id != null) { stop(); S.book = +id; S.at = 0; S.focus = 'book'; bookChosen = true; revealBook = true; render(); } };
   el.querySelectorAll('details[data-k]').forEach(d => d.addEventListener('toggle', () => { d.open ? S.open.add(d.dataset.k) : S.open.delete(d.dataset.k); }));
-  el.querySelectorAll('.nextbar button[data-run]').forEach(x => x.onclick = () => { stop(); inl = null; S.run = x.dataset.run; S.book = null; S.at = 0; S.focus = 'book'; S.f = getRun(S.run).nextChanged ? 'changed' : 'all'; S.ph = 'all'; S.s = ''; render(); });
+  el.querySelectorAll('.nextbar button[data-run]').forEach(x => x.onclick = () => { stop(); inl = null; S.run = x.dataset.run; S.book = null; S.at = 0; S.focus = 'book'; S.f = 'all'; S.ph = 'all'; S.s = ''; S.col = 'new';
+    const d = candDiff(getRun(S.run)); if (d.length) { S.book = d[0].b.id; bookChosen = true; revealBook = true; } render(); });
   wirePanZoom();
   fit(cam);
   window.onresize = () => { if (userView) applyView(userView); };
@@ -1407,7 +1600,7 @@ function render() {
   if (!S.run || !DATA().runs.some(r => r.id === S.run)) { S.run = defaultRun(); S.book = null; S.at = 0; S.focus = 'book'; }
   runPicker();
   if (S.run) renderWalk(); else document.getElementById('main').innerHTML = '<div class="panel"><p class="empty">No runs stored.</p></div>';
-  const h = new URLSearchParams(); if (S.run) h.set('run', S.run); if (S.run && S.book != null) { h.set('book', S.book); h.set('step', S.at); if (S.focus === 'step') h.set('focus', 'step'); if (S.col === 'old' && getRun(S.run)?.next) h.set('col', 'old'); }
+  const h = new URLSearchParams(); if (S.run) h.set('run', S.run); if (S.run && S.book != null) { h.set('book', S.book); h.set('step', S.at); if (S.focus === 'step') h.set('focus', 'step'); if (CANDS.includes(S.col) && getRun(S.run)?.cand) h.set('col', S.col); }
   try { const u = new URL(location); u.searchParams.set('data', S.mode); u.hash = h.toString(); history.replaceState(null, '', u); } catch (e) {}
 }
 document.getElementById('toggle').onclick = ev => { const m = ev.target.dataset.m; if (!m || m === S.mode) return; stop(); inl = null; S.mode = m; S.run = null; S.book = null; S.at = 0; try { localStorage.setItem('tr-data', m); } catch (e) {} render(); };
@@ -1425,7 +1618,7 @@ document.addEventListener('focusin', ev => { const t = ev.target.closest('[data-
 document.addEventListener('focusout', hideTip); document.addEventListener('scroll', hideTip, true); document.addEventListener('pointerdown', hideTip);
 // a pasted link that differs only after # doesn't reload the page: follow it
 window.addEventListener('hashchange', () => { stop(); readHash(); render(); });
-window.TR3 = { S, getRun, route, reach, render, verdict, markOf, allMarks, claudePrompt, marksOnRun, callOf, symOf, netOf, LIVE, STARS, stars, toggleStar };
+window.TR3 = { S, CANDS, candSign, candTotals, candDiff, candNet, getRun, route, reach, render, verdict, markOf, allMarks, claudePrompt, marksOnRun, callOf, LIVE, STARS, stars, toggleStar };
 render();
 startLive();
 startStars();

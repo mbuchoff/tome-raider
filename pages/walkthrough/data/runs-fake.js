@@ -124,5 +124,23 @@ window.TR3_FAKE = (() => {
       [pC]: ['paperback', 'no', 'creased card cover'], [uD]: ['', '', ''] },
     photos: { 0: { asked: 4, hardcovers: 2, calls: 6, spent: 0.031 } } };
 
-  return { source: 'generated fake runs (edge cases)', runs: [run1, run2, run2b, run3, run4, run5, run6], fields: FIELDS };
+  // ---- run 7: run 6 without candidates (the baseline's flowchart alone); run 6 itself gets them (cand_data.py's shape):
+  // a skipped book that every candidate pulls, one only B, C and D pull, a pull that D drops, a value D changes a lot, a huge and
+  // a tiny price, hostile and very long listings, a book whose sales are never looked up ----
+  const run7 = Object.assign({}, run6, { id: 'fake-20261106T110000Z-nocand', capture: 'fake-nocand', created: '2026-11-06T11:00:00+00:00' });
+  const now = i => run6.next.rows[i] || NK.map(k => r5[i][at(k)]), crow = (i, o) => NK.map((k, j) => k in o ? o[k] : now(i)[j]);
+  const free = r5.map((r, i) => i).filter(i => ![hA, hB, pC, uD].includes(i)), outOf = i => now(i)[0];
+  const cS = free.filter(i => outOf(i) >= O['not pulled'] && r5[i][at('label')]), cP = free.filter(i => outOf(i) === O.pull);
+  const [every, few] = cS, [drop, worth] = cP, noLook = free.find(i => !r5[i][at('label')]);
+  const pulled = (n, v) => ({ out: O.pull, stop: -1, reason: '', n, value: v, basis: 'sales of this title by this author', why: '2 sales of this title by this author', guess: 0 });
+  const look = {}; r5.forEach((r, i) => { if (i !== noLook) look[i] = [9, 7, 0, 16]; });
+  look[every] = [1, 0, 2, 2 + 4 + 8 + 16]; look[few] = [1, 1, 3, 4 + 8 + 16]; look[drop] = [4, 4, 12, 16]; look[worth] = [3, 3, 1, 16];
+  const none = free.find(i => ![every, few, drop, worth, noLook].includes(i)); look[none] = [0, 0, 1, 31];
+  const two = { [every]: crow(every, pulled(93, 152.5)) }, three = Object.assign({}, two, { [few]: crow(few, pulled(94, 1234567)) });
+  run6.cand = { look, rows: { A: two, B: three, C: three,
+      D: Object.assign({}, three, { [drop]: crow(drop, { out: O['not pulled'], stop: G.category, reason: 'matching sales median $0.50, under the $100 minimum', n: null, value: 0.5 }), [worth]: crow(worth, { value: 0.25 }) }) },
+    sales: { [every]: [[180, 1924, 'The Souls of Nobody, 1924, 14 ed.'], [125, 1937, '<img src=x onerror=alert(1)> "quoted" & 1937']], [few]: [[1234567, null, 'W'.repeat(110)], [0.01, 1455, 'ألف ليلة وليلة · Ὀδύσσεια · 📚'], [12, null, '']],
+      [drop]: [...Array(8)].map((_, k) => [0.5 + k, null, 'Job lot ' + k]), [worth]: [[0.25, 2020, 'A worn reading copy']] } };
+
+  return { source: 'generated fake runs (edge cases)', runs: [run1, run2, run2b, run3, run4, run5, run6, run7], fields: FIELDS };
 })();
