@@ -179,6 +179,7 @@
   .route .flow2 .dec.agg.agg .yb > button { opacity: 1; }
   .flow2 .dec.agg.agg .nb .line { opacity: 1; border-left-color: #b5aea3; }
   .flow2 .end.agg { border-color: #d6d0c6; line-height: 1.6; }
+  .route .note.ovf { margin: 0 0 6px; padding: 4px 8px; border-radius: 6px; background: #fbf6e9; color: #6b5a33; }
   /* the Marks menu in the header: every mark, not one book's */
   .tools { position: relative; font-size: 13px; }
   .tools > summary { cursor: pointer; list-style: none; user-select: none; padding: 4px 10px; border: 1px solid var(--line); border-radius: 6px; background: #fff; white-space: nowrap; }
@@ -1018,8 +1019,9 @@ function reach(run, col) {    // on a run with a new run, per route: col 'old' o
   if (run.reached[key]) return run.reached[key];
   const m = new Map();
   let shares = 0;
-  m.got = new Map();          // per step: the books it ran on, of those that reached it (a step only some books need skips the rest)
-  for (const x of run.books) for (const s of route(run, x, key)) { if (!m.has(s.id)) m.set(s.id, new Set()); if (s.state !== 'unreached' && s.state !== 'na') { m.get(s.id).add(x.id); if (s.state !== 'skip') m.got.set(s.id, (m.got.get(s.id) || 0) + 1); } if (s.pay) shares += s.pay.mine || 0; }
+  m.rows = [];                // each book's state at each step, kept so the counted flowcharts can count any set of books
+  for (const x of run.books) { const row = new Map(); m.rows.push([x.id, row]);
+    for (const s of route(run, x, key)) { if (!m.has(s.id)) m.set(s.id, new Set()); row.set(s.id, s.state === 'skip' && s.untested ? 'untested' : s.state); if (s.state !== 'unreached' && s.state !== 'na') m.get(s.id).add(x.id); if (s.pay) shares += s.pay.mine || 0; } }
   if (key !== 'new') run.shareSum = shares;          // what the run paid: the old route's shares
   return run.reached[key] = m;
 }
@@ -1064,9 +1066,16 @@ function runPicker() {
 }
 
 const ORDER = [0, 1, 2, 3];
+// the Books filters as one test (outcome, ✎ Marked, Changed, photo, search): Books lists the books that pass
+// it, and with no book selected the counted flowcharts count only them
+function bookFilter(run, qq = S.s.toLowerCase()) { return b => (S.f === 'all' || (S.f === 'marked' ? hasMark(run.id, b.id) : S.f === 'changed' ? (run.next ? b.nchanged : b.changed) : b.outcome === S.f)) && (S.ph === 'all' || b.p === +S.ph) && (!qq || (b.tag || '').toLowerCase() === qq || (b.label || '').toLowerCase().includes(qq) || (b.spine || '').toLowerCase().includes(qq) || (b.reason || '').toLowerCase().includes(qq)); }
+// the books to count with no book selected: those the Books filters keep (null when none is set: every book)
+const ovKeep = run => S.f !== 'all' || S.ph !== 'all' || S.s ? bookFilter(run) : null;
+const ovFilterText = () => [S.f === 'all' ? '' : S.f === 'marked' ? '✎ Marked' : S.f === 'changed' ? 'Changed' : S.f === 'cand' ? 'A–D change' : (OUTCOMES[S.f] || {}).name || S.f,
+  S.ph === 'all' ? '' : `photo ${+S.ph + 1}`, S.s ? `“${S.s}”` : ''].filter(Boolean).join(', ');
 function bookList(run, made, stepName) {
   const qq = S.s.toLowerCase();
-  const hits = run.books.filter(b => (S.f === 'all' || (S.f === 'marked' ? hasMark(run.id, b.id) : S.f === 'changed' ? (run.next ? b.nchanged : b.changed) : b.outcome === S.f)) && (S.ph === 'all' || b.p === +S.ph) && (!qq || (b.tag || '').toLowerCase() === qq || (b.label || '').toLowerCase().includes(qq) || (b.spine || '').toLowerCase().includes(qq) || (b.reason || '').toLowerCase().includes(qq)))
+  const hits = run.books.filter(bookFilter(run, qq))
     .sort((a, b) => (run.next ? a.nx.out - b.nx.out : a.out - b.out) || (a.p - b.p) || ((a.shelf ?? 99) - (b.shelf ?? 99)) || ((a.pos ?? 0) - (b.pos ?? 0)));
   const counts = run.books.reduce((a, b) => (a[b.outcome] = (a[b.outcome] || 0) + 1, a), {});
   const cap = 150;
@@ -1289,38 +1298,33 @@ const ovName = c => ({ old: 'Old run', new: 'New run' })[c] || 'Books';
 const ovWalk = run => run.next ? ' two' : '';
 // a step list to number and name the rows: every book's route has the same steps in the same order, only their states differ
 const ovSteps = (run, col) => run.books.length ? route(run, run.books[0], col || S.col) : [];
-// per step: how many books reached it, and how many of those it ran on (a step only some books need skips the others).
-// Both come from reach's one pass over every book's route; a route reach works out another way (a candidate's, from the
-// baseline's) gets the second count from a pass of its own
-function ovCounts(run, col) {
+// per step on a flowchart, over the books to count (keep: the Books filters; every book when null): how many reached it, took
+// its yes branch (or it ran on), were dropped there, were set aside there, or (the binding close-up) came back in; and how many
+// end as each outcome. The states are reach's (a route reach works out another way, a candidate's from the baseline's, gets a
+// pass of its own), so a filter change only adds them up again
+function ovStats(run, col, keep) {
   const R = reach(run, col);
-  if (!R.got) { R.got = new Map(); for (const x of run.books) for (const s of route(run, x, col)) if (s.state !== 'unreached' && s.state !== 'na' && s.state !== 'skip') R.got.set(s.id, (R.got.get(s.id) || 0) + 1); }
-  return new Map([...R].map(([id, set]) => [id, { reached: set.size, got: R.got.get(id) || 0 }]));
-}
-// per step on a flowchart, over every book: how many reached it, took its yes branch (or it ran on), were dropped there, were
-// set aside there, or (the binding close-up) came back in; and how many books end as each outcome
-function ovStats(run, col) {
-  run.ovs = run.ovs || {}; if (run.ovs[col]) return run.ovs[col];
+  if (!R.rows) R.rows = run.books.map(x => [x.id, new Map(route(run, x, col).map(s => [s.id, s.state === 'skip' && s.untested ? 'untested' : s.state]))]);
   const st = new Map(), outs = {};
-  for (const x of run.books) {
-    for (const s of route(run, x, col)) { if (!st.has(s.id)) st.set(s.id, { reached: 0, yes: 0, drop: 0, aside: 0, back: 0, yesIds: new Set() }); const c = st.get(s.id);
-      if (s.state === 'unreached' || s.state === 'na') continue; c.reached++;
-      if (s.state !== 'skip' || s.untested) { c.yes++; c.yesIds.add(x.id); } if (s.state === 'exit') c.drop++; if (s.state === 'aside') c.aside++; if (s.id === 'binding' && s.state === 'pass') c.back++; }
+  for (const [id, row] of R.rows) { const x = run.books[id]; if (keep && !keep(x)) continue;
+    for (const [sid, state] of row) { if (!st.has(sid)) st.set(sid, { reached: 0, yes: 0, drop: 0, aside: 0, back: 0, yesIds: new Set() }); const c = st.get(sid);
+      if (state === 'unreached' || state === 'na') continue; c.reached++;
+      if (state !== 'skip') { c.yes++; c.yesIds.add(id); } if (state === 'exit') c.drop++; if (state === 'aside') c.aside++; if (sid === 'binding' && state === 'pass') c.back++; }
     const o = ovDecision(run, x, col).outcome; outs[o] = (outs[o] || 0) + 1; }
-  return run.ovs[col] = { st, outs };
+  return { st, outs };
 }
 const ovZero = { reached: 0, yes: 0, drop: 0, aside: 0, back: 0 };
 // the flowcharts with no book selected: drawn as for the run's first book (their shape is the same for every book, only the
 // states differ), then each step's states give way to counts over every book: how many reached it, at a ◇ question how many
 // took yes and how many no, at a check how many it dropped or set aside, and at the end how many end as each outcome
-function ovFlow(run) {
+function ovFlow(run, stats, who) {     // stats: col -> ovStats over the books counted; who: those books, in words
   const box = document.createElement('div'); box.innerHTML = routeFlow(run, run.books[0]);
-  const total = run.books.length, P0 = run.per[0], cols = ovCols(run), stepOf = (col, k) => ovSteps(run, col)[k];
+  const P0 = run.per[0], cols = ovCols(run), stepOf = (col, k) => ovSteps(run, col)[k];
   box.querySelectorAll('.fh .res').forEach(e => e.remove()); box.querySelectorAll('.ct .cr.here').forEach(e => e.classList.remove('here'));
   run.ovBranch = new Set();       // col:step of each step on a branch: a ◇ question's yes branch, or the close-up beside the rules
   box.querySelectorAll('.flow2 button[data-col][data-k]').forEach(n => {
     const col = n.dataset.col, k = +n.dataset.k, x = stepOf(col, k); if (!x) return;
-    const c = ovStats(run, col).st.get(x.id) || ovZero, inDec = !!n.closest('.dec');
+    const c = stats(col).st.get(x.id) || ovZero, inDec = !!n.closest('.dec');
     if (inDec || x.id === 'binding') run.ovBranch.add(`${col}:${x.id}`);
     n.className = `${x.kind} agg${c.reached ? '' : ' none'}${S.col === col && S.at === k ? ' cur' : ''}`;
     const parts = [];
@@ -1332,19 +1336,19 @@ function ovFlow(run) {
     if (sub) { if (text) sub.textContent = text; else sub.remove(); } else if (text) n.querySelector('.tx')?.insertAdjacentHTML('beforeend', `<span class="sub">${esc(text)}</span>`);
     // a step on a ◇ question's yes branch, or the close-up beside the rules, counts the books that went through it; others, the books that reached it
     const count = n.querySelector('.st'); if (count) count.textContent = num(inDec || x.id === 'binding' ? c.yes : c.reached);
-    n.dataset.tip = stepHelp(x, P0) + `<br><br><span style="opacity:.7">${esc(ovName(col))}: ${num(c.reached)} of ${plural(total, 'book')} reached it${inDec || c.yes < c.reached ? `; it ran on ${num(c.yes)}` : ''}${c.drop ? `; ${num(c.drop)} dropped` : ''}</span>`;
+    n.dataset.tip = stepHelp(x, P0) + `<br><br><span style="opacity:.7">${esc(ovName(col))}: ${num(c.reached)} of ${who} reached it${inDec || c.yes < c.reached ? `; it ran on ${num(c.yes)}` : ''}${c.drop ? `; ${num(c.drop)} dropped` : ''}</span>`;
   });
   box.querySelectorAll('.flow2 .dec').forEach(d => { const n = d.querySelector('.yb button[data-col][data-k]'); if (!n) return;
-    const x = stepOf(n.dataset.col, +n.dataset.k), c = (x && ovStats(run, n.dataset.col).st.get(x.id)) || ovZero;
+    const x = stepOf(n.dataset.col, +n.dataset.k), c = (x && stats(n.dataset.col).st.get(x.id)) || ovZero;
     d.querySelector('.q .ans')?.remove(); d.classList.add('agg'); d.classList.toggle('never', !c.reached);
     d.querySelectorAll('.yb, .nb').forEach(e => e.classList.remove('on'));
     const ys = d.querySelector('.yb .lab span'), ns = d.querySelector('.nb .lab span');
     if (ys) ys.textContent = `yes · ${num(c.yes)}`; if (ns) ns.textContent = `no · ${num(c.reached - c.yes)}`; });
   box.querySelectorAll('.flow2 .base0 .note').forEach(e => { e.textContent = 'Not a step of its own in the baseline: it uses Specialty Genres only when the other files have no sale of the title.'; });
-  box.querySelectorAll('.flow2 .frow.ends > div').forEach((e, i) => { const outs = ovStats(run, cols[i]).outs;
-    e.innerHTML = `<div class="end agg">${OUTS.filter(o => outs[o]).map(o => `<b style="color:${OUTCOMES[o].color}">● ${esc(OUTCOMES[o].name)}: ${num(outs[o])}</b>`).join('<br>')}</div>`; });
+  box.querySelectorAll('.flow2 .frow.ends > div').forEach((e, i) => { const outs = stats(cols[i]).outs;
+    e.innerHTML = `<div class="end agg">${OUTS.filter(o => outs[o]).map(o => `<b style="color:${OUTCOMES[o].color}">● ${esc(OUTCOMES[o].name)}: ${num(outs[o])}</b>`).join('<br>') || '<span class="note">No books</span>'}</div>`; });
   const lg = box.querySelector('.flow2 .legend2');
-  if (lg) lg.innerHTML = `No book selected: each step shows how many of the run's ${plural(total, 'book')} reached it, and a ◇ question how many took the yes branch and how many the no branch; at the bottom, how many end as each outcome. Click a step to see its books in Books and on the photo; click a book to walk its path.`;
+  if (lg) lg.innerHTML = `No book selected: each step shows how many of ${who} reached it, and a ◇ question how many took the yes branch and how many the no branch; at the bottom, how many end as each outcome. Click a step to see its books in Books and on the photo; click a book to walk its path.`;
   return box.innerHTML;
 }
 // a click on the selected book unselects it; a click on another book selects it at the first step, or, with no book selected,
@@ -1358,10 +1362,11 @@ function renderOverview(run, el, warn) {
   const cols = ovCols(run); if (!cols.includes(S.col)) S.col = cols.includes('new') ? 'new' : cols[0];
   S.focus = 'step';
   const steps = ovSteps(run, S.col); S.at = Math.max(0, Math.min(S.at, steps.length - 1));
-  const s = steps[S.at], total = run.books.length, no = stepNos(run);
-  const flow = run.next ? ovFlow(run) : '', st = run.next ? ovStats(run, S.col).st.get(s.id) || ovZero : null, onBranch = !!flow && run.ovBranch.has(`${S.col}:${s.id}`);
+  const s = steps[S.at], no = stepNos(run), all = run.books.length, inList = ovKeep(run), memo = {}, stats = col => memo[col] || (memo[col] = ovStats(run, col, inList));
+  const total = inList ? run.books.filter(inList).length : all, who = total === all ? `the run's ${plural(total, 'book')}` : `the ${plural(total, 'book')} Books lists`;
+  const flow = run.next ? ovFlow(run, stats, who) : '', st = stats(S.col).st.get(s.id) || ovZero, onBranch = !!flow && run.ovBranch.has(`${S.col}:${s.id}`);
   // the books a picked step highlights: on a branch, the books that took it; otherwise every book that made it there
-  const made = onBranch ? st.yesIds || new Set() : reach(run, S.col).get(s.id) || new Set();
+  const made = onBranch ? st.yesIds || new Set() : new Set([...(reach(run, S.col).get(s.id) || [])].filter(id => !inList || inList(run.books[id])));
   // the rows: the longest route's steps (a later route has every step of an earlier one, plus its own)
   const routes = Object.fromEntries(cols.map(c => [c, ovSteps(run, c)])), rows = cols.map(c => routes[c]).reduce((a, r) => r.length > a.length ? r : a, []);
   const pi = S.ph !== 'all' && run.per[+S.ph] ? +S.ph : 0, P0 = run.per[pi];
@@ -1370,23 +1375,24 @@ function renderOverview(run, el, warn) {
     const p = PHASE[x.id] || ''; if (p !== ph) { body += `<tr class="ovph"><td colspan="${cols.length + 1}">${esc(p)}</td></tr>`; ph = p; }
     body += `<tr><th><span class="kd">${x.free ? '+' : x.kind === 'pay' ? '$' : '◆'}</span>${no.get(x.id) ? `<span class="sno">${no.get(x.id)}</span>` : ''}${esc(titleOf(x))}</th>` + cols.map(c => {
       const k = routes[c].findIndex(y => y.id === x.id); if (k < 0) return '<td class="none">–</td>';
-      const n = ovCounts(run, c).get(x.id) || { reached: 0, got: 0 }, ran = n.got < n.reached ? `${num(n.got)} got it` : '';
+      const n = (c2 => ({ reached: c2.reached, got: c2.yes }))(stats(c).st.get(x.id) || ovZero), ran = n.got < n.reached ? `${num(n.got)} got it` : '';
       return `<td><button type="button" class="${S.col === c && S.at === k ? 'cur' : ''}" data-col="${esc(c)}" data-k="${k}"${tipAttr(stepHelp(routes[c][k], P0) + `<br><br><span style="opacity:.7">${esc(ovName(c))}: ${num(n.reached)} of ${plural(total, 'book')} reached it${ran ? `; it ran on ${num(n.got)}` : ''}</span>`)}><b>${num(n.reached)}</b>${ran ? `<span class="got">${ran}</span>` : ''}</button></td>`; }).join('') + '</tr>';
   }
+  const fnote = inList ? `<div class="note ovf">Counting only the ${plural(total, 'book')} Books lists (${esc(ovFilterText())}). Clear its filters to count every book.</div>` : '';
   const head = `<div class="colname"><b>Steps</b><span>every step, and how many books made it there</span><button class="fold" id="fold" type="button" aria-expanded="true" aria-label="Collapse the steps" title="Collapse the steps">«</button></div>`;
   const rt = S.fold ? `<div class="panel route folded" id="route"><button class="fold" id="fold" type="button" aria-expanded="false" aria-label="Show the steps" title="Show the steps">»</button><div class="vlab">Steps</div></div>`
-    : run.next ? `<div class="panel route" id="route">${ovWrap(head + flow)}</div>`
-    : `<div class="panel route" id="route">${head}`
-      + `<div class="note">No book selected. Each number is how many of the run's ${plural(total, 'book')} reached the step; "got it" counts the ones a step only some books need ran on. Click a number to pick that step, or a book to walk its path.</div>`
+    : run.next ? `<div class="panel route" id="route">${ovWrap(head + fnote + flow)}</div>`
+    : `<div class="panel route" id="route">${head}${fnote}`
+      + `<div class="note">No book selected. Each number is how many of ${who} reached the step; "got it" counts the ones a step only some books need ran on. Click a number to pick that step, or a book to walk its path.</div>`
       + `<table class="ovt"><thead><tr><th></th>${cols.map(c => `<th>${esc(ovName(c))}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table></div>`;
   const cam = camera(run, { id: -1, p: pi, x0: 0, x1: 0, y0: 0, y1: 0, ck: null, shelf: null, tag: '' }, s, made);
-  const n = run.next ? (c => ({ reached: c.reached, got: c.yes, drop: c.drop }))(ovStats(run, S.col).st.get(s.id) || ovZero) : ovCounts(run, S.col).get(s.id) || { reached: 0, got: 0 }, help = stepHelp(s, P0).replace(/^<b>.*?<\/b><br>/, '');
+  const n = { reached: st.reached, got: st.yes, drop: st.drop }, help = stepHelp(s, P0).replace(/^<b>.*?<\/b><br>/, '');
   const story = `<div class="panel story"><div class="colname"><b>Step</b><span>the step you picked</span></div>
       <div class="count">${cols.length > 1 ? `<b>${esc(ovName(S.col))}</b> · ` : ''}Step ${S.at + 1} of ${steps.length}</div>
       <h2>${no.get(s.id) ? `<span class="btag">${no.get(s.id)}</span>` : ''}${esc(titleOf(s))}</h2>
       <div class="text">${onBranch && s.id === 'binding' ? `<b>${num(st.yes)}</b> books set aside as paperbacks were looked at again here${st.back ? `; <b>${num(st.back)}</b> came back in as hardcovers` : ''}${st.drop ? `; <b>${num(st.drop)}</b> stayed out` : ''}.`
-        : onBranch ? `<b>${num(st.reached)}</b> of the run's ${plural(total, 'book')} reached the ◇ question before this step: <b>${num(st.yes)}</b> took yes and went through it, <b>${num(st.reached - st.yes)}</b> took no${st.drop ? `; the rules dropped <b>${num(st.drop)}</b> right after it` : ''}.`
-        : `<b>${num(n.reached)}</b> of the run's ${plural(total, 'book')} reached this step${n.got < n.reached ? `; it ran on <b>${num(n.got)}</b> of them` : ''}${n.drop ? `; <b>${num(n.drop)}</b> were dropped ${s.kind === 'filter' ? 'here' : 'by the rules right after it'}` : ''}.`}</div>
+        : onBranch ? `<b>${num(st.reached)}</b> of ${who} reached the ◇ question before this step: <b>${num(st.yes)}</b> took yes and went through it, <b>${num(st.reached - st.yes)}</b> took no${st.drop ? `; the rules dropped <b>${num(st.drop)}</b> right after it` : ''}.`
+        : `<b>${num(n.reached)}</b> of ${who} reached this step${n.got < n.reached ? `; it ran on <b>${num(n.got)}</b> of them` : ''}${n.drop ? `; <b>${num(n.drop)}</b> were dropped ${s.kind === 'filter' ? 'here' : 'by the rules right after it'}` : ''}.`}</div>
       <div class="text note">${help}</div>
       <div class="nav"><button id="back">← Back</button><button id="next" class="primary">Next →</button><button id="play">${timer ? '❚❚ Pause' : '▶ Play'}</button><label>or use ← → keys</label></div>
       <div class="sofar">No book selected. Click one in Books or on the photo to walk its path.</div></div>`;
