@@ -19,8 +19,9 @@ DATA = os.environ.get('SHELFSCAN_DATA') or os.path.join(os.path.dirname(os.path.
 # 2026 adds 32,952 signed sales.
 DEFAULT_PRICE_FILES = ['sales_report.xlsx', 'master_list_2022.xlsx', 'first_editions_2026-11-08.xlsx', 'easton_franklin.xlsx',
                        'special_editions.csv', 'specialty_genres.csv', 'paperback_bookclub.csv']
-# files used only for a title or author the others have no sales of: the bookshop's Specialty Genres file (occult, sciences,
-# travel...) is full of antiquarian listings that would otherwise value ordinary later copies of classics
+# the bookshop's Specialty Genres file (occult, sciences, travel...): a title's sales always include it (the SME's choice, 19 Nov
+# 2026: always check the niche files), but an author's sales take it only when the others have none of theirs, since its
+# antiquarian listings would value an author's ordinary later copies
 SUPPLEMENTARY = {'specialty_genres.csv'}
 # a file's Book Type column: the bookshop's paperback and book-club list, whose sales are of first-edition paperbacks and of
 # book-club editions. They value only a copy of their own kind, never an ordinary hardcover (comps(kind=...)).
@@ -397,14 +398,13 @@ class Reference:
         return next((n for n, rx in self.watch if rx.search(author) and same_person(n, author, self.single_names)), None)
 
     def comps(self, author, title, old=False, about=False, kind='', imprint='', alone=False):
-        """Sold listings for this title, and whether they were matched together with the author: from the main price files,
-        or from the supplementary ones (SUPPLEMENTARY) when the main ones have none. kind: 'paperback' or 'book club' looks only
+        """Sold listings for this title, and whether they were matched together with the author: from every price file,
+        Specialty Genres (SUPPLEMENTARY) included, but never the paperback and book-club sales unless asked for. kind: 'paperback' or 'book club' looks only
         in the sales of that kind (KINDS), which no other lookup sees. imprint: the publisher on the spine, which a match on
         the whole title alone must agree with. alone: the author came from a catalog, not the spine, so the title must stand
         alone in a listing (see stands_alone)."""
         if kind: return self._comps(author, title, old, about, main_only=False, kind=kind, imprint=imprint, alone=alone)
-        hits, known = self._comps(author, title, old, about, main_only=True, imprint=imprint, alone=alone)
-        return (hits, known) if hits else self._comps(author, title, old, about, main_only=False, imprint=imprint, alone=alone)
+        return self._comps(author, title, old, about, main_only=False, imprint=imprint, alone=alone)
 
     def _pool(self, rows, main_only, kind=''):
         return [r for r in rows if r.get('kind', '') == kind and not (main_only and r.get('file') in SUPPLEMENTARY)]

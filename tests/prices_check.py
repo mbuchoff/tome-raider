@@ -88,14 +88,16 @@ rows3, _ = refdata.load_prices([special])
 check('a cp1252 file loads, its dash intact', [(r['title'], r['publisher']) for r in rows3], [('Night Harbor \u2013 illustrated, slipcase', 'Folio Society')])
 check('and its publisher column says whose sale it is, though the title doesn\'t', rules.house_of_sale(rows3[0]), 'Folio Society')
 
-# a supplementary file (Specialty Genres) counts only for a title or author the main files have no sales of
+# Specialty Genres: a title's sales always include it (the SME, 19 Nov 2026: always check the niche files); an author's sales
+# take it only when the main files have none of theirs
 genres = os.path.join(d, 'specialty_genres.csv')
 with open(genres, 'w', newline='') as f:
     csv.writer(f).writerows([['Title', 'Sold Price', 'Sale Date', 'Category'],
                              ['Wuthering Heights, Emily Brontë, 1850 leather', '$4,000.00', 'Feb 2, 2024', 'Antiquarian'],
                              ['The Hollow Lantern by Orrin Vale, occult grimoire, numbered', '$180.00', 'Mar 3, 2025', 'Occult']])
 both = refdata.Reference(price_files=[core, genres])
-check('a title the main files have: their sales only', [h['price'] for h in both.comps('Emily Brontë', 'Wuthering Heights')[0]], [900.0])
+check('a title the main files have: their sales and Specialty Genres\'', sorted(h['price'] for h in both.comps('Emily Brontë', 'Wuthering Heights')[0]), [900.0, 4000.0])
+check('an author the main files have: their sales only', sorted({h['price'] for h in both.author_sales('Emily Brontë')}), [900.0])
 check('a title only the supplementary file has: its sales', [h['price'] for h in both.comps('Orrin Vale', 'The Hollow Lantern')[0]], [180.0])
 check('and an author only it has', [h['price'] for h in both.author_sales('Orrin Vale')], [180.0])
 
