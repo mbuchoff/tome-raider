@@ -1,5 +1,6 @@
 """Build and publish a free replay over stored spine scans."""
 import argparse
+import fcntl
 import json
 import subprocess
 from pathlib import Path
@@ -41,11 +42,16 @@ def main():
         state = reread.status(store, partition, home, options.daily_limit, options.photo_cap)
         print(json.dumps(state), flush=True)
         if options.confirm_paid:
-            if state['state'] != 'running':
-                reread.start(store, partition, home, options.daily_limit, options.photo_cap, branch=branch)
-            client = Claude(str(home / 'cache'), ledger=str(home / 'spend.jsonl'))
-            reread.work(store, partition, home, options.daily_limit, options.photo_cap, client, home / 'work')
-            print(json.dumps(reread.status(store, partition, home, options.daily_limit, options.photo_cap)))
+            with (home / 'worker.lock').open('a') as lock:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    args.error('A paid worker is already using this ledger')
+                if state['state'] != 'running':
+                    reread.start(store, partition, home, options.daily_limit, options.photo_cap, branch=branch)
+                client = Claude(str(home / 'cache'), ledger=str(home / 'spend.jsonl'))
+                reread.work(store, partition, home, options.daily_limit, options.photo_cap, client, home / 'work')
+                print(json.dumps(reread.status(store, partition, home, options.daily_limit, options.photo_cap)))
         return
     if options.candidate:
         replay.candidate_key(options.candidate)

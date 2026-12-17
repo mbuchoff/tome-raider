@@ -184,4 +184,5 @@ def open_store(local_root=None, *, connection_string=None):
         if local_root is not None:
             raise ValueError('Choose a folder or a storage connection string')
         return BlobStore(connection_string, os.environ.get('SHELFSCAN_CONTAINER') or 'shelfscan')
-    return LocalStore(local_root or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'var', 'store'))
+    default_home = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'var')
+    return LocalStore(local_root or os.path.join(os.environ.get('SHELFSCAN_HOME') or default_home, 'store'))

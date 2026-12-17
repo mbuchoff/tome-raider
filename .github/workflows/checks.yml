@@ -1,0 +1,66 @@
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install -r requirements.txt -r requirements-dev.txt
+      - run: |
+          npm install --no-save --prefix var/browser azurite@3.35.0 axe-core@4.10.3
+          python -m playwright install --with-deps chromium
+      - name: Check version history and public repository contents
+        env:
+          BEFORE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            python -m tests.versions_check --main "$BEFORE"
+            python -m tools.public_check --base "$BEFORE"
+          else
+            python -m tests.versions_check
+            python -m tools.public_check
+          fi
+      - name: Run Python checks in separate processes
+        run: |
+          mkdir -p var/test-tmp
+          export TMPDIR="$PWD/var/test-tmp"
+          for file in tests/*_check.py; do
+            module="${file%.py}"
+            python -m "${module//\//.}"
+          done
+      - name: Run Azure emulator and browser journeys
+        run: |
+          demo_key=$(printf 'Disposable Azurite development account' | base64)
+          export AZURITE_ACCOUNTS="checksacct:$demo_key"
+          export AZURE_STORAGE_CONNECTION_STRING="DefaultEndpointsProtocol=http;AccountName=checksacct;AccountKey=$demo_key;BlobEndpoint=http://127.0.0.1:10000/checksacct;TableEndpoint=http://127.0.0.1:10002/checksacct"
+          export SHELFSCAN_CONTAINER=checks-fixtures
+          mkdir -p var/azurite
+          var/browser/node_modules/.bin/azurite --location var/azurite --skipApiVersionCheck --silent >var/azurite.log 2>&1 &
+          emulator=$!
+          trap 'kill "$emulator" 2>/dev/null || true' EXIT
+          for try in $(seq 1 30); do
+            if curl -sS http://127.0.0.1:10000/ >/dev/null && curl -sS http://127.0.0.1:10002/ >/dev/null; then break; fi
+            kill -0 "$emulator"
+            sleep 1
+          done
+          export SHELFSCAN_TEST_AZURITE=1
+          python -m tests.store_check
+          python -m tests.tables_check
+          python -m tests.consolidate_check
+          python -m tests.browser_journey --axe var/browser/node_modules/axe-core/axe.min.js

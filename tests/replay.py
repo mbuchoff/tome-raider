@@ -2,7 +2,8 @@
 usage: python tests/replay.py results.json [results.json...] [--category rare] [--quiet]"""
 import argparse, json, os, sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
-from shelfscan.refdata import Reference
+from shelfscan.reference import open_reference
+from shelfscan.store import open_store
 from shelfscan import rules
 
 ap = argparse.ArgumentParser()
@@ -10,7 +11,7 @@ ap.add_argument('results', nargs='+')
 ap.add_argument('--category', help='use this category for every shelf instead of the recorded ones')
 ap.add_argument('--quiet', action='store_true', help='counts only')
 a = ap.parse_args()
-ref = Reference()
+ref = open_reference(open_store())
 for path in a.results:
     for ph in json.load(open(path))['photos']:
         cats = {s['shelf']: (a.category or s['category'], s['minimum']) for s in ph['shelves']}

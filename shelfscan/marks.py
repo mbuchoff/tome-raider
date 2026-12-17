@@ -1,15 +1,9 @@
-"""Marks on the books of a capture (see DESIGN.md): set, clear, and match them to the books of any run.
+"""Read and match legacy feedback for migration and verification."""
+import difflib
+import re
 
-A mark belongs to the capture, not to a run. It keeps the book as the run it was set on read it (photo, shelf, box, title,
-author), and is matched to the same book in other runs by place and title. A book with no mark is unanswered; clearing a
-mark makes it unanswered again."""
-import datetime, difflib, re, secrets
-from . import index, repo
-from .store import Conflict, NotFound
-
-VERDICTS = ('worth', 'not', 'should')
-RETRIES = 8
-KEEP = object()                     # set_mark: leave the verdict or note as it is
+from . import repo
+from .store import NotFound
 
 
 def book_key(photo, b):
@@ -95,43 +89,6 @@ def for_run(store, cid, results, marks=None):
         g = by_key[k]['group']
         if g != k and g not in out: out[g] = m
     return out
-
-
-def set_mark(store, cid, run_id, key, verdict, results, now=None, note=KEEP, tags=KEEP):
-    """Sets the verdict on the book with this key in this run's results ('' or None clears it: unanswered; KEEP leaves it),
-    and its optional note (KEEP leaves it; '' removes it). A book with a note but no verdict keeps a mark that only holds
-    the note; it counts as unanswered. tags are optional what-went-wrong tags (a list of short strings; KEEP leaves them,
-    [] removes them); a mark holding only tags is kept like one holding only a note. Raises ValueError for an unknown
-    verdict and KeyError for a key the run doesn't have. Returns dict(verdict, note, tags, id, marked)."""
-    if verdict is not KEEP:
-        verdict = verdict or ''
-        if verdict and verdict not in VERDICTS: raise ValueError(verdict)
-    target = next((b for b in books(results) if b['key'] == key), None)
-    if target is None: raise KeyError(key)
-    b, item = target['book'], target['item'] or {}
-    for _ in range(RETRIES):
-        marks, etag = load(store, cid)
-        mid = next(iter(match(marks, [target])), None)          # the mark already on this book, if any
-        cur = marks.get(mid) or {}
-        v = cur.get('verdict', '') if verdict is KEEP else verdict
-        n = cur.get('note', '') if note is KEEP else str(note or '').strip()[:500]
-        t = list(cur.get('tags') or []) if tags is KEEP else list(dict.fromkeys(str(x) for x in (tags or [])))[:12]
-        if v or n or t:
-            mid = mid or secrets.token_hex(6)
-            marks[mid] = {'verdict': v, 'note': n, 'label': item.get('label') or (b.get('title') or ''), 'category': item.get('category', ''),
-                          'value': (item.get('assessment') or {}).get('value'), 'run_id': run_id, **({'tags': t} if t else {}),
-                          'at': (now or datetime.datetime.now(datetime.timezone.utc)).isoformat(timespec='seconds'),
-                          'book': {'photo': target['photo'], 'shelf': b['shelf'], 'x0': b['x0'], 'x1': b['x1'], 'y0': b.get('y0'),
-                                   'y1': b.get('y1'), 'title': b.get('title') or '', 'author': b.get('author') or ''}}
-        elif mid: del marks[mid]
-        else: return dict(verdict='', note='', tags=[], id=None, marked=sum(1 for m in marks.values() if m.get('verdict')))
-        try:
-            if etag is None: store.put_json(repo.marks_key(cid), marks, if_none_match=True)
-            else: store.put_json(repo.marks_key(cid), marks, if_match=etag)
-        except Conflict: continue
-        index.update_entry(store, cid)
-        return dict(verdict=v, note=n, tags=t, id=mid if (v or n or t) else None, marked=sum(1 for m in marks.values() if m.get('verdict')))
-    raise Conflict(repo.marks_key(cid))
 
 
 def placed(store, cid, results):

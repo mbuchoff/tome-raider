@@ -16,7 +16,10 @@ export async function json(url, payload) {
   const response = await fetch(url, payload === undefined ? {} : {
     method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload),
   });
-  if (!response.ok || response.redirected) throw new Error(`Request failed (${response.status}).`);
+  if (!response.ok || response.redirected) {
+    const detail = response.headers.get('Content-Type')?.includes('application/json') ? await response.json() : {};
+    throw new Error(detail.error || `Request failed (${response.status}).`);
+  }
   return response.json();
 }
 

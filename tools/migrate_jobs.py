@@ -1,14 +1,14 @@
 """Copies the old jobs/<id> folders into the store as captures (see DESIGN.md): the same id, the photos and settings, and
 one run holding the job's results and images (baseline null, since those runs predate git), with the job's marks.
 
-Idempotent, so the app can call migrate() at every start: a migrated folder gets a .migrated marker, and a job whose
+Run this against a legacy staging folder before copying to tables: a migrated folder gets a .migrated marker, and a job whose
 capture.json is already in the store is skipped. capture.json is written last, so a half-copied job is cleared and redone.
 
 usage: python tools/migrate_jobs.py JOBS_DIR [--local STORE_DIR]   (else the store from open_store())"""
 import argparse, datetime, json, os, secrets, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
-from shelfscan import index, repo
-from shelfscan.store import LocalStore, open_store
+from shelfscan import repo
+from shelfscan.store import LocalStore
 
 SKIP = {'job.json', 'results.json', 'feedback.json', '.migrated'}
 CAPTURE_FIELDS = ('file', 'name', 'category', 'overrides', 'minimum', 'note', 'second_read')
@@ -53,7 +53,7 @@ def find_book(results, key):
 
 def migrate_one(d, jid, store, log=print):
     job = json.load(open(os.path.join(d, 'job.json')))
-    store.delete_prefix(f'captures/{jid}/')                 # anything left by a half-finished earlier attempt
+    # The legacy capture record is written last, so incomplete output can be copied again.
     photos = job.get('photos') or []
     for p in photos:
         store.put_bytes(repo.photo_key(jid, p['file']), open(os.path.join(d, p['file']), 'rb').read())
@@ -100,14 +100,13 @@ def migrate_one(d, jid, store, log=print):
 
     store.put_json(repo.capture_key(jid), {'id': jid, 'created': job.get('created'),
                                            'photos': [{k: p.get(k) for k in CAPTURE_FIELDS} for p in photos]})
-    index.update_entry(store, jid)
     log(f'job {jid}: migrated as capture {jid}, run {rid}, {len(marks)} mark{"s" if len(marks) != 1 else ""}')
 
 
 if __name__ == '__main__':
     ap = argparse.ArgumentParser()
     ap.add_argument('jobs_dir')
-    ap.add_argument('--local', help='a folder to use as the store, instead of open_store()')
+    ap.add_argument('--local', required=True, help='Legacy staging folder for subsequent table copy')
     a = ap.parse_args()
-    ids = migrate(a.jobs_dir, LocalStore(a.local) if a.local else open_store())
+    ids = migrate(a.jobs_dir, LocalStore(a.local))
     print(f'{len(ids)} job{"s" if len(ids) != 1 else ""} migrated')

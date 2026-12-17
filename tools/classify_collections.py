@@ -1,14 +1,13 @@
 """Rebuilds the list of story collections, anthologies, omnibuses, poetry and essay collections in the price file, for the
 Collections whitelist page: Sonnet reads every sale listing's title (about $1.20 for 11,000 listings; saved responses make a
-re-run free), and the works are saved to the store as reference/collections.json. Nothing is written to the repository.
+re-run free), and the works are saved under a new reference file name. Nothing is written to the repository.
 
 usage: python tools/classify_collections.py [--cap 1.50] [--local DIR]"""
 import argparse, collections, concurrent.futures as cf, datetime, json, os, re, statistics, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
-from shelfscan.anthologies import CATALOG_KEY
 from shelfscan.claude import SONNET, Budget, Claude
-from shelfscan.refdata import Reference
-from shelfscan.store import LocalStore, open_store
+from shelfscan.reference import open_reference
+from shelfscan.store import open_store
 
 PROMPT = """Below are eBay sold-listing titles for books, numbered. Find every listing whose book is a collection of several
 works in one volume:
@@ -59,11 +58,18 @@ if __name__ == '__main__':
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--cap', type=float, default=1.50)
     ap.add_argument('--local')
+    ap.add_argument('--name', required=True, help='A new catalogue filename ending in .json')
     ap.add_argument('--cache', default=os.path.join(os.environ.get('SHELFSCAN_HOME') or 'var', 'cache'))
     a = ap.parse_args()
-    rows, budget = Reference().prices, Budget(a.cap)
+    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]+\.json', a.name):
+        ap.error('--name must end in .json and contain no directories')
+    store = open_store(a.local)
+    key = f'reference/{a.name}'
+    if store.exists(key):
+        ap.error('the catalogue filename already exists')
+    rows, budget = open_reference(store).prices, Budget(a.cap)
     ws = works(rows, classify(rows, Claude(a.cache), budget))
-    (LocalStore(a.local) if a.local else open_store()).put_json(CATALOG_KEY, {
+    store.put_json(key, {
         'made': datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'),
-        'source': 'price file listings classified by Claude Sonnet 5.5', 'works': ws})
+        'source': 'price file listings classified by Claude Sonnet 5.5', 'works': ws}, if_none_match=True)
     print(len(ws), 'works saved;', collections.Counter(w['kind'] for w in ws), f'${budget.spent:.2f}')

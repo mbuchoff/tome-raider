@@ -163,7 +163,10 @@ def set_run_star():
     rid = _get_run(data['run_id'])['id']
     storage = store()
     if data['starred']:
-        storage.tables.put('stars', 'run', rid, {'at': repo.now_iso('microseconds')})
+        try:
+            storage.tables.put('stars', 'run', rid, {'at': repo.now_iso('microseconds')}, create=True)
+        except Conflict:
+            pass
     else:
         storage.tables.delete('stars', 'run', rid)
     return {'ok': True, 'stars': _run_stars(storage)}
@@ -219,30 +222,25 @@ def set_book_star():
 @bp.get('/marked.json')
 def marked_books():
     storage = store()
-    records = books.feedback(storage)
-    runs = repo.all_runs(storage)
-    run_lookup = {r['id']: r for r in runs}
-    by_capture = defaultdict(list)
-    for run in runs:
-        by_capture[run['capture_id']].append(run)
+    scope = compare.Scope(storage, include_stars=True)
+    records, runs = scope.records, scope.runs
     selected = request.args.get('version') or None
     labels = compare.label_map(storage, runs)
     selected_group = {key for key, label in labels.items() if label.split('.')[0] == selected}
     only_marked = request.args.get('filter') != 'starred'
     out = []
     counts = Counter()
-    scope = compare.Scope(storage, include_stars=True)
     current = version.current()['id']
     now = compare.Side(scope, current)
     reread = compare.Side(scope, f'rerun:{current}')
     for cid in {capture for capture, _ in records}:
-        reference = books.sources(storage, cid, records, run_lookup)
+        reference = scope.source[cid]
         seen = defaultdict(dict)
-        for run in by_capture[cid]:
-            mapped, _ = books.placed(storage, run, records, reference)
+        for run in scope.by_capture[cid]:
+            mapped, _ = scope.placements[run['id']]
             if not mapped:
                 continue
-            scans = {s['id']: s for s in books.scans(storage, run)}
+            scans = scope.scans(run)
             for book, sid in mapped.items():
                 seen[book].setdefault(run['version'], (run, scans[sid]))
                 seen[book].setdefault(None, (run, scans[sid]))

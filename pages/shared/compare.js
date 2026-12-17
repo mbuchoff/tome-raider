@@ -19,9 +19,10 @@ export async function renderCompare(view, versions, drawing) {
     moved.find(row => row.run_id === query.get('run') && row.spine_scan === query.get('spine'));
   const rerunSide = known.get(after).kind === 'replay' && !after.startsWith('candidate:') ? after : null;
   let rerun = null;
+  const statusURL = '/compare/rerun.json?' + new URLSearchParams({version: rerunSide});
   if (rerunSide) {
     try {
-      rerun = await json('/compare/rerun.json?' + new URLSearchParams({version: rerunSide}));
+      rerun = await json(statusURL);
     } catch {
       // Saved comparisons are still available if the job endpoint is unavailable.
     }
@@ -65,9 +66,9 @@ export async function renderCompare(view, versions, drawing) {
     ${context.map(side => `<p><strong>${escape(side.label)}</strong> · Rules on saved spine scans
       ${side.untested.length ? ` · Not tested: ${side.untested.map(escape).join(', ')}` : ''}</p>`).join('')}
     ${rerun ? `<section class="panel" aria-label="Paid rerun">
-      <h2>Reread marked captures</h2><p>Reread so far: ${rerun.done} of ${rerun.to_read} captures · ${escape(rerun.state)}</p>
-      <p>Estimated remaining cost $${Number(rerun.estimate).toFixed(2)} · $${Number(Math.max(0, rerun.limit - rerun.spent_today)).toFixed(2)} left today</p>
-      ${rerun.failed ? `<p>${rerun.failed} failed</p>` : ''}
+      <h2>Reread marked captures</h2><p id="rerun-progress" aria-live="polite">Reread so far: ${rerun.done} of ${rerun.to_read} captures · ${escape(rerun.state)}</p>
+      <p id="rerun-estimate">Estimated remaining cost $${Number(rerun.estimate).toFixed(2)} · $${Number(Math.max(0, rerun.limit - rerun.spent_today)).toFixed(2)} left today</p>
+      <p id="rerun-failures"${rerun.failed ? '' : ' hidden'}>${rerun.failed} failed</p>
       ${rerun.credited?.length ? `<p>Finished runs credited: ${rerun.credited.map(row => `<a href="${runURL(row.run_id)}">${escape(row.finished)}</a>`).join(', ')}</p>` : ''}
       <button type="button" id="reread"${['running', 'done', 'paused: version'].includes(rerun.state) ? ' disabled' : ''}>${rerun.state === 'not started' ? 'Start paid rerun' : 'Resume paid rerun'}</button>
       <span id="rerun-status" role="status"></span>
@@ -95,17 +96,40 @@ export async function renderCompare(view, versions, drawing) {
           ${row.unanswered} Unanswered pulls/leads · ${row.note_only} note-only</small></div>`;
     }).join('')}</section>`;
   view.querySelector('form').addEventListener('change', event => event.currentTarget.requestSubmit());
-  view.querySelector('#reread')?.addEventListener('click', async event => {
-    const button = event.currentTarget;
-    button.disabled = true;
+  const rereadButton = view.querySelector('#reread');
+  const statusMessage = view.querySelector('#rerun-status');
+  let timer;
+  function update(job) {
+    view.querySelector('#rerun-progress').textContent = `Reread so far: ${job.done} of ${job.to_read} captures · ${job.state}`;
+    view.querySelector('#rerun-estimate').textContent =
+      `Estimated remaining cost $${Number(job.estimate).toFixed(2)} · $${Math.max(0, job.limit - job.spent_today).toFixed(2)} left today`;
+    const failures = view.querySelector('#rerun-failures');
+    failures.textContent = `${job.failed} failed`;
+    failures.hidden = !job.failed;
+    rereadButton.textContent = job.state === 'not started' ? 'Start paid rerun' : 'Resume paid rerun';
+    rereadButton.disabled = ['running', 'done', 'paused: version', 'paused: ledger'].includes(job.state);
+    clearTimeout(timer);
+    if (job.state === 'running') timer = setTimeout(refresh, 1800);
+  }
+  async function refresh() {
     try {
-      const job = await json('/compare/rerun', {version: rerunSide});
-      view.querySelector('#rerun-status').textContent = job.state;
+      update(await json(statusURL));
     } catch (error) {
-      view.querySelector('#rerun-status').textContent = error.message;
-      button.disabled = false;
+      statusMessage.textContent = error.message;
+      timer = setTimeout(refresh, 4500);
+    }
+  }
+  rereadButton?.addEventListener('click', async () => {
+    rereadButton.disabled = true;
+    statusMessage.textContent = '';
+    try {
+      update(await json('/compare/rerun', {version: rerunSide}));
+    } catch (error) {
+      statusMessage.textContent = error.message;
+      rereadButton.disabled = false;
     }
   });
+  if (rerun?.state === 'running') timer = setTimeout(refresh, 1800);
   wireFlowchart(view);
   wireFeedback(view);
 }
