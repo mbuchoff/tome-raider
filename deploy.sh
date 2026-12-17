@@ -54,7 +54,7 @@ s = {'ANTHROPIC_API_KEY': key, 'SHELFSCAN_PASSCODE': os.environ['SHELFSCAN_PASSC
 if admin: s['ANTHROPIC_ADMIN_KEY'] = admin.group(0)
 storage = re.search(r'AZURE_STORAGE_CONNECTION_STRING=(\S+)', open(sys.argv[4]).read())
 if not storage: sys.exit('azure-storage.md has no AZURE_STORAGE_CONNECTION_STRING= line')
-if storage: s.update(AZURE_STORAGE_CONNECTION_STRING=storage.group(1), SHELFSCAN_CONTAINER='shelfscan')
+s.update(AZURE_STORAGE_CONNECTION_STRING=storage.group(1), SHELFSCAN_CONTAINER=os.environ.get('SHELFSCAN_CONTAINER') or 'shelfscan')
 json.dump([{'name': k, 'value': v, 'slotSetting': False} for k, v in s.items()], open(sys.argv[2], 'w'))
 EOF
 if [ "${1:-}" != "--settings-only" ]; then
@@ -65,7 +65,7 @@ print(next(row['value'] for row in json.load(open(sys.argv[1])) if row['name'] =
 EOF
 )
   export AZURE_STORAGE_CONNECTION_STRING
-  export SHELFSCAN_CONTAINER=shelfscan
+  export SHELFSCAN_CONTAINER="${SHELFSCAN_CONTAINER:-shelfscan}"
   if "$PYTHON" - <<'EOF'
 from shelfscan import repo
 from shelfscan.store import open_store

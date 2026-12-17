@@ -198,7 +198,7 @@ def work(store, partition, home, limit, photo_cap, claude, work_root):
             except ValueError:
                 _set(store, partition, 'about', dict(about, state='paused: ledger'))
                 return
-            if spent >= limit:
+            if spent >= limit and group['state'] != 'running':
                 _set(store, partition, 'about', dict(about, state='paused: limit'))
                 return
         cid = group['capture']

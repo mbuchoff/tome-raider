@@ -46,6 +46,7 @@ if [ "$1" = -m ]; then
   case "$2" in
     tools.replay)
       printf 'replay %s\n' "$3" >>"$TRACE"
+      printf 'container %s\n' "$SHELFSCAN_CONTAINER" >>"$TRACE"
       if [ "${FAIL_STAGE:-}" = replay ] && [ "$3" = --prepare ]; then exit 1; fi
       if [ "$3" = --prepare ]; then printf '{}' >"$4"; fi
       exit 0
@@ -71,9 +72,9 @@ exec "$CHECK_PYTHON" "$@"
                        TRACE=str(trace), SAVED_ZIP=str(scratch / 'archive.zip'),
                        AZURE_CONFIG_DIR=str(scratch), SHELFSCAN_PYTHON=str(commands / 'python-check'),
                        CHECK_PYTHON=sys.executable)
-            def deploy(stage=''):
+            def deploy(stage='', container='shelfscan'):
                 trace.write_text('')
-                return subprocess.run(['bash', 'deploy.sh'], cwd=checkout, env=dict(env, FAIL_STAGE=stage),
+                return subprocess.run(['bash', 'deploy.sh'], cwd=checkout, env=dict(env, FAIL_STAGE=stage, SHELFSCAN_CONTAINER=container),
                                       capture_output=True, text=True, timeout=25)
 
             dirty = checkout / 'dirty.txt'
@@ -90,12 +91,13 @@ exec "$CHECK_PYTHON" "$@"
             self.assertNotIn('promote', trace.read_text())
             ignored = checkout / 'pages' / 'example-real.js'
             ignored.write_text('const synthetic = true;\n')
-            completed = deploy()
+            completed = deploy(container='stub-blob-container')
             self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
             with zipfile.ZipFile(scratch / 'archive.zip') as archive:
                 self.assertIn('version.json', archive.namelist())
                 self.assertNotIn('pages/example-real.js', archive.namelist())
             lines = trace.read_text()
+            self.assertIn('container stub-blob-container', lines)
             self.assertLess(lines.index('replay --publish'), lines.index('az webapp deploy'))
             self.assertLess(lines.index('az webapp deploy'), lines.index('promote'))
 
