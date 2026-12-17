@@ -56,6 +56,16 @@ class CaptureRoutes(unittest.TestCase):
             (BytesIO(self.picture), 'first.jpg'), (BytesIO(self.picture), 'second.jpg')]})
         self.assertTrue(response.headers['Location'].endswith(f'?run={rid}'))
         self.assertEqual(len(repo.list_runs(self.web.store, self.cid)), 1)
+        with patch.object(self.web, 'spent_today', return_value=self.web.DAILY_CAP):
+            repeated = self.client.post('/captures', data={'category': 'rare', 'photos': [
+                (BytesIO(self.picture), 'first.jpg'), (BytesIO(self.picture), 'second.jpg')]})
+            self.assertEqual(repeated.status_code, 302)
+            self.assertTrue(repeated.headers['Location'].endswith(f'?run={rid}'))
+            changed = self.client.post('/captures', data={'category': 'signed', 'photos': [
+                (BytesIO(self.picture), 'first.jpg'), (BytesIO(self.picture), 'second.jpg')]})
+            self.assertEqual(changed.status_code, 429)
+            self.assertEqual(repo.load_capture(self.web.store, self.cid)['settings']['category'], 'rare')
+        self.assertEqual(len(repo.list_runs(self.web.store, self.cid)), 1)
         run = self.client.get(f'/runs/{rid}.json').json
         self.assertEqual([photo['read'] for photo in run['photos']], [False, True])
         self.assertEqual([scan['id'] for scan in run['spine_scans']], ['2-1'])

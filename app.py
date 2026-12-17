@@ -182,7 +182,6 @@ def set_credit():
 
 @app.route('/captures', methods=['POST'])
 def create_capture():
-    if spent_today() >= DAILY_CAP: return index(error=f"Today's ${DAILY_CAP:.2f} limit is used up."), 429
     files = [f for f in request.files.getlist('photos') if f and f.filename][:10]
     if not files: return redirect(url_for('index'))
     category = request.form.get('category', 'cheap')
@@ -194,8 +193,17 @@ def create_capture():
                     publishers=publishers or None, minimum=minimum, note=request.form.get('note', '')[:300], second_read=request.form.get('second_read') == '1')
     photos = [(secure_filename(f.filename), f.read()) for f in files]
     cid = repo.find_capture(store, repo.fingerprint([data for _, data in photos]))
-    if cid: repo.update_settings(store, cid, settings)          # the same photos again: a new run of that capture
-    else: cid = repo.create_capture(store, photos, settings)['id']
+    if cid:
+        finished = repo.matching_run(store, cid, version.current()['id'], settings=settings)
+        if finished:
+            repo.update_settings(store, cid, settings)
+            return redirect(url_for('capture_page', cid=cid, run=finished['id']))
+    if spent_today() >= DAILY_CAP:
+        return index(error=f"Today's ${DAILY_CAP:.2f} limit is used up."), 429
+    if cid:
+        repo.update_settings(store, cid, settings)
+    else:
+        cid = repo.create_capture(store, photos, settings)['id']
     rid = queue_run(cid)
     return redirect(url_for('capture_page', cid=cid, run=rid))
 
