@@ -19,6 +19,13 @@ class LocalStore:
         self.lock = threading.Lock()
         os.makedirs(self.root, exist_ok=True)
 
+    @property
+    def tables(self):
+        from .tables import LocalTables
+        if not hasattr(self, '_tables'):
+            self._tables = LocalTables(self.root + '-tables')
+        return self._tables
+
     def _p(self, key):
         p = os.path.abspath(os.path.join(self.root, *key.split('/')))
         if not p.startswith(self.root + os.sep): raise ValueError(f'bad key: {key}')
@@ -102,6 +109,16 @@ class BlobStore:
         from azure.storage.blob import BlobServiceClient
         self.container = BlobServiceClient.from_connection_string(connection_string).get_container_client(container)
         self.prefix = prefix
+        self._connection_string = connection_string
+
+    @property
+    def tables(self):
+        from .tables import AzureTables
+        if self.prefix:
+            raise ValueError('A blob prefix cannot isolate Azure tables. Use a dedicated storage account.')
+        if not hasattr(self, '_tables'):
+            self._tables = AzureTables(self._connection_string)
+        return self._tables
 
     def _b(self, key):
         if not key or key.startswith('/') or '..' in key.split('/'): raise ValueError(f'bad key: {key}')
@@ -158,9 +175,13 @@ def _content_type(key):
     return mimetypes.guess_type(key)[0] or {'.heic': 'image/heic'}.get(os.path.splitext(key)[1].lower(), 'application/octet-stream')
 
 
-def open_store(local_root=None):
+def open_store(local_root=None, *, connection_string=None):
     """Azure Blob Storage when AZURE_STORAGE_CONNECTION_STRING is set (container SHELFSCAN_CONTAINER, default 'shelfscan'),
     else a folder: local_root, or ./var/store next to the app."""
-    if os.environ.get('AZURE_STORAGE_CONNECTION_STRING'):
-        return BlobStore(os.environ['AZURE_STORAGE_CONNECTION_STRING'], os.environ.get('SHELFSCAN_CONTAINER') or 'shelfscan')
+    if connection_string is None and local_root is None:
+        connection_string = os.environ.get('AZURE_STORAGE_CONNECTION_STRING')
+    if connection_string:
+        if local_root is not None:
+            raise ValueError('Choose a folder or a storage connection string')
+        return BlobStore(connection_string, os.environ.get('SHELFSCAN_CONTAINER') or 'shelfscan')
     return LocalStore(local_root or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'var', 'store'))

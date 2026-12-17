@@ -19,6 +19,13 @@ class FlowchartTests(unittest.TestCase):
         self.assertEqual(frozen['spine_scans']['2-2'][-1], 'pull')
         self.assertEqual(frozen['counts']['outcomes'], {'skipped': 1, 'pull': 1})
 
+    def test_binding_call_with_no_answer_is_recorded(self):
+        chart = flowchart.read('binding-closeup')
+        path, choices = flowchart.trace({'outcome': 'skipped', 'reading': {'binding': {}}}, chart)
+        self.assertIn('binding', path)
+        self.assertIn(('binding', 'no answer'), choices)
+        self.assertEqual(path[-1], 'skipped')
+
     def test_recorded_labels_remain_reserved(self):
         entries = [
             {'id': 'one', 'kind': 'major'},

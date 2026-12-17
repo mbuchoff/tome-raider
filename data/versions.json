@@ -10,7 +10,8 @@
     "flowchart": "first-rules",
     "history": {
       "rules": "round 3"
-    }
+    },
+    "title_supplementary": false
   },
   {
     "id": "signed-stickers",
@@ -35,7 +36,8 @@
     "history": {
       "commit": "080801581478ba2b8f4d46f0ee68d5d59bd37de0",
       "rules": "round 4"
-    }
+    },
+    "title_supplementary": false
   },
   {
     "id": "collections-check",
@@ -54,7 +56,8 @@
     "flowchart": "collections-check",
     "history": {
       "commit": "54b5f6ff011eed4392556d20597d9cc1468b7d95"
-    }
+    },
+    "title_supplementary": false
   },
   {
     "id": "first-editions-sales",
@@ -73,7 +76,8 @@
     "flowchart": "collections-check",
     "history": {
       "commit": "97e681b5c73ee7ba0525b46130650ce665f5a956"
-    }
+    },
+    "title_supplementary": false
   },
   {
     "id": "easton-franklin",
@@ -92,7 +96,8 @@
     "flowchart": "collections-check",
     "history": {
       "commit": "ef252dab1fa9d0c6b355e35dab58aad65d3b89af"
-    }
+    },
+    "title_supplementary": false
   },
   {
     "id": "names-and-editions",
@@ -116,7 +121,8 @@
     "flowchart": "collections-check",
     "history": {
       "commit": "30ac5df7b67ca465f18c0693c24a2ca1727e2e2e"
-    }
+    },
+    "title_supplementary": false
   },
   {
     "id": "single-name-authors",
@@ -140,7 +146,8 @@
     "flowchart": "collections-check",
     "history": {
       "commit": "73b191816c822bd2af39db3cb2291072c938902a"
-    }
+    },
+    "title_supplementary": false
   },
   {
     "id": "first-edition-values",
@@ -159,7 +166,8 @@
     "flowchart": "collections-check",
     "history": {
       "commit": "1b4ed08abd1a4e6114b75e49eda0e68f44ebc74d"
-    }
+    },
+    "title_supplementary": false
   },
   {
     "id": "whole-sets",
@@ -188,7 +196,8 @@
     "flowchart": "collections-check",
     "history": {
       "commit": "d32b61a5d3cf04ae1936573843e6586c17cf0209"
-    }
+    },
+    "title_supplementary": false
   },
   {
     "id": "special-editions",
@@ -207,7 +216,8 @@
     "flowchart": "collections-check",
     "history": {
       "commit": "3c7e8667fb955ed45af87debad51ad9780bb6a7a"
-    }
+    },
+    "title_supplementary": false
   },
   {
     "id": "specialty-genres",
@@ -231,7 +241,8 @@
     "flowchart": "collections-check",
     "history": {
       "commit": "e5f919c0b64e26b4e4eb1154af08e860aea1a8fb"
-    }
+    },
+    "title_supplementary": false
   },
   {
     "id": "printed-years",
@@ -265,7 +276,8 @@
     "flowchart": "printed-years",
     "history": {
       "commit": "93255ff069408ed6b55382a9da93fea34b989651"
-    }
+    },
+    "title_supplementary": false
   },
   {
     "id": "facsimiles-and-bundles",
@@ -289,7 +301,8 @@
     "flowchart": "printed-years",
     "history": {
       "commit": "87df96c9340edf50cffaa12c23a18f858bae9d1a"
-    }
+    },
+    "title_supplementary": false
   },
   {
     "id": "scan-note",
@@ -318,7 +331,8 @@
     "flowchart": "scan-note",
     "history": {
       "commit": "d7c9833698fa700328001cdf774b5fabf12d9ada"
-    }
+    },
+    "title_supplementary": false
   },
   {
     "id": "author-and-edition-lookup",
@@ -347,7 +361,8 @@
     "flowchart": "author-and-edition-lookup",
     "history": {
       "commit": "c195260b51c50eb0498c23683c25aa77060791d0"
-    }
+    },
+    "title_supplementary": false
   },
   {
     "id": "binding-closeup",
@@ -366,7 +381,8 @@
     "flowchart": "binding-closeup",
     "history": {
       "commit": "5a24ad81db2232e44d2a550d5eaad80be6767433"
-    }
+    },
+    "title_supplementary": false
   },
   {
     "id": "specialty-genres-always",
@@ -380,7 +396,7 @@
         "text": "The Specialty Genres file is always searched, not only when the other files have no sale"
       }
     ],
-    "fingerprint": "sha256:abb38ddd4d097833e25666b361493f2a598f40d46db09dc5af9c7b2ac7ce4b88",
+    "fingerprint": "sha256:f08b085ea1a67f71a32061384e20a818e934334fd890ccaa86c6cb22b1b6b120",
     "reference": "2026-11-08-new-first-editions",
     "flowchart": "binding-closeup",
     "history": {

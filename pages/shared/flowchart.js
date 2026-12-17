@@ -1,0 +1,56 @@
+export const escape = value => String(value ?? '').replace(/[&<>"']/g, char =>
+  ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[char]);
+
+const outcomes = ['pull', 'lead', 'not pulled', 'skipped'];
+const lead = {question: '◇', pay: '$', check: '◆', free: '+'};
+
+export function renderFlowchart(chart, {path = [], counts = {}, changes = [], workedOut = false} = {}) {
+  if (!chart) return '<p>This flowchart is unavailable.</p>';
+  const changed = new Set(changes.map(change => change.step));
+  const nodes = new Map(chart.nodes.map(node => [node.id, node]));
+  const ids = path.map(id => id.split(':', 1)[0]);
+  const name = id => nodes.get(id)?.title || nodes.get(id)?.q || id;
+  const target = (id, label, hot = false) => {
+    if (id === undefined) return '';
+    return `<button type="button" class="edge ${hot ? 'active' : ''}" data-jump="${escape(id)}">${escape(label)}</button>`;
+  };
+  const drawing = chart.nodes.map(node => {
+    const active = ids.includes(node.id);
+    const links = typeof node.next === 'string'
+      ? `<span class="stem" title="Continue to ${escape(name(node.next))}">↓</span>`
+      : Object.entries(node.next).map(([answer, next]) => {
+          const count = counts[node.id]?.[answer];
+          const label = `${answer.toUpperCase()}${count === undefined ? '' : ` · ${count}`} → ${name(next)}`;
+          const follows = ids.some((id, i) => id === node.id && ids[i + 1] === next);
+          return target(next, label, follows);
+        }).join('');
+    const help = node.record === 'count' ? 'Not recorded per book' : node.who;
+    const checks = chart.checks || [];
+    return `<div class="node ${escape(node.kind)} ${active ? 'active' : ''} ${changed.has(node.id) ? 'changed' : ''}" data-step="${escape(node.id)}">
+      <div class="box" tabindex="-1" title="${escape(help || '')}"><strong>${lead[node.kind] || ''} ${escape(name(node.id))}</strong>
+      ${help ? `<br><small>${escape(help)}</small>` : ''}</div>
+      ${node.id === 'rules' && checks.length ? `<details ${checks.some(check => changed.has(check.id)) ? 'open' : ''}><summary>Rule checks</summary>
+        ${checks.map(check => `<div class="${changed.has(check.id) ? 'changed' : ''}" data-step="${escape(check.id)}"><span class="box" tabindex="-1">◆ ${escape(check.q)}</span></div>`).join('')}</details>` : ''}
+      <div class="edges">${links}</div>
+    </div>`;
+  }).join('');
+  const final = outcomes.map(out => `<span class="edge ${ids.at(-1) === out ? 'active' : ''}" data-step="${out}">${out}${counts.outcomes?.[out] == null ? '' : ` · ${counts.outcomes[out]}`}</span>`).join('');
+  return `${workedOut ? '<p class="muted">Worked out from saved results.</p>' : ''}
+    <div class="chart-scroll" tabindex="0" role="region" aria-label="Flowchart">
+      <div class="chart">${drawing}<div class="outcomes">${final}</div></div>
+    </div>`;
+}
+
+export function wireFlowchart(section) {
+  section.addEventListener('click', event => {
+    const jump = event.target.closest('[data-jump]');
+    if (!jump) return;
+    const selector = `[data-step="${CSS.escape(jump.dataset.jump)}"]`;
+    const node = (jump.closest('.chart') || section).querySelector(selector);
+    if (!node) return;
+    section.querySelectorAll('.node.selected').forEach(elem => elem.classList.remove('selected'));
+    node.classList.add('selected');
+    node.scrollIntoView({block: 'center', inline: 'nearest'});
+    node.querySelector('.box')?.focus({preventScroll: true});
+  });
+}

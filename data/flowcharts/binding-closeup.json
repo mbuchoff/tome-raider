@@ -122,7 +122,9 @@
       "record": "binding_result",
       "next": {
         "hardcover": "rules",
-        "paperback": "skipped"
+        "paperback": "skipped",
+        "unclear": "skipped",
+        "no answer": "skipped"
       }
     },
     {

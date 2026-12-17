@@ -46,9 +46,9 @@ def _answer(node, scan, trace):
     if record == 'outcome':
         return scan['outcome']
     if record == 'binding_result':
-        return 'hardcover' if (scan['reading'].get('binding') or {}).get('binding') == 'hardcover' else 'paperback'
+        return (scan['reading'].get('binding') or {}).get('binding') or 'no answer'
     if record == 'binding':
-        return 'yes' if scan['reading'].get(record) and 'binding' not in trace else 'no'
+        return 'yes' if record in scan['reading'] and 'binding' not in trace else 'no'
     if record == 'candidate':
         return 'yes' if scan['outcome'] in ('pull', 'lead') or any(
             scan['reading'].get(field) for field in ('foot', 'edition_check', 'printed', 'notes', 'first_photos')) else 'no'

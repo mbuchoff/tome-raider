@@ -1,0 +1,87 @@
+import {escape} from './flowchart.js';
+
+export function date(value) {
+  return value ? value.slice(0, 16).replace('T', ' ') + ' UTC' : '';
+}
+export const versionURL = id => '/flowcharts?version=' + encodeURIComponent(id);
+export const runURL = (id, spine) => '/runs?' + new URLSearchParams(spine ? {run: id, spine_scan: spine} : {run: id});
+export const versionText = (id, versions) => versions.get(id)?.label || (id ? `${id} · not on main` : 'Version unavailable');
+export const versionLink = (id, versions) => versions.has(id)
+  ? `<a href="${versionURL(id)}">Flowchart ${escape(versionText(id, versions))}</a>`
+  : escape(versionText(id, versions));
+export const pulled = outcome => outcome === 'pull' || outcome === 'lead';
+export const decision = (outcome, value) => `${escape(outcome || 'Awaiting replay')}${value == null ? '' : ` · $${escape(value)}`}`;
+
+export async function json(url, payload) {
+  const response = await fetch(url, payload === undefined ? {} : {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload),
+  });
+  if (!response.ok || response.redirected) throw new Error(`Request failed (${response.status}).`);
+  return response.json();
+}
+
+export function markEditor(run, scan, mark = {}, starred = false) {
+  return `<form class="feedback stack" data-run="${escape(run)}" data-scan="${escape(scan)}">
+    <div class="controls" aria-label="Book mark">
+      <button type="button" data-answer="true" aria-pressed="${mark.should_pull === true}">Should pull</button>
+      <button type="button" data-answer="false" aria-pressed="${mark.should_pull === false}">Should not pull</button>
+      <button type="button" data-answer="clear">Clear</button>
+      <button type="button" data-star aria-pressed="${starred}">${starred ? 'Unstar book' : 'Star book'}</button>
+    </div>
+    <label>Note<textarea maxlength="500">${escape(mark.note)}</textarea></label>
+    <div><button type="submit">Save note</button></div>
+    <p class="status" role="status"></p>
+  </form>`;
+}
+
+export function wireFeedback(root, onChange = () => {}) {
+  root.querySelectorAll('form.feedback').forEach(form => {
+    const text = form.querySelector('textarea');
+    const status = form.querySelector('[role="status"]');
+    const star = form.querySelector('[data-star]');
+    const identity = {run_id: form.dataset.run, spine_scan: form.dataset.scan};
+    text.addEventListener('input', () => { text.dataset.dirty = 'true'; });
+    async function save(path, payload) {
+      status.textContent = 'Saving…';
+      try {
+        const result = await json(path, {...identity, ...payload});
+        if (path === '/marks') {
+          form.querySelectorAll('button[aria-pressed][data-answer]').forEach(button =>
+            button.setAttribute('aria-pressed', String(String(result.should_pull) === button.dataset.answer)));
+          if ('note' in payload && text.value === payload.note) {
+            text.value = result.note;
+            delete text.dataset.dirty;
+          }
+        } else {
+          star.setAttribute('aria-pressed', String(result.starred));
+          star.textContent = result.starred ? 'Unstar book' : 'Star book';
+        }
+        status.textContent = 'Saved';
+        onChange(path, result);
+      } catch (error) {
+        status.textContent = error.message;
+      }
+    }
+    form.addEventListener('submit', event => { event.preventDefault(); save('/marks', {note: text.value}); });
+    form.addEventListener('click', event => {
+      const target = event.target.closest('button');
+      if (!target) return;
+      if (target.dataset.answer) save('/marks', {
+        should_pull: target.dataset.answer === 'clear' ? null : target.dataset.answer === 'true',
+      });
+      if (target === star) save('/books/stars', {starred: star.getAttribute('aria-pressed') !== 'true'});
+    });
+  });
+}
+
+export function maybeRefresh() {
+  setInterval(() => {
+    if (!document.activeElement.matches('textarea') && !document.querySelector('textarea[data-dirty]')) location.reload();
+  }, 4000);
+}
+
+export function navigation() {
+  for (const link of document.querySelectorAll('.top nav a')) {
+    if (new URL(link.href).pathname === location.pathname) link.setAttribute('aria-current', 'page');
+  }
+}

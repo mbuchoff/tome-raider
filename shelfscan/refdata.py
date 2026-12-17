@@ -1,11 +1,6 @@
 """Reference data: the static price file, frequent and watch-list authors, and the rule lists in rules.json.
 
-The price file is one or more spreadsheets (.xlsx) or CSV files of sold listings. Columns are found by header name,
-so a replacement file in the same layout needs no code change. Set SHELFSCAN_PRICE_FILES to a comma-separated list of
-paths to use other files.
-
-The shop's sales spreadsheets aren't in the repository: they live in the private storage container under reference/, and
-are fetched into a local cache the first time they're needed (a copy in data/ is used instead when present).
+The running app pins each version to a reference set. The shop's sold listings stay in the private store.
 
 A sale found in an earlier file with the same title, price and date is loaded once. Files with a Condition column (Easton
 Press and Franklin Library) lose the conditions rules.json leaves out (sold_conditions_left_out); a Signed column marks
@@ -75,7 +70,7 @@ def to_date(v):
 
 
 def _tables(path):
-    if path.lower().endswith('.csv'):
+    if os.fspath(path).lower().endswith('.csv'):
         raw = open(path, 'rb').read()
         try: text = raw.decode('utf-8-sig')
         except UnicodeDecodeError: text = raw.decode('cp1252', errors='replace')     # an export from Excel on Windows
@@ -303,11 +298,12 @@ def title_rx(t, short_ok=False):
 
 
 class Reference:
-    def __init__(self, data_dir=DATA, price_files=None):
+    def __init__(self, data_dir=DATA, price_files=None, *, supplementary=None, title_supplementary=True):
         self.data_dir = data_dir
-        env = os.environ.get('SHELFSCAN_PRICE_FILES')
-        paths = price_files or ([p.strip() for p in env.split(',') if p.strip()] if env else
-                                [os.path.join(data_dir, f) for f in DEFAULT_PRICE_FILES] if data_dir != DATA else fetch(DEFAULT_PRICE_FILES))
+        paths = price_files if price_files is not None else (
+            [os.path.join(data_dir, f) for f in DEFAULT_PRICE_FILES] if data_dir != DATA else fetch(DEFAULT_PRICE_FILES))
+        self.supplementary = SUPPLEMENTARY if supplementary is None else set(supplementary)
+        self.title_supplementary = title_supplementary
         self.rules = json.load(open(os.path.join(data_dir, 'rules.json')))
         rows, self.price_version = load_prices(paths)
         out = {c.lower() for c in self.rules.get('sold_conditions_left_out', [])}
@@ -353,7 +349,7 @@ class Reference:
         return self._collections
 
     def version(self):
-        return {'prices': self.price_version, 'rules': self.rules['version']}
+        return {'prices': self.price_version, 'rules': self.rules.get('version')}
 
     def having(self, *texts):
         """The sales whose text holds, for any one of these texts, that text's rarest word, in file order: every sale a
@@ -404,10 +400,14 @@ class Reference:
         the whole title alone must agree with. alone: the author came from a catalog, not the spine, so the title must stand
         alone in a listing (see stands_alone)."""
         if kind: return self._comps(author, title, old, about, main_only=False, kind=kind, imprint=imprint, alone=alone)
+        if not self.title_supplementary:
+            main = self._comps(author, title, old, about, main_only=True, imprint=imprint, alone=alone)
+            if main[0]:
+                return main
         return self._comps(author, title, old, about, main_only=False, imprint=imprint, alone=alone)
 
     def _pool(self, rows, main_only, kind=''):
-        return [r for r in rows if r.get('kind', '') == kind and not (main_only and r.get('file') in SUPPLEMENTARY)]
+        return [r for r in rows if r.get('kind', '') == kind and not (main_only and r.get('file') in self.supplementary)]
 
     def _comps(self, author, title, old, about, main_only, kind='', imprint='', alone=False):
         """Sold listings for this title, and whether they were matched together with the author.

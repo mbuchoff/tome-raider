@@ -6,6 +6,7 @@ import concurrent.futures as cf, datetime, json, os, re, shutil, tempfile, threa
 from . import anthologies, catalogs, edition_check, flowchart, images, notes, reader, repo, rules, scan_note, version
 from .claude import Budget, CapReached, Claude
 from .refdata import Reference
+from .reference import open_reference
 
 _ref, _ref_lock = None, threading.Lock()
 UNREADABLE_COLOR = '#ffb000'          # amber, for the '?' boxes; red is for pulls and blue for leads
@@ -58,7 +59,7 @@ def publisher_hints(p, bands, books):
         elif b['shelf'] in sign: b['publisher_hint'] = {'publisher': rules.special_house(sign[b['shelf']]), 'from': f"the shelf's sign (\"{sign[b['shelf']]}\")"}
 
 
-def run(job_dir, claude, now=time.time, on_progress=None):
+def run(job_dir, claude, now=time.time, on_progress=None, ref=None):
     """on_progress(job): called after each change of status or progress, as job.json is saved."""
     def save(job):
         save_job(job_dir, job)
@@ -70,8 +71,8 @@ def run(job_dir, claude, now=time.time, on_progress=None):
     t0 = now()
     budget = Budget(job.get('cap', 2.0), fresh_since=job.get('fresh_since'))
     parts = [budget.part() for _ in job['photos']]       # one per photo, in order, so the cost says what each photo cost
-    ref = reference()
-    results = {'photos': [], 'version': ref.version()}
+    ref = ref or reference()
+    results = {'photos': []}
     lock = threading.Lock()
     status = {}                                         # photo number -> what it's doing, for the progress line
 
@@ -222,10 +223,10 @@ def run(job_dir, claude, now=time.time, on_progress=None):
 
 def run_stored(store, cid, rid, claude, work_root):
     """Runs a stored capture: copies its photos into a temporary folder under work_root, runs the pipeline there, mirrors
-    progress into run.json (at most every 2 seconds), then saves results.json and every image to the run's keys."""
+    progress into its run row (at most every 2 seconds), then saves results.json and every image to the run's keys."""
     capture, run_ = repo.load_capture(store, cid), repo.load_run(store, cid, rid)
     entry = version.current()
-    run_.update(version=entry['id'], baseline=version.baseline())
+    run_.update(version=entry['id'], commit=(version.baseline() or {}).get('sha'))
     repo.save_run(store, run_)
     os.makedirs(work_root, exist_ok=True)
     d = tempfile.mkdtemp(prefix=f'{cid}-', dir=work_root)
@@ -244,7 +245,7 @@ def run_stored(store, cid, rid, claude, work_root):
         fresh = datetime.datetime.fromisoformat(run_['created']).timestamp() if run_.get('reread') else None   # read again, from when it was queued
         save_job(d, dict(id=cid, created=capture['created'], status='queued', cap=run_.get('cap') or 2.0, photos=repo.run_photos(capture, run_),
                          fresh_since=fresh))
-        job, results = run(d, claude, on_progress=mirror)
+        job, results = run(d, claude, on_progress=mirror, ref=open_reference(store, entry))
         uploads = {p['file'] for p in capture['photos']} | {'job.json', 'results.json'}
         for name in sorted(os.listdir(d)):
             if name not in uploads and not name.endswith('.tmp'):

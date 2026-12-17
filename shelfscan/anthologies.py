@@ -41,11 +41,16 @@ def _same_author(a, b):
 
 class Collections:
     """The catalog and whitelist, read from the store and kept for TTL seconds."""
-    def __init__(self, store, defaults):
+    def __init__(self, store, defaults, *, catalogue=None):
+        self.pinned_catalogue = catalogue
         self.store, self.defaults = store, list(defaults or [])
         self.lock, self.at, self._catalog, self._answers = threading.Lock(), 0, [], {}
 
     def _load(self):
+        if self.pinned_catalogue is not None:
+            self._catalog = self.pinned_catalogue.get('works') or []
+            self._answers = self.pinned_catalogue.get('whitelist') or {}
+            return
         with self.lock:
             if time.time() - self.at < TTL: return
             self._catalog = self._answers = None

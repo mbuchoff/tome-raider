@@ -2,7 +2,6 @@
 {% block title %}Capture {{ capture.created[:16].replace('T', ' ') }} · Tome Raider{% endblock %}
 {% block head %}{% if busy %}<meta http-equiv="refresh" content="4">{% endif %}{% endblock %}
 {% block body %}
-{% macro baseline_text(b, latest=False) %}{% if latest and is_current_baseline(b) %}<span title="{{ commit_time(b) }} UTC, commit {{ b.sha }}">latest</span> (<code class="small" title="{{ b.sha }}">{{ b.sha[:7] }}</code>){% elif b and b.sha %}<span title="commit {{ b.sha }}">{{ commit_time(b) }}</span> (<code class="small" title="{{ b.sha }}">{{ b.sha[:7] }}</code>){% if b.dirty %} <span class="muted small">with uncommitted changes</span>{% endif %}{% else %}<span class="muted">before git</span>{% endif %}{% endmacro %}
 {# an (i) button that opens each photo's cost; a run that kept only its total (none since 27 October 2026) gives the average #}
 {% macro photo_costs(r, ph, n) %}{% if r.cost.photos or n %}<details class="info"><summary aria-label="Cost of each photo"><span>ⓘ</span></summary><div class="pop">
   {%- if r.cost.photos %}<div class="muted">Cost of each photo</div><table>{% for c in r.cost.photos %}<tr><td>Photo {{ loop.index }}</td><td class="muted">{{ ph[loop.index0].name if ph[loop.index0] is defined and ph[loop.index0].name }}</td><td>${{ '%.2f' % c.spent }}</td></tr>{% endfor %}</table>
@@ -11,17 +10,16 @@
 {% macro settings_text(p0) %}{% if p0 %}{{ categories[p0.category] }}{% for s, c in (p0.overrides or {}).items() %}, shelf {{ s }} {{ categories[c] }}{% endfor %}{% for s, h in (p0.publishers or {}).items() %}, shelf {{ s }} {{ h }}{% endfor %}{% if p0.minimum %}, minimum ${{ p0.minimum }}{% endif %}{{ ', second read' if p0.second_read }}{% if p0.note %}; note: {{ p0.note }}{% endif %}{% endif %}{% endmacro %}
 {% set p0 = capture.photos[0] if capture.photos else {} %}
 <p class="small muted">{{ capture.photos|length }} photo{{ 's' if capture.photos|length != 1 }}: {{ capture.photos|map(attribute='name')|join(', ') }}.
-  Next run: {{ settings_text(p0) }}. Uploading the same photos again adds a run here, unless they have already run on the current baseline.</p>
+  Next run: {{ settings_text(p0) }}. Uploading the same photos again adds a run here, unless they have already run on the current flowchart.</p>
 
 <h2>Images</h2>
 <div class="gallery">
-  {% for p in capture.photos %}{% set i = loop.index %}{% set rp = results.photos[i - 1] if results and results.photos|length >= i else none %}
+  {% for p in capture.photos %}{% set i = loop.index %}{% set rp = photo_results.get(p.file) %}
   <a class="tile" href="{{ url_for('image_page', cid=capture.id, n=i, **run_arg) }}">
     <img src="{{ url_for('photo_thumb', cid=capture.id, size='md', name=p.file) }}" alt="Image {{ i }}: {{ p.name }}" loading="lazy">
     <span class="tile-text"><strong>Image {{ i }}</strong> <span class="muted small">{{ p.name }}</span><br>
       <span class="small">{% if rp %}{% if not rp.books %}no shelves found{% else %}{{ rp.pulls|length }} pull{{ 's' if rp.pulls|length != 1 }}{% if rp.leads %} + {{ rp.leads|length }} lead{{ 's' if rp.leads|length != 1 }}{% endif %}
-        {%- set ids = [] %}{% for k, m in marks.items() if k.split(':')[0] == i|string and m.verdict and m.id not in ids %}{% set _ = ids.append(m.id) %}{% endfor %}
-        {%- if ids %} · {{ ids|length }} marked{% endif %}{% endif %}
+        {% endif %}
       {%- elif run and run.status in ('queued', 'running') %}<span class="status {{ run.status }}">{{ run.status }}</span>
       {%- elif results %}<span class="muted">not read in this run</span>{% elif run %}<span class="muted">no results</span>{% else %}<span class="muted">not run yet</span>{% endif %}</span></span>
   </a>
