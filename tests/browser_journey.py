@@ -1,102 +1,128 @@
-"""Browser test of Run, Flowchart and feedback transitions against Azurite."""
+"""Browser checks for Runs, feedback, replay publication and paid rereads in Azurite."""
 import argparse
-from io import BytesIO
 import os
+import re
 from pathlib import Path
 import secrets
 import tempfile
-import threading
+from urllib.parse import urlencode, urlsplit
 
-from PIL import Image
 from playwright.sync_api import expect, sync_playwright
-from werkzeug.serving import make_server
 
-from shelfscan import flowchart, refsets, repo, version
+from shelfscan import books, refsets, repo, version
 from shelfscan.refdata import DATA
 from shelfscan.store import open_store
+from tests.browser_fixture import seed_run
+from tests.browser_regressions import candidate_promotion, paid_panel, replay_publication, running_app, sign_in
 
 
-def run_fixture(store):
-    jpg = BytesIO()
-    Image.new('RGB', (240, 160), '#cbd3bc').save(jpg, 'JPEG')
-    capture = repo.create_capture(store, [('fixture.jpg', jpg.getvalue())], {'category': 'rare'})
-    cid = capture['id']
-    run = repo.start_run(store, cid, 2)
-    spine = {'title': 'Glass Meridian', 'author': 'Ivy Hill', 'shelf': 1, 'x0': 51, 'y0': 15, 'x1': 75, 'y1': 140}
-    result = {'photos': [{'file': 'upload1.jpg', 'readings': [spine], 'books': 1, 'unreadable': 0,
-                          'shelves': [], 'pulls': [], 'leads': [], 'not_pulled': [], 'skipped': {'no signal': 1},
-                          'annotated': 'photo1.jpg'}]}
-    store.put_json(repo.results_key(cid, run['id']), result)
-    store.put_json(repo.paths_key(cid, run['id']), flowchart.freeze(
-        capture['photos'], result, version.current()['flowchart']))
-    repo.put_run_file(store, cid, run['id'], 'photo1.jpg', jpg.getvalue())
-    run.update(status='done', finished=repo.now_iso('microseconds'), **repo.run_counts(result))
-    repo.save_run(store, run)
-    return run['id'], cid
+def check_accessibility(page, axe):
+    page.add_script_tag(path=axe)
+    violations = page.evaluate('async () => (await axe.run({runOnly: ["wcag2a", "wcag2aa"]})).violations.map(v => v.id)')
+    assert not violations, violations
+    assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
 
 
-def journey(root, run, capture, passcode, axe):
-    with sync_playwright() as playwright:
-        browser = playwright.chromium.launch()
-        page = browser.new_page(base_url=root, viewport={'width': 640, 'height': 800})
-        page.goto('/login')
-        page.locator('input[name="passcode"]').fill(passcode)
-        page.get_by_role('button', name='Sign in').click()
-        page.goto(f'/runs?run={run}')
-        spine = page.get_by_role('link', name='Glass Meridian', exact=True).last
-        spine.focus()
-        page.keyboard.press('Enter')
-        expect(page).to_have_url(f'{root}/runs?run={run}&spine_scan=1-1')
-        button = page.get_by_role('button', name='Should pull', exact=True)
-        button.click()
-        expect(button).to_have_attribute('aria-pressed', 'true')
-        expect(button).to_be_focused()
-        page.add_script_tag(path=axe)
-        violations = page.evaluate('async () => (await axe.run({runOnly: ["wcag2a", "wcag2aa"]})).violations.map(v => v.id)')
-        assert not violations, violations
-        assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
+def tab_to(page, link):
+    expect(link).to_be_visible()
+    for _ in range(40):
+        if link.evaluate('node => document.activeElement === node'):
+            return
+        page.keyboard.press('Tab')
+    raise AssertionError('The spine link was not reachable by Tab')
+
+
+def feedback_journey(page, store, axe):
+    run = seed_run(store, '#cbd3bc', rotated=True)
+    rid, cid = run['id'], run['capture_id']
+    page.goto('/runs?' + urlencode({'run': rid}))
+    spine = page.locator('.list').get_by_role('link', name='Glass Meridian', exact=True)
+    tab_to(page, spine)
+    page.keyboard.press('Enter')
+    expect(page).to_have_url(re.compile(rf'/runs\?run={rid}&spine_scan=1-1$'))
+
+    photo = page.get_by_role('img', name='Shelf photo')
+    expect(photo).to_have_js_property('naturalWidth', 160)
+    expect(photo).to_have_js_property('naturalHeight', 240)
+    box = page.locator('.spine.selected').bounding_box()
+    thumbnail = photo.bounding_box()
+    assert box and thumbnail
+    assert abs((box['x'] - thumbnail['x']) / thumbnail['width'] - 51 / 160) < .01
+    assert abs((box['y'] - thumbnail['y']) / thumbnail['height'] - 15 / 240) < .01
+    expect(page.get_by_role('img', name='Selected spine crop')).to_be_visible()
+
+    button = page.get_by_role('button', name='Should pull', exact=True)
+    button.click()
+    expect(button).to_have_attribute('aria-pressed', 'true')
+    expect(button).to_be_focused()
+    check_accessibility(page, axe)
+
+    background = repo.start_run(store, cid, 2)
+    repo.save_run(store, dict(background, status='running'))
+    try:
         page.get_by_role('link', name='Open image page').click()
         expect(page.get_by_role('heading', name='Image 1: fixture.jpg')).to_be_visible()
+        page.locator('#busy-run').wait_for(state='attached')
         page.get_by_text('Glass Meridian · skipped · Marked', exact=True).click()
         note = page.get_by_role('textbox', name='Note')
         note.fill('Check the first printing')
+        note.blur()
+        # The draft must survive an actual four-second refresh interval after losing focus.
+        page.wait_for_timeout(4500)
+        expect(note).to_have_value('Check the first printing')
         page.get_by_role('button', name='Save note').click()
         expect(page.get_by_role('status')).to_have_text('Saved')
-        page.goto('/marked')
-        page.locator(f'a[href*="capture={capture}"]').get_by_text('Glass Meridian').click()
-        expect(page.get_by_role('textbox', name='Note')).to_have_value('Check the first printing')
-        expect(page.get_by_text('Awaiting replay', exact=True)).to_have_count(0)
-        browser.close()
+    finally:
+        store.tables.delete('runs', 'run', background['id'])
+
+    page.goto('/marked?' + urlencode({'version': run['version']}))
+    link = page.locator(f'a[href*="capture={cid}"]').get_by_text('Glass Meridian')
+    tab_to(page, link)
+    page.keyboard.press('Enter')
+    expect(page.get_by_role('textbox', name='Note')).to_have_value('Check the first printing')
+    expect(page.get_by_text('Awaiting replay', exact=True)).to_have_count(0)
+    check_accessibility(page, axe)
+    books.update(store, run, '1-1', mark_fields={'should_pull': None, 'note': ''})
 
 
 def main():
     args = argparse.ArgumentParser(description=__doc__)
     args.add_argument('--axe', type=Path, required=True)
     options = args.parse_args()
-    if os.environ.get('SHELFSCAN_TEST_AZURITE') != '1' or '127.0.0.1' not in os.environ.get('AZURE_STORAGE_CONNECTION_STRING', ''):
+    connection = dict(part.split('=', 1) for part in os.environ.get('AZURE_STORAGE_CONNECTION_STRING', '').split(';')
+                      if '=' in part)
+    if os.environ.get('SHELFSCAN_TEST_AZURITE') != '1' or any(
+            urlsplit(connection.get(key, '')).hostname != '127.0.0.1' for key in ('BlobEndpoint', 'TableEndpoint')):
         args.error('The browser check requires an isolated loopback Azurite account')
+
     Path('var').mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir='var') as directory:
+        home = Path(directory).resolve()
         passcode = secrets.token_hex(8)
-        os.environ.update(SHELFSCAN_HOME=str(Path(directory).resolve()), SHELFSCAN_PASSCODE=passcode, SHELFSCAN_INSECURE_COOKIE='1')
-        os.environ.pop('ANTHROPIC_API_KEY', None)
+        os.environ.update(SHELFSCAN_HOME=str(home), SHELFSCAN_PASSCODE=passcode,
+                          SHELFSCAN_SECRET=secrets.token_hex(16), SHELFSCAN_INSECURE_COOKIE='1',
+                          ANTHROPIC_API_KEY='browser-fixture')
         os.environ.pop('ANTHROPIC_ADMIN_KEY', None)
         store = open_store()
-        store.put_bytes('reference/browser-fixture.csv', b'Title,Sold Price\nGlass Meridian by Ivy Hill,90\n')
+        if not store.container.exists():
+            store.container.create_container()
+        store.tables.create()
+        store.put_bytes('reference/browser-fixture.csv', b'Title,Sold Price\nCloud Orchard by Ada Fox,90\n')
         store.put_json('reference/browser-catalogue.json', {'works': []})
         refsets.write(store, version.current()['reference'],
-                     [('browser-fixture.csv', 'sales'), ('browser-catalogue.json', 'catalogue')],
-                     Path(directory) / 'cache', data_dir=DATA)
-        rid, cid = run_fixture(store)
-        from app import app
-        server = make_server('127.0.0.1', 0, app, threaded=True)
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        try:
-            journey(f'http://127.0.0.1:{server.server_port}', rid, cid, passcode, options.axe)
-        finally:
-            server.shutdown()
-            thread.join()
+                      [('browser-fixture.csv', 'sales'), ('browser-catalogue.json', 'catalogue')],
+                      home / 'cache', data_dir=DATA)
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            paid_panel(browser, store, home, passcode)
+            with running_app(home, 'review') as root:
+                page = sign_in(browser, root, passcode)
+                candidate_promotion(page, store, home)
+                replay_publication(page, store)
+                feedback_journey(page, store, options.axe)
+            browser.close()
+    print('Browser checks passed: paid resume, candidate promotion, interrupted replay and feedback')
 
 
 if __name__ == '__main__':

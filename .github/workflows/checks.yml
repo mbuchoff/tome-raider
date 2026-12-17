@@ -60,7 +60,7 @@ jobs:
             sleep 1
           done
           export SHELFSCAN_TEST_AZURITE=1
+          python -m tests.browser_journey --axe var/browser/node_modules/axe-core/axe.min.js
           python -m tests.store_check
           python -m tests.tables_check
           python -m tests.consolidate_check
-          python -m tests.browser_journey --axe var/browser/node_modules/axe-core/axe.min.js
