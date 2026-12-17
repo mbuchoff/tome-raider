@@ -17,7 +17,7 @@ Settings (environment variables):
 import datetime, hmac, mimetypes, os, queue, secrets, shutil, threading, time
 from flask import Flask, Response, abort, redirect, render_template, request, session, url_for
 from werkzeug.utils import secure_filename
-from shelfscan import anthologies_web, books, credit, images, pipeline, repo, runs_web, version
+from shelfscan import anthologies_web, books, credit, images, pipeline, repo, reread, runs_web, version
 from shelfscan import index as capture_index
 from shelfscan.claude import Claude
 from shelfscan.rules import CATEGORIES
@@ -62,7 +62,8 @@ def queue_run(cid, again=False):
 
 
 app.config['START_RUN'] = queue_run
-app.config['STORE'] = store
+app.config.update(STORE=store, SCAN_HOME=HOME, DAILY_CAP=DAILY_CAP, PHOTO_CAP=PHOTO_CAP,
+                  QUEUE_REREAD=lambda partition: work.put((None, partition)))
 app.register_blueprint(runs_web.bp)
 app.register_blueprint(anthologies_web.bp)
 
@@ -82,17 +83,27 @@ def worker():
     claude = Claude(CACHE, ledger=os.path.join(HOME, 'spend.jsonl'))
     while True:
         cid, rid = work.get()
-        try: pipeline.run_stored(store, cid, rid, claude, WORK)
-        except Exception as e:                 # keep the worker alive whatever happens to one run
+        try:
+            if cid is None:
+                reread.work(store, rid, HOME, DAILY_CAP, PHOTO_CAP, claude, WORK)
+            else:
+                pipeline.run_stored(store, cid, rid, claude, WORK)
+        except Exception as e:
             print('run', cid, rid, 'failed:', e, flush=True)
+        finally:
+            work.task_done()
 
 
 def boot():
     """Requeue interrupted runs and process queued work in the background."""
     # Interrupted runs retain their settings and start again on the deployed version.
+    reserved = reread.reservation_ids(store)
     for run in reversed(repo.all_runs(store)):
-        if run['status'] in ('queued', 'running'):
+        if run['status'] in ('queued', 'running') and run['id'] not in reserved:
             work.put((run['capture_id'], run['id']))
+    for partition, job in reread.partitions(store).items():
+        if not partition.startswith('rerun:candidate:') and job.get('state') == 'running':
+            work.put((None, partition))
     worker()
 
 

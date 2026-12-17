@@ -164,7 +164,8 @@ def all_runs(store):
 
 
 def list_runs(store, cid):
-    return [run for run in all_runs(store) if run['capture_id'] == cid]
+    return sorted((_run(rid, fields) for _, rid, fields in store.tables.rows('runs', 'run', field=('capture_id', cid))),
+                  key=_when, reverse=True)
 
 
 def _when(run):

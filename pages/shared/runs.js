@@ -101,7 +101,7 @@ async function detail(versions) {
           ${scan.thumb ? `<img alt="Selected spine" src="/captures/${escape(run.capture_id)}/runs/${escape(rid)}/files/${escape(scan.thumb)}">` : ''}
           ${markEditor(rid, scan.id, mark, scan.starred)}` : ''}
         <h2>As it ran · ${versionLink(run.version, versions)}</h2>
-        ${renderFlowchart(chart, {path: paths?.spine_scans?.[scan?.id], counts: scan ? {} : paths?.counts, workedOut: paths?.worked_out})}
+        ${renderFlowchart(chart, {path: paths?.spine_scans?.[scan?.id], counts: scan ? {} : paths?.counts, workedOut: paths?.worked_out, omitted: paths?.omitted})}
       </section>
     </div>`;
   wireFeedback(view);

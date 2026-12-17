@@ -134,7 +134,10 @@ def copy(source, target, cache, *, previous=None, references=True):
                 continue
             entry = versions[version.historical(old, results, entries)]
             cap_photos = capture['photos']
-            paths = flowchart.freeze(cap_photos, results, entry['flowchart'], worked_out=True)
+            commit = (old.get('baseline') or {}).get('sha')
+            omitted = ('firsts?', 'firsts') if entry['id'] == 'author-and-edition-lookup' and commit and not version._ancestor(
+                'ffa0371', commit) else ()
+            paths = flowchart.freeze(cap_photos, results, entry['flowchart'], worked_out=True, omitted=omitted)
             _copy_files(source, target, f'captures/{cid}/runs/{rid}/', f'captures/{target_cid}/runs/{rid}/')
             key = repo.paths_key(target_cid, rid)
             target.put_json(key, paths)

@@ -7,7 +7,7 @@ partial hours at each end are added up by the minute. The usage report itself ra
 (not the 5 minutes the docs give), so it is read only up to LAG ago, and this app's own spending since then comes from its
 ledger of paid calls: the app's scans show at once, other use of the account after LAG.
 There is no API for the balance itself, and none for purchases, so the balance is typed in again after adding credits."""
-import datetime, json, os, threading, time, urllib.error, urllib.parse, urllib.request
+import datetime, json, math, os, threading, time, urllib.error, urllib.parse, urllib.request
 from .claude import PRICE
 
 URL = 'https://api.anthropic.com/v1/organizations/usage_report/messages'
@@ -86,6 +86,27 @@ def ledger_spent(home, since):
             if r['at'] >= t: total += r['cost']
     except OSError: pass
     return total
+
+
+def strict_daily_spend(home, now=None):
+    """Paid jobs need the whole ledger, including a valid cost and timestamp on every line."""
+    today = (now or datetime.datetime.now(datetime.timezone.utc)).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+    try:
+        with open(os.path.join(home, 'spend.jsonl')) as source:
+            total = 0.0
+            for line in source:
+                row = json.loads(line)
+                at, cost = row['at'], row['cost']
+                if (not isinstance(at, (float, int)) or not isinstance(cost, (float, int)) or
+                        not math.isfinite(at) or not math.isfinite(cost) or at < 0 or cost < 0):
+                    raise ValueError('Invalid spend ledger entry')
+                if at >= today:
+                    total += cost
+            return total
+    except FileNotFoundError:
+        return 0.0
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        raise ValueError('The spend ledger could not be read') from exc
 
 
 def set_balance(home, admin_key, balance, get=_get, clock=time.time, note=''):

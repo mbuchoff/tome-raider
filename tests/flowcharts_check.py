@@ -26,6 +26,16 @@ class FlowchartTests(unittest.TestCase):
         self.assertIn(('binding', 'no answer'), choices)
         self.assertEqual(path[-1], 'skipped')
 
+    def test_early_version_four_and_opus_source(self):
+        photos = [{'file': 'upload1.jpg'}]
+        book = {'source': 'second read, close-up', 'first_photos': {'compared': []}}
+        results = {'photos': [{'file': 'upload1.jpg', 'readings': [book]}]}
+        frozen = flowchart.freeze(photos, results, 'author-and-edition-lookup', omitted=('firsts?', 'firsts'))
+        self.assertIn('second', frozen['spine_scans']['1-1'])
+        self.assertIn('closeup', frozen['spine_scans']['1-1'])
+        self.assertNotIn('firsts?', frozen['spine_scans']['1-1'])
+        self.assertEqual(frozen['omitted'], ['firsts?', 'firsts'])
+
     def test_recorded_labels_remain_reserved(self):
         entries = [
             {'id': 'one', 'kind': 'major'},

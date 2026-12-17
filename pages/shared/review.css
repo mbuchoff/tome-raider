@@ -47,8 +47,8 @@ label { display: grid; gap: .18rem; font-weight: 550; }
 .chart .node.question .box { background: #f6f0e3; border-color: #967843; }
 .chart .node.pay .box { background: #e9eef8; border-color: #6e83a6; }
 .chart .node.active .box, .chart .edge.active { background: #d9f0df; border-color: #37764a; color: #214b30; }
-.chart .node.changed .box { outline: 2px solid #835110; outline-offset: 2px; }
-.chart .node.selected .box { outline: 3px solid #164c61; outline-offset: 2px; }
+.chart [data-step].changed > .box { outline: 2px solid #835110; outline-offset: 2px; }
+.chart [data-step].selected > .box { outline: 3px solid #164c61; outline-offset: 2px; }
 .chart .edges { display: flex; flex-wrap: wrap; gap: .35rem; justify-content: center; }
 .chart .edge { border: 1px solid var(--edge); border-radius: .24rem; background: #fff; padding: .08rem .4rem; font-size: .85rem; }
 .chart .stem { color: var(--muted); }

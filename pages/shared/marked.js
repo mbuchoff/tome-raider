@@ -42,7 +42,9 @@ async function catalogue(versions) {
 }
 
 async function marked(versions) {
-  const versionQuery = selected ? '?' + new URLSearchParams({version: selected}) : '';
+  const filter = params.get('filter') || '';
+  const versionQuery = '?' + new URLSearchParams({version: selected || '', filter});
+  const majors = [...new Set([...versions.values()].reverse().map(v => v.label.split('.')[0]))];
   const {books} = await json('/marked.json' + versionQuery);
   const selectedBook = books.find(b => b.book === params.get('book') && b.capture === params.get('capture'));
   const rows = books.filter(b => {
@@ -52,7 +54,6 @@ async function marked(versions) {
       b.mark.should_pull !== pulled(b.now.outcome);
     return true;
   });
-  const filter = params.get('filter') || '';
   const bookURL = book => '/marked?' + new URLSearchParams({
     ...(selected ? {version: selected} : {}), ...(filter ? {filter} : {}), capture: book.capture, book: book.book,
   });
@@ -67,14 +68,15 @@ async function marked(versions) {
       <div class="pair">
         <section><h3>As it ran · ${versionLink(book.version, versions)}</h3><p>${decision(book.outcome, book.value)}</p>
         <a href="${runURL(book.run_id, book.spine_scan)}">Open spine scan</a>
-        ${renderFlowchart(chart, {path: paths?.spine_scans?.[book.spine_scan], workedOut: paths?.worked_out})}</section>
+        ${renderFlowchart(chart, {path: paths?.spine_scans?.[book.spine_scan], workedOut: paths?.worked_out, omitted: paths?.omitted})}</section>
         <section><h3>Now</h3><p>${decision(book.now?.outcome, book.now?.value)}</p>
-        ${book.now?.chart ? renderFlowchart(await drawing(book.now.chart, versions), {path: book.now.path}) : ''}</section>
+        ${book.now?.version ? renderFlowchart(await drawing(book.now.version, versions), {path: book.now.path}) : ''}</section>
       </div></section>`;
   }
   view.innerHTML = `<h1>Marked books</h1>
     <form class="filters" action="/marked">
-      <label>Flowchart<select name="version"><option value="">All</option>${[...versions.values()].reverse().map(v =>
+      <label>Flowchart<select name="version"><option value="">All</option>${majors.map(label =>
+        `<option value="${escape(label)}"${label === selected ? ' selected' : ''}>${escape(label)} and its rule changes</option>`).join('')}${[...versions.values()].reverse().map(v =>
         `<option value="${escape(v.id)}"${v.id === selected ? ' selected' : ''}>${escape(v.label)}</option>`).join('')}</select></label>
       <label>Books<select name="filter"><option value="">All</option>
         <option value="starred"${filter === 'starred' ? ' selected' : ''}>Starred</option>

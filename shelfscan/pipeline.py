@@ -2,7 +2,7 @@
 
 A job is a folder holding job.json (the request and its status), the uploaded photos, and after a run results.json plus images.
 run_stored() runs a stored capture this way in a temporary folder and saves the run's results and images to the store."""
-import concurrent.futures as cf, datetime, json, os, re, shutil, tempfile, threading, time, traceback
+import concurrent.futures as cf, datetime, json, os, re, tempfile, threading, time, traceback
 from . import anthologies, catalogs, edition_check, flowchart, images, notes, reader, repo, rules, scan_note, version
 from .claude import Budget, CapReached, Claude
 from .refdata import Reference
@@ -221,44 +221,52 @@ def run(job_dir, claude, now=time.time, on_progress=None, ref=None):
     return job, results
 
 
+def read_capture(store, capture, run_, claude, work_root, write_file, write_json, on_progress=None):
+    """Read every photo with one settings snapshot and publish the results and images together."""
+    entry = version.current()
+    os.makedirs(work_root, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=f"{capture['id']}-", dir=work_root) as directory:
+        for photo in capture['photos']:
+            with open(os.path.join(directory, photo['file']), 'wb') as target:
+                target.write(repo.get_photo(store, capture['id'], photo['file']))
+        fresh = datetime.datetime.fromisoformat(run_['created']).timestamp() if run_.get('reread') else None
+        save_job(directory, dict(id=capture['id'], created=capture['created'], status='queued',
+                                 cap=run_.get('cap') or 2.0, photos=repo.run_photos(capture, run_), fresh_since=fresh))
+        job, results = run(directory, claude, on_progress=on_progress, ref=open_reference(store, entry))
+        uploads = {p['file'] for p in capture['photos']} | {'job.json', 'results.json'}
+        for name in sorted(os.listdir(directory)):
+            if name not in uploads and not name.endswith('.tmp'):
+                with open(os.path.join(directory, name), 'rb') as source:
+                    write_file(name, source.read())
+        paths = flowchart.freeze(capture['photos'], results, entry['flowchart'])
+        write_json('paths.json', paths)
+        write_json('results.json', results)
+        return dict(status=job['status'], error=job.get('error'), progress='', cost=job.get('cost'),
+                    started=job.get('started'), finished=job.get('finished'), **repo.run_counts(results))
+
+
 def run_stored(store, cid, rid, claude, work_root):
-    """Runs a stored capture: copies its photos into a temporary folder under work_root, runs the pipeline there, mirrors
-    progress into its run row (at most every 2 seconds), then saves results.json and every image to the run's keys."""
+    """Mirror progress to the Run row and update its final status after all artifacts are present."""
     capture, run_ = repo.load_capture(store, cid), repo.load_run(store, cid, rid)
     entry = version.current()
     run_.update(version=entry['id'], commit=(version.baseline() or {}).get('sha'))
     repo.save_run(store, run_)
-    os.makedirs(work_root, exist_ok=True)
-    d = tempfile.mkdtemp(prefix=f'{cid}-', dir=work_root)
-    last = [0.0]
+    last = 0.0
 
-    def mirror(job):        # progress only: the final status is saved once the results and images are in the store
-        if job['status'] != 'running' or time.time() - last[0] < 2: return
-        last[0] = time.time()
-        changed = run_['status'] != job['status']
-        run_.update({k: job.get(k) for k in ('status', 'started', 'progress', 'cost', 'error')})
-        repo.save_run(store, run_, update_index=changed)
+    def mirror(job):
+        nonlocal last
+        if job['status'] == 'running' and time.time() - last >= 2:
+            last = time.time()
+            run_.update({k: job.get(k) for k in ('status', 'started', 'progress', 'cost', 'error')})
+            repo.save_run(store, run_)
 
     try:
-        for p in capture['photos']:
-            with open(os.path.join(d, p['file']), 'wb') as f: f.write(repo.get_photo(store, cid, p['file']))
-        fresh = datetime.datetime.fromisoformat(run_['created']).timestamp() if run_.get('reread') else None   # read again, from when it was queued
-        save_job(d, dict(id=cid, created=capture['created'], status='queued', cap=run_.get('cap') or 2.0, photos=repo.run_photos(capture, run_),
-                         fresh_since=fresh))
-        job, results = run(d, claude, on_progress=mirror, ref=open_reference(store, entry))
-        uploads = {p['file'] for p in capture['photos']} | {'job.json', 'results.json'}
-        for name in sorted(os.listdir(d)):
-            if name not in uploads and not name.endswith('.tmp'):
-                with open(os.path.join(d, name), 'rb') as f: repo.put_run_file(store, cid, rid, name, f.read())
-        paths = flowchart.freeze(capture['photos'], results, entry['flowchart'])
-        store.put_json(repo.paths_key(cid, rid), paths)
-        store.put_json(repo.results_key(cid, rid), results)        # after the images, so a run with results has its images
-        run_.update(status=job['status'], error=job.get('error'), progress='', cost=job.get('cost'), finished=job.get('finished'),
-                    **repo.run_counts(results))
+        prefix = f'captures/{cid}/runs/{rid}'
+        run_.update(read_capture(store, capture, run_, claude, work_root,
+                                 lambda name, data: repo.put_run_file(store, cid, rid, name, data),
+                                 lambda name, data: store.put_json(f'{prefix}/{name}', data), mirror))
     except Exception as e:
         run_.update(status='failed', error=f'{type(e).__name__}: {e}', progress='', finished=repo.now_iso())
         traceback.print_exception(e)
-    finally:
-        shutil.rmtree(d, ignore_errors=True)
-    repo.save_run(store, run_, update_index=True)
+    repo.save_run(store, run_)
     return run_

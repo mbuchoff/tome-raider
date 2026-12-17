@@ -6,8 +6,8 @@ from pathlib import Path
 
 from flask import Blueprint, abort, current_app, request, send_from_directory, url_for
 
-from . import books, flowchart, images, repo, version
-from .store import NotFound
+from . import books, compare, flowchart, images, repo, reread, version
+from .store import Conflict, NotFound
 
 bp = Blueprint('runs', __name__)
 PAGES = Path(version.HERE, 'pages')
@@ -19,10 +19,7 @@ def store():
 
 def versions(storage, runs=None):
     known = version.entries()
-    recorded = {partition: row['label'] for partition, key, row in storage.tables.rows('compare')
-                if key == 'about' and row.get('label')}
-    labels = version.labels(known, recorded, {r['version'] for r in runs if r.get('version')} if runs is not None
-                            else {r['version'] for r in repo.all_runs(storage) if r.get('version')})
+    labels = compare.label_map(storage, repo.all_runs(storage) if runs is None else runs)
     return [{k: entry[k] for k in ('id', 'at', 'what', 'changes', 'flowchart')} | {'label': labels[entry['id']]}
             for entry in known if entry['id'] in labels]
 
@@ -228,9 +225,16 @@ def marked_books():
     by_capture = defaultdict(list)
     for run in runs:
         by_capture[run['capture_id']].append(run)
-    selected = request.args.get('version')
+    selected = request.args.get('version') or None
+    labels = compare.label_map(storage, runs)
+    selected_group = {key for key, label in labels.items() if label.split('.')[0] == selected}
+    only_marked = request.args.get('filter') != 'starred'
     out = []
     counts = Counter()
+    scope = compare.Scope(storage, include_stars=True)
+    current = version.current()['id']
+    now = compare.Side(scope, current)
+    reread = compare.Side(scope, f'rerun:{current}')
     for cid in {capture for capture, _ in records}:
         reference = books.sources(storage, cid, records, run_lookup)
         seen = defaultdict(dict)
@@ -247,12 +251,74 @@ def marked_books():
             for vid in seen[book]:
                 if vid and record['mark']:
                     counts[vid] += 1
-            run_scan = seen[book].get(selected)
-            if not run_scan:
+            candidates = [pair for key, pair in seen[book].items() if key in selected_group]
+            run_scan = max(candidates, key=lambda pair: repo._when(pair[0]), default=None) if selected_group else seen[book].get(selected)
+            if not run_scan or (only_marked and not record['mark']):
                 continue
             run, scan = run_scan
+            newest_run, newest_scan = seen[book][None]
+            now_row = reread.book(cid, book)[0] if reread.metadata else None
+            if now_row is None:
+                now_row = (compare._observed(storage, newest_run, newest_scan) if newest_run['version'] == current
+                           else now.outcome(newest_run, newest_scan))
             out.append(dict(capture=cid, book=book, run_id=run['id'], version=run['version'], spine_scan=scan['id'],
                             title=scan['title'] or source['title'], author=scan['author'], mark=record['mark'],
                             starred=bool(record['star']), outcome=scan['outcome'], value=scan['value'],
-                            now=None, source_run=source_rid))
+                            now=now_row, source_run=source_rid))
     return {'books': sorted(out, key=lambda b: (b['mark'] or {}).get('at', ''), reverse=True), 'counts': counts}
+
+
+@bp.get('/compare.json')
+def comparison():
+    storage = store()
+    sides = compare.sides(storage, repo.all_runs(storage))
+    result = {'sides': sides}
+    before, after = request.args.get('before'), request.args.get('after')
+    if before is None and after is None:
+        return result
+    ids = {side['id'] for side in sides}
+    if before not in ids or after not in ids:
+        abort(400)
+    result.update(compare.compare(compare.Scope(storage), before, after))
+    return result
+
+
+@bp.get('/compare/drawing.json')
+def comparison_drawing():
+    storage = store()
+    side = next((row for row in compare.sides(storage, repo.all_runs(storage))
+                 if row['id'] == request.args.get('side')), None)
+    if not side or not side.get('drawing'):
+        abort(404)
+    try:
+        return storage.get_json(side['drawing'])[0]
+    except NotFound:
+        abort(404)
+
+
+@bp.get('/compare/rerun.json')
+def reread_status():
+    key = request.args.get('version')
+    if key not in {entry['id'] for entry in version.entries()}:
+        abort(404)
+    config = current_app.config
+    return reread.status(store(), f'rerun:{key}', config['SCAN_HOME'], config['DAILY_CAP'], config['PHOTO_CAP'])
+
+
+@bp.post('/compare/rerun')
+def reread_start():
+    data = _body(('version',))
+    key = data['version']
+    if key != version.current()['id']:
+        abort(409)
+    config = current_app.config
+    partition = f'rerun:{key}'
+    try:
+        queued = reread.start(store(), partition, config['SCAN_HOME'], config['DAILY_CAP'], config['PHOTO_CAP'])
+    except OverflowError as exc:
+        return {'error': str(exc)}, 429
+    except (Conflict, ValueError) as exc:
+        return {'error': str(exc)}, 409
+    if queued:
+        config['QUEUE_REREAD'](partition)
+    return reread.status(store(), partition, config['SCAN_HOME'], config['DAILY_CAP'], config['PHOTO_CAP'])

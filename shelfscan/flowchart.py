@@ -27,17 +27,17 @@ def spine_scans(photos, results):
         number = photo_numbers[photo['file']]
         decisions = defaultdict(deque)
         for group, outcome in (('pulls', 'pull'), ('leads', 'lead'), ('not_pulled', 'not pulled')):
-            for item in photo.get(group) or []:
+            for n, item in enumerate(photo.get(group) or [], 1):
                 for copy in (item, *(item.get('copies') or [])):
-                    decisions[_identity(copy['book'])].append((outcome, copy.get('assessment') or {}, copy.get('thumb')))
+                    decisions[_identity(copy['book'])].append((outcome, copy.get('assessment') or {}, copy.get('thumb'), f'{number}:{group}:{n}'))
         for i, reading in enumerate(photo.get('readings') or [], 1):
             matched = decisions[_identity(reading)]
-            outcome, assessment, thumb = matched.popleft() if matched else ('skipped', {}, None)
+            outcome, assessment, thumb, group = matched.popleft() if matched else ('skipped', {}, None, None)
             lookup = reading.get('lookup')
             scans.append(dict(id=f'{number}-{i}', photo=number, title=reading.get('title'), author=reading.get('author'),
                               lookup=lookup, shelf=reading.get('shelf'), box=[reading.get(k) for k in BOX],
                               outcome=outcome, reason=assessment.get('reason'), value=assessment.get('value'),
-                              thumb=thumb, reading=reading))
+                              thumb=thumb, group=group, reading=reading))
     return scans
 
 
@@ -54,7 +54,7 @@ def _answer(node, scan, trace):
             scan['reading'].get(field) for field in ('foot', 'edition_check', 'printed', 'notes', 'first_photos')) else 'no'
     reading = scan['reading']
     if record in ('second', 'closeup'):
-        token = 'opus' if record == 'second' else 'close-up'
+        token = 'second read' if record == 'second' else 'close-up'
         return 'yes' if token in (reading.get('source') or '').lower() else 'no'
     return 'yes' if record in reading else 'no'
 
@@ -78,8 +78,27 @@ def trace(scan, chart, start=None):
     return path + [node_id], choices
 
 
-def freeze(photos, results, chart_id, *, worked_out=False):
-    chart = read(chart_id)
+def without_nodes(chart, omitted):
+    if not omitted:
+        return chart
+    # A card-only box was added within one version. Preserve its early runs without copying the drawing.
+    nodes = {node['id']: node for node in chart['nodes']}
+
+    def target(key):
+        while key in omitted:
+            edge = nodes[key]['next']
+            key = edge['no'] if isinstance(edge, dict) else edge
+        return key
+
+    return dict(chart, nodes=[
+        dict(node, next={answer: target(key) for answer, key in node['next'].items()}
+             if isinstance(node['next'], dict) else target(node['next']))
+        for node in chart['nodes'] if node['id'] not in omitted
+    ])
+
+
+def freeze(photos, results, chart_id, *, worked_out=False, omitted=()):
+    chart = without_nodes(read(chart_id), omitted)
     paths = {}
     counts = defaultdict(Counter)
     outcomes = Counter()
@@ -89,4 +108,5 @@ def freeze(photos, results, chart_id, *, worked_out=False):
         for node, answer in choices:
             counts[node][answer] += 1
         outcomes[scan['outcome']] += 1
-    return dict(counts={**counts, 'outcomes': outcomes}, spine_scans=paths, worked_out=worked_out)
+    return dict(counts={**counts, 'outcomes': outcomes}, spine_scans=paths, worked_out=worked_out,
+                **({'omitted': list(omitted)} if omitted else {}))

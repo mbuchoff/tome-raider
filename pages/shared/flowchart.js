@@ -4,7 +4,7 @@ export const escape = value => String(value ?? '').replace(/[&<>"']/g, char =>
 const outcomes = ['pull', 'lead', 'not pulled', 'skipped'];
 const lead = {question: '◇', pay: '$', check: '◆', free: '+'};
 
-export function renderFlowchart(chart, {path = [], counts = {}, changes = [], workedOut = false} = {}) {
+export function renderFlowchart(chart, {path = [], counts = {}, changes = [], workedOut = false, omitted = []} = {}) {
   if (!chart) return '<p>This flowchart is unavailable.</p>';
   const changed = new Set(changes.map(change => change.step));
   const nodes = new Map(chart.nodes.map(node => [node.id, node]));
@@ -14,11 +14,19 @@ export function renderFlowchart(chart, {path = [], counts = {}, changes = [], wo
     if (id === undefined) return '';
     return `<button type="button" class="edge ${hot ? 'active' : ''}" data-jump="${escape(id)}">${escape(label)}</button>`;
   };
-  const drawing = chart.nodes.map(node => {
+  const targetForRun = id => {
+    while (omitted.includes(id)) {
+      const next = nodes.get(id).next;
+      id = typeof next === 'string' ? next : next.no;
+    }
+    return id;
+  };
+  const drawing = chart.nodes.filter(node => !omitted.includes(node.id)).map(node => {
     const active = ids.includes(node.id);
     const links = typeof node.next === 'string'
-      ? `<span class="stem" title="Continue to ${escape(name(node.next))}">↓</span>`
-      : Object.entries(node.next).map(([answer, next]) => {
+      ? `<span class="stem" title="Continue to ${escape(name(targetForRun(node.next)))}">↓</span>`
+      : Object.entries(node.next).map(([answer, raw]) => {
+          const next = targetForRun(raw);
           const count = counts[node.id]?.[answer];
           const label = `${answer.toUpperCase()}${count === undefined ? '' : ` · ${count}`} → ${name(next)}`;
           const follows = ids.some((id, i) => id === node.id && ids[i + 1] === next);
