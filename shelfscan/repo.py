@@ -9,6 +9,8 @@ def photo_key(cid, name): return f'captures/{cid}/photos/{name}'
 def marks_key(cid): return f'captures/{cid}/marks.json'
 def run_key(cid, rid): return f'captures/{cid}/runs/{rid}/run.json'
 def results_key(cid, rid): return f'captures/{cid}/runs/{rid}/results.json'
+def paths_key(cid, rid): return f'captures/{cid}/runs/{rid}/paths.json'
+
 def run_file_key(cid, rid, name): return f'captures/{cid}/runs/{rid}/files/{name}'
 INDEX_KEY = 'captures/index.json'
 ALIASES_KEY = 'captures/aliases.json'           # {merged capture id -> the capture it was merged into}
@@ -127,7 +129,7 @@ def start_run(store, cid, photo_cap, reread=False):
     photos = [{k: p.get(k) for k in ('file', 'name') + SETTINGS} for p in load_capture(store, cid)['photos']]
     cap = round(photo_cap * len(photos), 2)
     run = dict(id=new_run_id(), capture_id=cid, created=now_iso('microseconds'), started=None, finished=None, status='queued',
-               progress='waiting to start', error=None, cap=cap, cost=None, baseline=version.baseline(), photos=photos,
+               progress='waiting to start', error=None, cap=cap, cost=None, baseline=version.baseline(), version=version.current()['id'], photos=photos,
                pulls=None, leads=None, spines=None, unreadable=None, reread=reread)
     save_run(store, run, update_index=True)
     return run

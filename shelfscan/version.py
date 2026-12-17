@@ -30,3 +30,65 @@ def commit_time(b):
     try: t = datetime.datetime.fromisoformat(b['committed_at']).astimezone(datetime.timezone.utc)
     except (KeyError, TypeError, ValueError): return b['sha'][:7]
     return t.strftime('%Y-%m-%d %H:%M')
+
+
+def entries():
+    with open(os.path.join(HERE, 'data', 'versions.json'), encoding='utf-8') as source:
+        return json.load(source)
+
+
+def current():
+    return entries()[-1]
+
+
+def label_order(label):
+    return tuple(int(n) for n in label[1:].split('.')) if '.' in label else (int(label[1:]), 0)
+
+
+def labels(versions, recorded, used):
+    """Assign labels in order, retaining recorded labels even for deployments that never went live."""
+    latest = max(map(label_order, recorded.values()), default=(0, 0))
+    provisional = (0, 0)
+    result = {}
+    for entry in versions:
+        key = entry['id']
+        if key in recorded:
+            result[key] = recorded[key]
+            provisional = max(provisional, label_order(result[key]))
+        elif key in used or entry is versions[-1]:
+            # Historical versions were labelled before any replay. A new entry starts after
+            # every reservation, including reservations the current checkout doesn't know.
+            if entry.get('history'):
+                major, minor = provisional
+            else:
+                major, minor = max(latest, provisional)
+            provisional = (major + 1, 0) if entry['kind'] == 'major' or not major else (major, minor + 1)
+            major, minor = provisional
+            result[key] = f'v{major}.{minor}' if minor else f'v{major}'
+    return result
+
+
+@functools.lru_cache(maxsize=None)
+def _ancestor(ancestor, commit):
+    return subprocess.run(['git', '-C', HERE, 'merge-base', '--is-ancestor', ancestor, commit],
+                          capture_output=True, timeout=5).returncode == 0
+
+
+def historical(run, results, versions=None):
+    """Map a legacy run using version boundaries in git, or the rules it recorded before git."""
+    if run.get('version'):
+        return run['version']
+    versions = entries() if versions is None else versions
+    commit = (run.get('baseline') or {}).get('sha')
+    if commit:
+        for entry in reversed(versions):
+            anchor = entry.get('history', {}).get('commit')
+            if anchor and _ancestor(anchor, commit):
+                return entry['id']
+    else:
+        rules = ((results or {}).get('version') or {}).get('rules') or ''
+        for entry in versions:
+            marker = entry.get('history', {}).get('rules')
+            if marker and marker in rules:
+                return entry['id']
+    raise ValueError(f"cannot identify the rules used by run {run['id']}")

@@ -3,7 +3,7 @@
 A job is a folder holding job.json (the request and its status), the uploaded photos, and after a run results.json plus images.
 run_stored() runs a stored capture this way in a temporary folder and saves the run's results and images to the store."""
 import concurrent.futures as cf, datetime, json, os, re, shutil, tempfile, threading, time, traceback
-from . import anthologies, catalogs, edition_check, images, notes, reader, repo, rules, scan_note
+from . import anthologies, catalogs, edition_check, flowchart, images, notes, reader, repo, rules, scan_note, version
 from .claude import Budget, CapReached, Claude
 from .refdata import Reference
 
@@ -224,6 +224,9 @@ def run_stored(store, cid, rid, claude, work_root):
     """Runs a stored capture: copies its photos into a temporary folder under work_root, runs the pipeline there, mirrors
     progress into run.json (at most every 2 seconds), then saves results.json and every image to the run's keys."""
     capture, run_ = repo.load_capture(store, cid), repo.load_run(store, cid, rid)
+    entry = version.current()
+    run_.update(version=entry['id'], baseline=version.baseline())
+    repo.save_run(store, run_)
     os.makedirs(work_root, exist_ok=True)
     d = tempfile.mkdtemp(prefix=f'{cid}-', dir=work_root)
     last = [0.0]
@@ -246,6 +249,8 @@ def run_stored(store, cid, rid, claude, work_root):
         for name in sorted(os.listdir(d)):
             if name not in uploads and not name.endswith('.tmp'):
                 with open(os.path.join(d, name), 'rb') as f: repo.put_run_file(store, cid, rid, name, f.read())
+        paths = flowchart.freeze(capture['photos'], results, entry['flowchart'])
+        store.put_json(repo.paths_key(cid, rid), paths)
         store.put_json(repo.results_key(cid, rid), results)        # after the images, so a run with results has its images
         run_.update(status=job['status'], error=job.get('error'), progress='', cost=job.get('cost'), finished=job.get('finished'),
                     **repo.run_counts(results))

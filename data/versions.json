@@ -1,0 +1,390 @@
+[
+  {
+    "id": "first-rules",
+    "at": "2026-10-22T12:00:00-07:00",
+    "kind": "major",
+    "what": "Round 3 rules: the first version",
+    "changes": [],
+    "fingerprint": "sha256:4611c619febbf03e7088c0fb7f3d2aacab9c1fca748a9edae2b6f6ddfd1ba832",
+    "reference": "2026-10-22-sales-master",
+    "flowchart": "first-rules",
+    "history": {
+      "rules": "round 3"
+    }
+  },
+  {
+    "id": "signed-stickers",
+    "at": "2026-10-23T13:30:26-07:00",
+    "kind": "minor",
+    "what": "Check order on extremely rare and signed shelves; signed stickers",
+    "changes": [
+      {
+        "step": "rules",
+        "type": "rule",
+        "text": "Check order on extremely rare and signed shelves"
+      },
+      {
+        "step": "g_onlysigned",
+        "type": "rule",
+        "text": "Signed stickers count as signed"
+      }
+    ],
+    "fingerprint": "sha256:910ba2ee615aa9d4b81c9a7ea928331b8f469760c7f5661ecd17353fd9f4acc9",
+    "reference": "2026-10-22-sales-master",
+    "flowchart": "first-rules",
+    "history": {
+      "commit": "080801581478ba2b8f4d46f0ee68d5d59bd37de0",
+      "rules": "round 4"
+    }
+  },
+  {
+    "id": "collections-check",
+    "at": "2026-10-23T14:29:12-07:00",
+    "kind": "minor",
+    "what": "Story collections and anthologies are left out unless whitelisted",
+    "changes": [
+      {
+        "step": "g_collection",
+        "type": "check",
+        "text": "New check: story collections, anthologies and omnibuses are left out unless whitelisted"
+      }
+    ],
+    "fingerprint": "sha256:0789cadae367b09b0e4305b39005fec5430a5f325306125540dc06ce1c1b46ae",
+    "reference": "2026-10-22-sales-master",
+    "flowchart": "collections-check",
+    "history": {
+      "commit": "54b5f6ff011eed4392556d20597d9cc1468b7d95"
+    }
+  },
+  {
+    "id": "first-editions-sales",
+    "at": "2026-10-28T07:52:34-07:00",
+    "kind": "minor",
+    "what": "Prices add the First Editions and Easton/Franklin sales",
+    "changes": [
+      {
+        "step": "g_match",
+        "type": "data",
+        "text": "Adds the First Editions and Easton/Franklin sales, through a word index"
+      }
+    ],
+    "fingerprint": "sha256:3799ff4114f38867c673cf9ac3e710b549e5eedc4269365adc864ff1216f2e97",
+    "reference": "2026-10-28-first-editions-easton",
+    "flowchart": "collections-check",
+    "history": {
+      "commit": "97e681b5c73ee7ba0525b46130650ce665f5a956"
+    }
+  },
+  {
+    "id": "easton-franklin",
+    "at": "2026-10-28T08:52:44-07:00",
+    "kind": "minor",
+    "what": "Easton Press and Franklin Library sales value only their own copies",
+    "changes": [
+      {
+        "step": "g_match",
+        "type": "rule",
+        "text": "Easton Press and Franklin Library sales value only their own copies; repeated sales merge"
+      }
+    ],
+    "fingerprint": "sha256:2b1ed76b17d55adb6f6572c3046e8880a3ae3afa423f79a45401f37ed9b5e677",
+    "reference": "2026-10-28-first-editions-easton",
+    "flowchart": "collections-check",
+    "history": {
+      "commit": "ef252dab1fa9d0c6b355e35dab58aad65d3b89af"
+    }
+  },
+  {
+    "id": "names-and-editions",
+    "at": "2026-10-29T06:05:59-07:00",
+    "kind": "minor",
+    "what": "The bookshop's rules of 28 Oct: whole names, editions, sets",
+    "changes": [
+      {
+        "step": "g_identify",
+        "type": "rule",
+        "text": "The bookshop's rules of 28 Oct: whole names, books about a person, identified titles"
+      },
+      {
+        "step": "g_match",
+        "type": "rule",
+        "text": "Editions, one signature line, sets"
+      }
+    ],
+    "fingerprint": "sha256:9930cffcce66dd39eabd7db6acd2056af386485765d8f48e92c9ecae352abc7c",
+    "reference": "2026-10-28-first-editions-easton",
+    "flowchart": "collections-check",
+    "history": {
+      "commit": "30ac5df7b67ca465f18c0693c24a2ca1727e2e2e"
+    }
+  },
+  {
+    "id": "single-name-authors",
+    "at": "2026-10-29T06:23:32-07:00",
+    "kind": "minor",
+    "what": "Single-name authors; an undated first edition takes the notes' year",
+    "changes": [
+      {
+        "step": "g_identify",
+        "type": "rule",
+        "text": "Single-name authors keep their name"
+      },
+      {
+        "step": "g_match",
+        "type": "rule",
+        "text": "An undated first edition takes the notes' year"
+      }
+    ],
+    "fingerprint": "sha256:a173de799715f652b07b4ee220221a01101eb0ed7a5780fce0e2c6d1d42fccad",
+    "reference": "2026-10-28-first-editions-easton",
+    "flowchart": "collections-check",
+    "history": {
+      "commit": "73b191816c822bd2af39db3cb2291072c938902a"
+    }
+  },
+  {
+    "id": "first-edition-values",
+    "at": "2026-10-29T06:33:38-07:00",
+    "kind": "minor",
+    "what": "A $500+ first-edition sale is left out per sale",
+    "changes": [
+      {
+        "step": "g_match",
+        "type": "rule",
+        "text": "A $500+ first-edition sale is left out sale by sale, not by the median of the title's first-edition sales"
+      }
+    ],
+    "fingerprint": "sha256:763934a0ba5081a3d524ae045aab94efa9652e31f039bf6c7a4aa308c1b478eb",
+    "reference": "2026-10-28-first-editions-easton",
+    "flowchart": "collections-check",
+    "history": {
+      "commit": "1b4ed08abd1a4e6114b75e49eda0e68f44ebc74d"
+    }
+  },
+  {
+    "id": "whole-sets",
+    "at": "2026-10-29T07:31:44-07:00",
+    "kind": "minor",
+    "what": "Names on every path; signed, first-edition and set wordings; whole sets",
+    "changes": [
+      {
+        "step": "g_identify",
+        "type": "rule",
+        "text": "Given and middle names on every path"
+      },
+      {
+        "step": "g_match",
+        "type": "rule",
+        "text": "Signed, first-edition and set wordings"
+      },
+      {
+        "step": "g_match",
+        "type": "rule",
+        "text": "Whole sets of multi-volume works, \"First eds.\", plural publisher names"
+      }
+    ],
+    "fingerprint": "sha256:9851d03635baa174383f99a1fefd97cc260b5df79f7de57781d763d306ebcd44",
+    "reference": "2026-10-28-first-editions-easton",
+    "flowchart": "collections-check",
+    "history": {
+      "commit": "d32b61a5d3cf04ae1936573843e6586c17cf0209"
+    }
+  },
+  {
+    "id": "special-editions",
+    "at": "2026-10-29T10:13:05-07:00",
+    "kind": "minor",
+    "what": "Specialty publishers value only their own copies (Special Editions file)",
+    "changes": [
+      {
+        "step": "g_match",
+        "type": "data",
+        "text": "Adds the Special Editions file: specialty publishers value only their own copies"
+      }
+    ],
+    "fingerprint": "sha256:8c6c958bb15d2367f933d83dac88fb982a1704cffb01a271c42a63ff2e5e29f3",
+    "reference": "2026-10-29-special-editions",
+    "flowchart": "collections-check",
+    "history": {
+      "commit": "3c7e8667fb955ed45af87debad51ad9780bb6a7a"
+    }
+  },
+  {
+    "id": "specialty-genres",
+    "at": "2026-10-29T11:49:04-07:00",
+    "kind": "minor",
+    "what": "Specialty Genres as a fallback price file",
+    "changes": [
+      {
+        "step": "g_match",
+        "type": "data",
+        "text": "Adds the Specialty Genres file, searched only when the other files have no sale"
+      },
+      {
+        "step": "g_identify",
+        "type": "rule",
+        "text": "A publisher read as text only; accented surnames match"
+      }
+    ],
+    "fingerprint": "sha256:ca1d243b8c2495e185e3b7dec87d128eee15da380bd21089f67583c55aff00d8",
+    "reference": "2026-10-29-specialty-genres",
+    "flowchart": "collections-check",
+    "history": {
+      "commit": "e5f919c0b64e26b4e4eb1154af08e860aea1a8fb"
+    }
+  },
+  {
+    "id": "printed-years",
+    "at": "2026-10-29T13:49:16-07:00",
+    "kind": "major",
+    "what": "New step: date the copies from the spine; facsimile listings value nothing",
+    "changes": [
+      {
+        "step": "dates",
+        "type": "new",
+        "text": "New step: printed years read from the spine"
+      },
+      {
+        "step": "g_club",
+        "type": "rule",
+        "text": "The paperback and book-club list"
+      },
+      {
+        "step": "g_match",
+        "type": "rule",
+        "text": "Fixes from the marks the rules disagreed with"
+      },
+      {
+        "step": "g_reprint",
+        "type": "rule",
+        "text": "First Edition Library listings are facsimiles: they value no real copy"
+      }
+    ],
+    "fingerprint": "sha256:4874369e96e5477cb8aa79a77ae410b48a55f63854d016d853ef4d6beabba088",
+    "reference": "2026-10-29-paperback-bookclub",
+    "flowchart": "printed-years",
+    "history": {
+      "commit": "93255ff069408ed6b55382a9da93fea34b989651"
+    }
+  },
+  {
+    "id": "facsimiles-and-bundles",
+    "at": "2026-10-29T15:58:51-07:00",
+    "kind": "minor",
+    "what": "First-edition wordings; a year on the spine drops undated sales",
+    "changes": [
+      {
+        "step": "g_match",
+        "type": "rule",
+        "text": "Facsimiles and bundles value nothing even alone; a year on the spine drops undated sales; a sale dated before the book existed is another book"
+      },
+      {
+        "step": "g_match",
+        "type": "rule",
+        "text": "\"First Edn\" and a reissue's own \"First (1st) … Edition\" are first-edition wordings"
+      }
+    ],
+    "fingerprint": "sha256:ef12e30182971c01feaf667330c402769fb712303cb329cc8afda371c9f7ffe8",
+    "reference": "2026-10-29-paperback-bookclub",
+    "flowchart": "printed-years",
+    "history": {
+      "commit": "87df96c9340edf50cffaa12c23a18f858bae9d1a"
+    }
+  },
+  {
+    "id": "scan-note",
+    "at": "2026-11-08T10:43:01-08:00",
+    "kind": "major",
+    "what": "New step: the scan's note marks signed and book-club sections",
+    "changes": [
+      {
+        "step": "note",
+        "type": "new",
+        "text": "New step: the scan's note marks signed and book-club sections"
+      },
+      {
+        "step": "g_onlysigned",
+        "type": "rule",
+        "text": "Signed copies by the bookshop's rules"
+      },
+      {
+        "step": "g_match",
+        "type": "data",
+        "text": "First Editions file of 8 Nov"
+      }
+    ],
+    "fingerprint": "sha256:4c4f970608c14e68f861d1526a7971a247e27b3f424562be1ff86f4f6ae5036a",
+    "reference": "2026-11-08-new-first-editions",
+    "flowchart": "scan-note",
+    "history": {
+      "commit": "d7c9833698fa700328001cdf774b5fabf12d9ada"
+    }
+  },
+  {
+    "id": "author-and-edition-lookup",
+    "at": "2026-11-08T11:23:20-08:00",
+    "kind": "major",
+    "what": "New steps: authors looked up in free catalogs, leather editions matched by sale photos",
+    "changes": [
+      {
+        "step": "edition",
+        "type": "new",
+        "text": "New step: leatherbound copies with no publisher on the spine are matched to their edition by sale photos"
+      },
+      {
+        "step": "catalog",
+        "type": "new",
+        "text": "New step: a book with no author on the spine is found by its whole title, then in Open Library and the Internet Archive"
+      },
+      {
+        "step": "firsts",
+        "type": "card",
+        "text": "New step: copies valued from first-edition sales get a card line from comparing their spine with the sale photos. It changes no decision."
+      }
+    ],
+    "fingerprint": "sha256:3a5c09769ae06a4ca77eba521a53c79ac5f6ae8218b24cfc2befc00ed8e40561",
+    "reference": "2026-11-08-new-first-editions",
+    "flowchart": "author-and-edition-lookup",
+    "history": {
+      "commit": "c195260b51c50eb0498c23683c25aa77060791d0"
+    }
+  },
+  {
+    "id": "binding-closeup",
+    "at": "2026-11-23T12:20:29-08:00",
+    "kind": "major",
+    "what": "New step: a close-up of the binding for paperbacks whose titles sell as hardcovers",
+    "changes": [
+      {
+        "step": "binding",
+        "type": "new",
+        "text": "New step: paperbacks whose titles sell as hardcovers get a close-up of their binding; one said to be a hardcover goes back through the rules"
+      }
+    ],
+    "fingerprint": "sha256:c6efc27c07a6a382e077aeb5170c4842add72c385f987768d2d4f6c850ac16b4",
+    "reference": "2026-11-08-new-first-editions",
+    "flowchart": "binding-closeup",
+    "history": {
+      "commit": "5a24ad81db2232e44d2a550d5eaad80be6767433"
+    }
+  },
+  {
+    "id": "specialty-genres-always",
+    "at": "2026-12-09T18:16:11-05:00",
+    "kind": "minor",
+    "what": "A title's sales always include the Specialty Genres file",
+    "changes": [
+      {
+        "step": "g_match",
+        "type": "data",
+        "text": "The Specialty Genres file is always searched, not only when the other files have no sale"
+      }
+    ],
+    "fingerprint": "sha256:abb38ddd4d097833e25666b361493f2a598f40d46db09dc5af9c7b2ac7ce4b88",
+    "reference": "2026-11-08-new-first-editions",
+    "flowchart": "binding-closeup",
+    "history": {
+      "commit": "5b907b9855d5bb292ef0890cdd3612b569d877ce"
+    }
+  }
+]
