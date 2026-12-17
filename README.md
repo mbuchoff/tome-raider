@@ -98,9 +98,9 @@ store and a separate output directory.
   whole number. Changes inside a box increment the minor number. Restore earlier rules by giving them a new Version.
 - Store reference files under new names, register their roles and order using
   `python -m tools.reference_set SET --file sales:NAME --file supplementary:NAME --file catalogue:NAME`,
-  and point the Version at the resulting set. Published drawings and Version records are immutable.
+  and point the Version at the resulting set. Published drawings, version ids and reference assignments are immutable.
 - Use `python -m tests.versions_check` to verify the rule fingerprint. The check prints the new fingerprint for a
-  version entry when the rule files change.
+  version entry when the rules change. A comment-only tidy-up can update the newest entry’s fingerprint.
 - Run `python -m tools.replay --candidate BRANCH` from the candidate's checkout to publish a free comparison.
   For a paid candidate, `python -m tools.replay --paid BRANCH` prints the estimate first. Adding `--confirm-paid`
   starts or resumes work using the Mac's separate daily ledger.

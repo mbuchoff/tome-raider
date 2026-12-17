@@ -63,6 +63,7 @@ label { display: grid; gap: .18rem; font-weight: 550; }
 .photo .spine { position: absolute; border: 2px solid #f1a41e; outline: 1px solid #392904; box-shadow: 0 0 0 1px #fff inset; min-width: 2px; min-height: 2px; }
 .photo .spine.selected { border: 3px solid #47f4a4; }
 .crop { position: relative; overflow: hidden; max-width: 12rem; height: 12rem; background: #f3f5f3; }
+.spine-crop { max-width: 100%; }
 .crop img { position: absolute; max-width: none; }
 .stats { display: flex; gap: .55rem; flex-wrap: wrap; list-style: none; padding: 0; }
 .stats li { border: 1px solid var(--edge); border-radius: .35rem; padding: .4rem .6rem; }

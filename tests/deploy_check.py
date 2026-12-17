@@ -1,0 +1,113 @@
+"""Exercise deployment ordering with disposable Git and local command substitutes."""
+from pathlib import Path
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class DeployChecks(unittest.TestCase):
+    def test_deploy_refusals_and_clean_archive(self):
+        Path('var').mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=Path('var').resolve()) as work:
+            base = Path(work)
+            checkout, commands, scratch = (base / p for p in ('app', 'bin', 'state'))
+            for directory in (checkout, commands, scratch):
+                directory.mkdir()
+            for name in ('app.py', 'deploy.sh', 'requirements.txt', 'shelfscan', 'templates', 'pages', 'data', 'tests', 'tools'):
+                source, destination = ROOT / name, checkout / name
+                if source.is_dir():
+                    shutil.copytree(source, destination, ignore=shutil.ignore_patterns('__pycache__', '*.csv', '*.xlsx', '*-real.js'))
+                else:
+                    shutil.copy2(source, destination)
+            self.write(checkout / '.gitignore', 'var/\n__pycache__/\n*-real.js\n')
+            self.write(base / 'azure.md', 'AZURE_CLIENT_ID=dummy\nAZURE_CLIENT_SECRET=dummy\n'
+                       'AZURE_SUBSCRIPTION_ID=dummy\nAZURE_TENANT_ID=dummy\n')
+            self.write(base / 'shelfscan.md', 'SHELFSCAN_APP=dummy\nSHELFSCAN_PASSCODE=dummy\nSHELFSCAN_SECRET=dummy\n')
+            self.write(base / 'anthropic.md', 'sk-ant-fixture\n')
+            self.write(base / 'azure-storage.md', 'AZURE_STORAGE_CONNECTION_STRING=dummy\n')
+            self.executable(commands / 'az', '''#!/bin/bash
+printf 'az %s %s %s\n' "$1" "${2:-}" "${3:-}" >>"$TRACE"
+if [ "${FAIL_STAGE:-}" = missing ] && [ "$1 $2 $3" = "appservice plan show" ]; then exit 1; fi
+if [ "$1 $2" = "webapp deploy" ]; then
+  while [ "$1" != "--src-path" ]; do shift; done
+  cp "$2" "$SAVED_ZIP"
+  if [ "${FAIL_STAGE:-}" = azure ]; then exit 1; fi
+fi
+''')
+            self.executable(commands / 'curl', '#!/bin/bash\nprintf 200\n')
+            self.executable(commands / 'python-check', '''#!/bin/bash
+if [ "$1" = -m ]; then
+  case "$2" in
+    tools.replay)
+      printf 'replay %s\n' "$3" >>"$TRACE"
+      if [ "${FAIL_STAGE:-}" = replay ] && [ "$3" = --prepare ]; then exit 1; fi
+      if [ "$3" = --prepare ]; then printf '{}' >"$4"; fi
+      exit 0
+      ;;
+    tools.promote_candidate) printf 'promote\n' >>"$TRACE"; exit 0 ;;
+  esac
+else
+  if [ "$1" = "-" ] && [ "$#" -eq 1 ]; then exit 1; fi
+fi
+exec "$CHECK_PYTHON" "$@"
+''')
+            def git(*args):
+                return subprocess.check_output(['git', '-C', checkout, *args], text=True, stderr=subprocess.STDOUT).strip()
+
+            git('init', '-qb', 'main')
+            git('config', 'user.name', 'Fixture')
+            git('config', 'user.email', 'fixture@example.invalid')
+            git('add', '.')
+            git('commit', '-qm', 'Published fixture')
+            git('remote', 'add', 'origin', str(checkout))
+            trace = scratch / 'trace'
+            env = dict(os.environ, PATH=str(commands) + os.pathsep + os.environ['PATH'],
+                       TRACE=str(trace), SAVED_ZIP=str(scratch / 'archive.zip'),
+                       AZURE_CONFIG_DIR=str(scratch), SHELFSCAN_PYTHON=str(commands / 'python-check'),
+                       CHECK_PYTHON=sys.executable)
+            def deploy(stage=''):
+                trace.write_text('')
+                return subprocess.run(['bash', 'deploy.sh'], cwd=checkout, env=dict(env, FAIL_STAGE=stage),
+                                      capture_output=True, text=True, timeout=25)
+
+            dirty = checkout / 'dirty.txt'
+            dirty.write_text('temporary')
+            self.assertNotEqual(deploy().returncode, 0)
+            self.assertEqual(trace.read_text(), '')
+            dirty.unlink()
+            self.assertNotEqual(deploy('missing').returncode, 0)
+            self.assertNotIn('az webapp deploy', trace.read_text())
+            self.assertNotEqual(deploy('replay').returncode, 0)
+            self.assertNotIn('replay --publish', trace.read_text())
+            self.assertNotIn('az webapp deploy', trace.read_text())
+            self.assertNotEqual(deploy('azure').returncode, 0)
+            self.assertNotIn('promote', trace.read_text())
+            ignored = checkout / 'pages' / 'example-real.js'
+            ignored.write_text('const synthetic = true;\n')
+            completed = deploy()
+            self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+            with zipfile.ZipFile(scratch / 'archive.zip') as archive:
+                self.assertIn('version.json', archive.namelist())
+                self.assertNotIn('pages/example-real.js', archive.namelist())
+            lines = trace.read_text()
+            self.assertLess(lines.index('replay --publish'), lines.index('az webapp deploy'))
+            self.assertLess(lines.index('az webapp deploy'), lines.index('promote'))
+
+    @staticmethod
+    def write(path, content):
+        path.write_text(content)
+
+    @staticmethod
+    def executable(path, content):
+        path.write_text(content)
+        path.chmod(0o700)
+
+
+if __name__ == '__main__':
+    unittest.main()

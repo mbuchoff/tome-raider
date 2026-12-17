@@ -97,7 +97,7 @@ def without_nodes(chart, omitted):
     ])
 
 
-def freeze(photos, results, chart_id, *, worked_out=False, omitted=()):
+def freeze(photos, results, chart_id, *, worked_out=False, omitted=(), collections=None):
     chart = without_nodes(read(chart_id), omitted)
     paths = {}
     counts = defaultdict(Counter)
@@ -108,5 +108,38 @@ def freeze(photos, results, chart_id, *, worked_out=False, omitted=()):
         for node, answer in choices:
             counts[node][answer] += 1
         outcomes[scan['outcome']] += 1
+    photo_results = (results or {}).get('photos', [])
+    counts['shelves']['total'] = sum(len(photo.get('shelves') or []) for photo in photo_results)
+    counts['dedupe']['kept'] = len(paths)
+    reasons = _skipped_reasons(photos, photo_results, chart, collections)
     return dict(counts={**counts, 'outcomes': outcomes}, spine_scans=paths, worked_out=worked_out,
-                **({'omitted': list(omitted)} if omitted else {}))
+                skipped_reasons=reasons, **({'omitted': list(omitted)} if omitted else {}))
+
+
+def _skipped_reasons(photos, photo_results, chart, collections):
+    """Use a photo's skipped explanations only when the reconstructed totals agree."""
+    from .rules import unreadable
+
+    collection_check = any(check['id'] == 'g_collection' for check in chart.get('checks', []))
+    reasons = {}
+    for photo in photo_results:
+        expected = +Counter(photo.get('skipped') or {})
+        if not expected:
+            continue
+        photo_reasons = {}
+        for scan in spine_scans(photos, {'photos': [photo]}):
+            if scan['outcome'] != 'skipped':
+                continue
+            reading = scan['reading']
+            if unreadable(reading):
+                reason = 'unreadable'
+            elif (reading.get('format') or '').lower() == 'paperback':
+                reason = 'paperback not on the whitelist'
+            elif collection_check and collections and collections.kind(reading)[0]:
+                reason = 'collection or anthology not on the whitelist'
+            else:
+                reason = 'no signal'
+            photo_reasons[scan['id']] = reason
+        if Counter(photo_reasons.values()) == expected:
+            reasons.update(photo_reasons)
+    return reasons

@@ -65,6 +65,7 @@ print(next(row['value'] for row in json.load(open(sys.argv[1])) if row['name'] =
 EOF
 )
   export AZURE_STORAGE_CONNECTION_STRING
+  export SHELFSCAN_CONTAINER=shelfscan
   if "$PYTHON" - <<'EOF'
 from shelfscan import repo
 from shelfscan.store import open_store
@@ -92,13 +93,18 @@ else
   az webapp config set -g "$RG" -n "$APP" -o none \
     --startup-file "gunicorn --bind=0.0.0.0 --workers 1 --threads 8 --timeout 120 app:app"
   az webapp deploy -g "$RG" -n "$APP" --src-path "$TMP/app.zip" --type zip --timeout 900000 -o none
-  "$PYTHON" -m tools.promote_candidate
 fi
 
 URL="https://$APP.azurewebsites.net"
 for i in $(seq 1 40); do
   code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 60 "$URL/healthz" || true)
-  [ "$code" = 200 ] && { echo "up: $URL"; exit 0; }
+  if [ "$code" = 200 ]; then
+    if [ "${1:-}" != "--settings-only" ]; then
+      "$PYTHON" -m tools.promote_candidate
+    fi
+    echo "up: $URL"
+    exit 0
+  fi
   sleep 15
 done
 echo "not answering yet at $URL/healthz; check the log stream in the Azure portal" >&2

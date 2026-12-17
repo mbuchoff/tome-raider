@@ -32,7 +32,8 @@ export function renderFlowchart(chart, {path = [], counts = {}, changes = [], wo
           const follows = ids.some((id, i) => id === node.id && ids[i + 1] === next);
           return target(next, label, follows);
         }).join('');
-    const help = node.record === 'count' ? 'Not recorded per book' : node.who;
+    const total = counts[node.id]?.total ?? counts[node.id]?.kept;
+    const help = node.record === 'count' ? `${total == null ? '' : total + ' · '}Not recorded per book` : node.who;
     const checks = chart.checks || [];
     return `<div class="node ${escape(node.kind)} ${active ? 'active' : ''} ${changed.has(node.id) ? 'changed' : ''}" data-step="${escape(node.id)}">
       <div class="box" tabindex="-1" title="${escape(help || '')}"><strong>${lead[node.kind] || ''} ${escape(name(node.id))}</strong>

@@ -138,6 +138,11 @@ def run_view(rid):
             paths = storage.get_json(repo.paths_key(cid, rid))[0]
         except NotFound:
             pass
+    for scan in scans:
+        reason = (paths or {}).get('skipped_reasons', {}).get(scan['id'])
+        if reason is not None:
+            scan['reason'] = reason
+            scan['reason_worked_out'] = True
     run.update(marked=sum(bool(records[(cid, book)]['mark']) for book in placed),
                starred=rid in _run_stars(storage), books_starred=sum(scan['starred'] for scan in scans))
     return {'run': run, 'photos': photos, 'spine_scans': scans, 'paths': paths}

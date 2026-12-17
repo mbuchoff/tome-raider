@@ -6,6 +6,7 @@ from pathlib import Path
 import os
 
 from shelfscan import books, flowchart, refsets, repo, version
+from shelfscan.anthologies import Collections
 from shelfscan.refdata import DATA
 from shelfscan.store import BlobStore, LocalStore, NotFound, open_store
 
@@ -109,6 +110,7 @@ def copy(source, target, cache, *, previous=None, references=True):
     entries = version.entries()
     versions = {entry['id']: entry for entry in entries}
     counts = Counter()
+    catalogue = Collections(None, [], catalogue=_json(source, 'reference/collections.json', {}))
     want_marks = set()
     for cid, capture in _legacy_captures(source):
         # An upload made during a rollback can have an older or a second capture id.
@@ -137,7 +139,7 @@ def copy(source, target, cache, *, previous=None, references=True):
             commit = (old.get('baseline') or {}).get('sha')
             omitted = ('firsts?', 'firsts') if entry['id'] == 'author-and-edition-lookup' and commit and not version._ancestor(
                 'ffa0371', commit) else ()
-            paths = flowchart.freeze(cap_photos, results, entry['flowchart'], worked_out=True, omitted=omitted)
+            paths = flowchart.freeze(cap_photos, results, entry['flowchart'], worked_out=True, omitted=omitted, collections=catalogue)
             _copy_files(source, target, f'captures/{cid}/runs/{rid}/', f'captures/{target_cid}/runs/{rid}/')
             key = repo.paths_key(target_cid, rid)
             target.put_json(key, paths)

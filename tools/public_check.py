@@ -5,7 +5,9 @@ import re
 import subprocess
 
 RESTRICTED = {'apikey.md', 'anthropic.md', 'azure.md', 'azure-storage.md', 'shelfscan.md', 'admin-claude-key.md'}
-SECRET = re.compile(rb'sk-ant-(?:apidd|admindd)-[A-Za-z0-9_-]{35,}')
+SECRET = re.compile(
+    rb'sk-ant-(?:api|admin)[0-9]{2}-[A-Za-z0-9_-]{35,}|AccountKey=[A-Za-z0-9+/]{44,}={0,2}'
+)
 
 
 def private_name(name):

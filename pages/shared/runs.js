@@ -46,6 +46,7 @@ async function list(versions) {
       <span class="muted">${run.photos} photos · ${escape(run.cats.map(x => labels[x]).join(', '))}</span>
       <span class="muted">${run.pulls ?? 0} pulls · ${run.leads ?? 0} leads · ${run.marked} marked</span>
       ${run.starred ? '<span>Starred run</span>' : ''}${run.books_starred ? `<span>${run.books_starred} starred books</span>` : ''}
+      ${versions.has(run.version) ? `<small>${escape(versions.get(run.version).at.slice(0, 10))}</small>` : ''}
       ${!versions.has(run.version) ? `<small>${escape(run.commit?.slice(0, 7))}</small>` : ''}
     </div>`).join('') || '<p>No runs match the filters.</p>';
   }
@@ -66,6 +67,22 @@ function photoMarkup(photo, scan, siblings) {
   </div>`;
 }
 
+function cropMarkup(photo, scan) {
+  if (scan.thumb) return `<img class="spine-crop" alt="Selected spine crop" src="${escape(scan.thumb)}">`;
+  if (!photo?.width || !photo?.height || !scan.box.every(Number.isFinite)) return '';
+  const [x, y, right, bottom] = scan.box;
+  const pad = (right - x) * .28;
+  const left = Math.max(0, x - pad);
+  const width = Math.min(photo.width, right + pad) - left;
+  const height = Math.min(photo.height, bottom) - y;
+  if (width <= 0 || height <= 0) return '';
+  const scale = Math.min(168 / width, 192 / height, 2);
+  return `<div class="crop" style="width:${width * scale}px;height:${height * scale}px">
+    <img alt="Selected spine crop" src="${escape(photo.address)}"
+      style="width:${photo.width * scale}px;left:${-left * scale}px;top:${-y * scale}px">
+  </div>`;
+}
+
 async function detail(versions) {
   const [{run, photos, spine_scans: scans, paths}, feedback] = await Promise.all([
     json('/runs/' + encodeURIComponent(rid) + '.json'), json('/marks.json'),
@@ -77,6 +94,8 @@ async function detail(versions) {
   const photoNum = Number(scan?.photo || query.get('photo')) || 1;
   const photo = photos[photoNum - 1];
   const list = scans.filter(row => row.photo === photoNum);
+  const crop = scan ? cropMarkup(photo, {...scan, thumb: scan.thumb &&
+    `/captures/${encodeURIComponent(run.capture_id)}/runs/${encodeURIComponent(rid)}/files/${encodeURIComponent(scan.thumb)}`}) : '';
   view.innerHTML = `<p><a href="/runs">← Runs</a></p><h1>Run of ${escape(date(run.created))}</h1>
     <div class="controls">${versionLink(run.version, versions)} · ${escape(run.status)}${run.read_on_mac ? ' · Read on the Mac' : ''}
       ${!entry ? escape(run.commit?.slice(0, 7)) : ''}
@@ -85,6 +104,7 @@ async function detail(versions) {
       <span id="star-status" role="status"></span></div>
     ${run.error ? `<p class="error">${escape(run.error)}</p>` : ''}
     ${run.progress ? `<p>${escape(run.progress)}</p>` : ''}
+    ${run.cost?.spent != null ? `<p>Run cost · $${Number(run.cost.spent).toFixed(2)}${run.cost.calls ? ` · ${run.cost.calls} paid calls` : ''}</p>` : ''}
     <p>${photos.map((p, i) => `<a href="${runURL(rid)}&photo=${i + 1}">Photo ${i + 1}</a>${p.read ? '' : ' (not read)'}`).join(' · ')}</p>
     <div class="split">
       <section class="panel stack" aria-label="Spine scans">
@@ -97,8 +117,8 @@ async function detail(versions) {
         ${scan ? `<h2>${escape(scan.title || 'Unreadable spine')}</h2>
           <p>${escape(scan.author)} · ${decision(scan.outcome, scan.value)}</p>
           ${scan.lookup ? `<p>Author lookup · ${escape(scan.lookup.author)} · ${escape(scan.lookup.source)}</p>` : ''}
-          ${scan.reason ? `<p>${escape(scan.reason)}</p>` : ''}
-          ${scan.thumb ? `<img alt="Selected spine" src="/captures/${escape(run.capture_id)}/runs/${escape(rid)}/files/${escape(scan.thumb)}">` : ''}
+          ${scan.reason ? `<p>${escape(scan.reason)}${scan.reason_worked_out ? ' · Worked out' : ''}</p>` : ''}
+          ${crop}
           ${markEditor(rid, scan.id, mark, scan.starred)}` : ''}
         <h2>As it ran · ${versionLink(run.version, versions)}</h2>
         ${renderFlowchart(chart, {path: paths?.spine_scans?.[scan?.id], counts: scan ? {} : paths?.counts, workedOut: paths?.worked_out, omitted: paths?.omitted})}

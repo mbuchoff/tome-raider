@@ -36,6 +36,19 @@ class FlowchartTests(unittest.TestCase):
         self.assertNotIn('firsts?', frozen['spine_scans']['1-1'])
         self.assertEqual(frozen['omitted'], ['firsts?', 'firsts'])
 
+    def test_skipped_reasons_are_saved_only_when_photo_totals_match(self):
+        photos = [{'file': 'upload1.jpg'}]
+        photo = {'file': 'upload1.jpg', 'readings': [
+            {'title': 'Plain paperback', 'format': 'paperback'},
+            {'title': 'Unfamiliar book', 'author': 'Ivy Hill', 'format': 'hardcover'},
+        ]}
+        photo['skipped'] = {'paperback not on the whitelist': 1, 'no signal': 1}
+        frozen = flowchart.freeze(photos, {'photos': [photo]}, version.current()['flowchart'], worked_out=True)
+        self.assertEqual(frozen['skipped_reasons'], {'1-1': 'paperback not on the whitelist', '1-2': 'no signal'})
+        photo['skipped'] = {'no signal': 2}
+        frozen = flowchart.freeze(photos, {'photos': [photo]}, version.current()['flowchart'], worked_out=True)
+        self.assertEqual(frozen['skipped_reasons'], {})
+
     def test_recorded_labels_remain_reserved(self):
         entries = [
             {'id': 'one', 'kind': 'major'},

@@ -232,13 +232,14 @@ def read_capture(store, capture, run_, claude, work_root, write_file, write_json
         fresh = datetime.datetime.fromisoformat(run_['created']).timestamp() if run_.get('reread') else None
         save_job(directory, dict(id=capture['id'], created=capture['created'], status='queued',
                                  cap=run_.get('cap') or 2.0, photos=repo.run_photos(capture, run_), fresh_since=fresh))
-        job, results = run(directory, claude, on_progress=on_progress, ref=open_reference(store, entry))
+        reference_set = open_reference(store, entry)
+        job, results = run(directory, claude, on_progress=on_progress, ref=reference_set)
         uploads = {p['file'] for p in capture['photos']} | {'job.json', 'results.json'}
         for name in sorted(os.listdir(directory)):
             if name not in uploads and not name.endswith('.tmp'):
                 with open(os.path.join(directory, name), 'rb') as source:
                     write_file(name, source.read())
-        paths = flowchart.freeze(capture['photos'], results, entry['flowchart'])
+        paths = flowchart.freeze(capture['photos'], results, entry['flowchart'], collections=reference_set.collections)
         write_json('paths.json', paths)
         write_json('results.json', results)
         return dict(status=job['status'], error=job.get('error'), progress='', cost=job.get('cost'),

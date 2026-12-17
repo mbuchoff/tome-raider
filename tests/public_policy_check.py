@@ -24,14 +24,18 @@ class PublicPolicy(unittest.TestCase):
             base = git('rev-parse', 'HEAD')
             (root / 'generated-real.js').write_text('const mock = "synthetic";\n')
             (root / 'sheet.xlsx').write_bytes(b'synthetic example only')
+            fake = 'Z' * 50
+            (root / 'render.js').write_text('sk-ant-' + 'api03-' + fake)
+            (root / 'render.html').write_text('sk-ant-' + 'admin01-' + fake)
+            (root / 'azure.log').write_text('Account' + 'Key=' + fake)
             git('add', '.')
             git('commit', '-qm', 'Add disposable examples')
-            git('rm', 'generated-real.js', 'sheet.xlsx')
+            git('rm', 'generated-real.js', 'sheet.xlsx', 'render.js', 'render.html', 'azure.log')
             git('commit', '-qm', 'Remove the examples')
             original = Path.cwd()
             try:
                 os.chdir(root)
-                self.assertEqual(public_check.check(base, 'HEAD'), ['generated-real.js', 'sheet.xlsx'])
+                self.assertEqual(public_check.check(base, 'HEAD'), ['azure.log', 'generated-real.js', 'render.html', 'render.js', 'sheet.xlsx'])
                 self.assertEqual(public_check.check(None, 'HEAD'), [])
             finally:
                 os.chdir(original)

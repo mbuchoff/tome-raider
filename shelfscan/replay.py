@@ -118,7 +118,7 @@ def publish(store, entry, rows, *, branch=None, by='replay tool'):
         previous, etag = store.tables.read('compare', partition, 'about')
     except NotFound:
         previous, etag = {}, None
-    for name in ('fingerprint', 'flowchart', 'reference'):
+    for name in ('flowchart', 'reference'):
         if not branch and previous.get(name, entry[name]) != entry[name]:
             raise Conflict(f'Published version {partition} has a different {name}')
     made = repo.now_iso('microseconds').replace(':', '') + '-' + secrets.token_hex(4)

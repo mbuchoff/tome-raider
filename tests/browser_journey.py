@@ -32,10 +32,10 @@ def run_fixture(store):
     repo.put_run_file(store, cid, run['id'], 'photo1.jpg', jpg.getvalue())
     run.update(status='done', finished=repo.now_iso('microseconds'), **repo.run_counts(result))
     repo.save_run(store, run)
-    return run['id']
+    return run['id'], cid
 
 
-def journey(root, run, passcode, axe):
+def journey(root, run, capture, passcode, axe):
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
         page = browser.new_page(base_url=root, viewport={'width': 640, 'height': 800})
@@ -63,7 +63,7 @@ def journey(root, run, passcode, axe):
         page.get_by_role('button', name='Save note').click()
         expect(page.get_by_role('status')).to_have_text('Saved')
         page.goto('/marked')
-        page.get_by_role('link', name='Glass Meridian', exact=True).click()
+        page.locator(f'a[href*="capture={capture}"]').get_by_text('Glass Meridian').click()
         expect(page.get_by_role('textbox', name='Note')).to_have_value('Check the first printing')
         expect(page.get_by_text('Awaiting replay', exact=True)).to_have_count(0)
         browser.close()
@@ -87,13 +87,13 @@ def main():
         refsets.write(store, version.current()['reference'],
                      [('browser-fixture.csv', 'sales'), ('browser-catalogue.json', 'catalogue')],
                      Path(directory) / 'cache', data_dir=DATA)
-        rid = run_fixture(store)
+        rid, cid = run_fixture(store)
         from app import app
         server = make_server('127.0.0.1', 0, app, threaded=True)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
-            journey(f'http://127.0.0.1:{server.server_port}', rid, passcode, options.axe)
+            journey(f'http://127.0.0.1:{server.server_port}', rid, cid, passcode, options.axe)
         finally:
             server.shutdown()
             thread.join()

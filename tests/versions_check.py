@@ -1,5 +1,6 @@
 """Check that rule changes are versioned and published drawings stay frozen."""
 import argparse
+import ast
 import hashlib
 import json
 from pathlib import Path
@@ -28,6 +29,27 @@ def git_file(ref, path):
     return subprocess.run(['git', '-C', ROOT, 'show', f'{ref}:{path}'], capture_output=True).stdout
 
 
+def _same_logic(main):
+    for name in LOGIC_FILES:
+        previous = git_file(main, name)
+        current = (ROOT / name).read_bytes()
+        if previous == current:
+            continue
+        try:
+            if name.endswith('.py') and ast.dump(ast.parse(previous)) == ast.dump(ast.parse(current)):
+                continue
+            if name.endswith('.json') and json.loads(previous) == json.loads(current):
+                continue
+        except (SyntaxError, ValueError):
+            pass
+        return False
+    return True
+
+
+def _without_fingerprint(entry):
+    return {key: value for key, value in entry.items() if key != 'fingerprint'}
+
+
 def errors(main=None):
     entries = version.entries()
     files = {f.stem: f for f in flowchart.DATA.glob('*.json')}
@@ -35,7 +57,7 @@ def errors(main=None):
         yield 'Version ids must be unique'
     expected = fingerprint()
     if entries[-1]['fingerprint'] != expected:
-        yield f'Logic files changed. Add a version entry with fingerprint {expected}'
+        yield f'Logic files changed. Fingerprint: {expected}. Add a version for changed logic or update the newest fingerprint for a tidy-up.'
     for entry in entries:
         if entry['flowchart'] not in files:
             yield f"{entry['id']} names an unavailable flowchart {entry['flowchart']}"
@@ -57,7 +79,10 @@ def errors(main=None):
         return
     previous = json.loads(previous)
     if entries[:len(previous)] != previous:
-        yield 'Published versions are immutable. Append new versions to the list.'
+        tidy = (len(entries) == len(previous) and entries[:-1] == previous[:-1] and
+                _without_fingerprint(entries[-1]) == _without_fingerprint(previous[-1]) and _same_logic(main))
+        if not tidy:
+            yield 'Published versions are immutable. Append new versions to the list for logic changes.'
     for name in subprocess.check_output(['git', '-C', ROOT, 'ls-tree', '-r', '--name-only', main,
                                          '--', 'data/flowcharts/'], text=True).splitlines():
         candidate = ROOT / name

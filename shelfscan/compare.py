@@ -103,6 +103,7 @@ class Side:
             self.metadata, self.data = replay.read(scope.store, side)
         else:
             self.metadata = {}
+        self.covered_runs = {key.split('_', 1)[0] for key in self.data}
 
     def outcome(self, run, scan):
         rid, sid = run['id'], scan['id']
@@ -115,20 +116,18 @@ class Side:
                     drawing=self.metadata.get('drawing'), flowchart=self.metadata.get('flowchart'))
 
     def book(self, cid, book):
-        missing = None
         for run in self.scope.by_capture[cid]:
-            mapped, ambiguous = self.scope.placements[run['id']]
-            sid = mapped.get(book)
-            if sid:
-                outcome = self.outcome(run, self.scope.scans(run)[sid])
-                if outcome and outcome['outcome'] not in ('not found', 'ambiguous'):
-                    return outcome, None
-                if outcome and missing is None:
-                    missing = outcome
-            elif book in ambiguous and self.side == AS_RAN:
+            rid = run['id']
+            mapped, ambiguous = self.scope.placements[rid]
+            if book in ambiguous and (self.side == AS_RAN or rid in self.covered_runs):
                 return None, 'ambiguous'
-        if missing:
-            return missing, 'ambiguous' if missing['outcome'] == 'ambiguous' else 'missing'
+            sid = mapped.get(book)
+            if not sid:
+                continue
+            outcome = self.outcome(run, self.scope.scans(run)[sid])
+            if outcome:
+                gap = {'not found': 'missing', 'ambiguous': 'ambiguous'}.get(outcome['outcome'])
+                return outcome, gap
         return None, 'awaiting' if self.side != AS_RAN else 'missing'
 
 
