@@ -99,14 +99,15 @@ def sides(store, runs, pinned=None):
     labels = label_map(store, runs, published)
     entries = version.entries()
     latest = entries[-1]['id']
+    scorable_versions = {entry['id'] for entry in entries[-2:]}
     out = [dict(id=AS_RAN, label='As it ran', kind='as it ran', scorable=True, untested=[])]
     for entry in sorted((entry for entry in entries if entry['id'] in labels),
                         key=lambda entry: version.label_order(labels[entry['id']]), reverse=True):
         key = entry['id']
         row = published.get(key, {})
-        current = key == latest
-        out.append(dict(id=key, label=labels[key], kind='replay' if current else 'version',
-                        scorable=current, made=row.get('made'), untested=row.get('untested', []) if current else [],
+        scorable = key in scorable_versions
+        out.append(dict(id=key, label=labels[key], kind='replay' if scorable else 'version', latest=key == latest,
+                        scorable=scorable, made=row.get('made'), untested=row.get('untested', []) if scorable else [],
                         changes=entry['changes'], flowchart=entry['flowchart'], version=key))
     for key, row in sorted(published.items(), key=_publication_order, reverse=True):
         if key.startswith('rerun:'):

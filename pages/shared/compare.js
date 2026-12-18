@@ -38,7 +38,7 @@ export async function renderCompare(view, versions, drawing) {
   const query = new URLSearchParams(location.search);
   let {sides} = await json('/compare.json');
   let known = new Map(sides.map(side => [side.id, side]));
-  const defaultAfter = sides.find(side => side.kind === 'replay')?.id || 'asran';
+  const defaultAfter = sides.find(side => side.latest)?.id || 'asran';
   const before = known.has(query.get('before')) ? query.get('before') : 'asran';
   const after = known.has(query.get('after')) ? query.get('after') : defaultAfter;
   const comparison = await json('/compare.json?' + new URLSearchParams({before, after}));
@@ -51,7 +51,7 @@ export async function renderCompare(view, versions, drawing) {
   const anySelected = query.get('book') || query.get('spine');
   const selected = marked.find(row => row.book === query.get('book') && row.capture === query.get('capture')) ||
     moved.find(row => row.run_id === query.get('run') && row.spine_scan === query.get('spine'));
-  const rerunSide = score && second.kind === 'replay' && second.made && !after.startsWith('candidate:') ? after : null;
+  const rerunSide = score && second.latest && second.made ? after : null;
   let rerun = null;
   const statusURL = '/compare/rerun.json?' + new URLSearchParams({version: rerunSide});
   if (rerunSide) {
@@ -104,7 +104,7 @@ export async function renderCompare(view, versions, drawing) {
   if (!view.querySelector('#compare-results')) {
     view.innerHTML = `<h1>Compare</h1>
       <p>Compare scores two ways of deciding which books to pull against the SME’s marks.</p>
-      <p class="muted" id="compare-hint">As it ran shows what the app decided at the time. The latest version and its candidates replay their rules for free on saved spine scans. A paid reread reads the photos again.</p>
+      <p class="muted" id="compare-hint">As it ran shows what the app decided at the time. The latest version, the one before it and candidates replay their rules for free on saved spine scans. A paid reread reads the photos again.</p>
       <form class="filters" action="/compare">
         <label>Before<select name="before" aria-describedby="compare-hint">${choices(sides, before)}</select></label>
         <label>After<select name="after" aria-describedby="compare-hint">${choices(sides, after)}</select></label>
@@ -167,7 +167,7 @@ export async function renderCompare(view, versions, drawing) {
     ${Object.entries(apart).filter(([, rows]) => rows.length).map(([key, rows]) => `<details class="panel">
       <summary>${escape(key[0].toUpperCase() + key.slice(1))} (${rows.length})</summary><ul>
       ${rows.map(row => `<li>${escape(title(row))}</li>`).join('')}</ul></details>`).join('')}</div>`
-      : selectedSides.filter(side => !side.scorable).map(side => `<p>${escape(side.label)} can't be scored: only the latest version and its candidates are replayed.</p>`).join('')}
+      : selectedSides.filter(side => !side.scorable).map(side => `<p>${escape(side.label)} can't be scored: only the latest version, the one before it and candidates are replayed.</p>`).join('')}
     <h2>Scores by flowchart</h2><section class="panel list">
       ${[...versions.values()].reverse().filter(v => counts[v.id]).map(v => {
         const row = counts[v.id];

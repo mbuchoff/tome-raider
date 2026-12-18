@@ -63,9 +63,15 @@ def main_tabs_journey(page, store, axe):
 
 
 def compare_flowcharts_journey(page, store, axe, before, after):
-    earlier = next(entry for entry in version.entries() if entry['id'] == 'author-and-edition-lookup')
+    earlier = version.entries()[-3]
     candidate = dict(after, id='fixture-drawing', flowchart=earlier['flowchart'], changes=earlier['changes'])
     replay.publish(store, candidate, {}, branch='fixture-drawing')
+    run = seed_run(store, '#bed9c2')
+    books.update(store, run, '1-1', mark_fields={'should_pull': False})
+    for entry, outcome in ((before, 'skipped'), (after, 'lead')):
+        about = replay.about(store, entry['id'])
+        replay.publish(store, entry, {f"{run['id']}_1-1": dict(outcome=outcome)},
+                       inputs=about.get('inputs'))
     query = urlencode({'before': before['id'], 'after': after['id']})
     page.goto('/compare?' + query)
     overview = page.get_by_role('region', name='Version flowcharts')
@@ -74,27 +80,38 @@ def compare_flowcharts_journey(page, store, axe, before, after):
     after_menu = page.get_by_role('combobox', name='After')
     expect(page.get_by_role('combobox')).to_have_count(2)
     catalogue = page.request.get('/versions.json').json()['versions']
+    labels = {entry['id']: entry['label'] for entry in catalogue}
     expected = ['asran', *[entry['id'] for entry in reversed(catalogue)]]
     for menu in (before_menu, after_menu):
         assert menu.locator('option').evaluate_all('options => options.map(option => option.value)')[:len(expected)] == expected
-    unavailable = page.get_by_text(re.compile("can't be scored: only the latest version and its candidates are replayed"))
-    expect(unavailable).to_have_count(1)
-    expect(page.get_by_role('heading', name='Marked books', exact=True)).to_have_count(0)
+    unavailable = page.get_by_text(labels[earlier['id']] +
+                                   " can't be scored: only the latest version, the one before it and candidates are replayed.",
+                                   exact=True)
+    expect(page.get_by_text('1 → 0 correct out of 1', exact=True)).to_be_visible()
+    expect(unavailable).to_have_count(0)
     expect(page.get_by_role('heading', name='Scores by flowchart')).to_be_visible()
-    response = page.request.get('/compare.json?' + query)
-    assert response.ok
-    result = response.json()
-    assert not {'score', 'marked', 'moved', 'reach', 'apart'} & result.keys()
 
-    expect(charts).to_have_count(1)
-    expect(charts.locator('[data-step="g_match"]')).to_have_class('changed')
-    assert 'changed' not in charts.locator('[data-step="binding"]').get_attribute('class').split()
-    overview.get_by_role('button', name=re.compile('Specialty Genres')).click()
-    expect(charts.locator('[data-step="g_match"] .box')).to_be_focused()
+    expect(charts).to_have_count(1 if before['flowchart'] == after['flowchart'] else 2)
+    change = after['changes'][0]
+    changed = charts.locator(f'[data-step="{change["step"]}"].changed')
+    expect(changed.first).to_be_visible()
+    overview.get_by_role('button', name=change['text'], exact=True).click()
+    expect(changed.first.locator('.box')).to_be_focused()
+
+    after_menu.select_option(before['id'])
+    expect(page.get_by_text('1 → 1 correct out of 1', exact=True)).to_be_visible()
+    expect(page.get_by_role('region', name='Paid rerun')).to_have_count(0)
+    after_menu.select_option(after['id'])
+    expect(page.get_by_text('1 → 0 correct out of 1', exact=True)).to_be_visible()
 
     before_menu.select_option(earlier['id'])
     expect(charts).to_have_count(2)
     expect(unavailable).to_have_count(1)
+    expect(page.get_by_role('heading', name='Marked books', exact=True)).to_have_count(0)
+    old_query = urlencode({'before': earlier['id'], 'after': after['id']})
+    response = page.request.get('/compare.json?' + old_query)
+    assert response.ok
+    assert not {'score', 'marked', 'moved', 'reach', 'apart'} & response.json().keys()
     expect(charts.nth(0).locator('[data-step="binding"]')).to_have_count(0)
     expect(charts.nth(1).locator('[data-step="binding"].changed')).to_be_visible()
     expect(charts.nth(1).locator('[data-step="g_match"]')).to_have_class('changed')
@@ -107,7 +124,8 @@ def compare_flowcharts_journey(page, store, axe, before, after):
     page.set_viewport_size({'width': 640, 'height': 800})
 
     after_menu.select_option(before['id'])
-    expect(unavailable).to_have_count(2)
+    expect(overview.get_by_role('heading', name='After · ' + labels[before['id']], exact=True)).to_be_visible()
+    expect(unavailable).to_have_count(1)
     expect(charts).to_have_count(2)
     after_menu.select_option(after['id'])
     expect(unavailable).to_have_count(1)
@@ -218,9 +236,8 @@ def main():
         refsets.write(store, version.current()['reference'],
                       [('browser-fixture.csv', 'sales'), ('browser-catalogue.json', 'catalogue')],
                       home / 'cache', data_dir=DATA)
-        entries = {entry['id']: entry for entry in version.entries()}
-        seed_run(store, '#bdcbd3', entry=entries['author-and-edition-lookup'])
-        before, after = entries['binding-closeup'], entries['specialty-genres-always']
+        earlier, before, after = version.entries()[-3:]
+        seed_run(store, '#bdcbd3', entry=earlier)
         for entry in (before, after):
             replay.publish(store, entry, {})
 
