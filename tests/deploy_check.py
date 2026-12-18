@@ -1,10 +1,12 @@
 """Exercise deployment ordering with disposable Git and local command substitutes."""
+from contextlib import contextmanager
 from pathlib import Path
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 import zipfile
 
@@ -16,7 +18,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class DeployChecks(unittest.TestCase):
-    def test_deploy_refusals_and_clean_archive(self):
+    @contextmanager
+    def fixture(self):
         Path('var').mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir=Path('var').resolve()) as work:
             base = Path(work)
@@ -102,6 +105,12 @@ exec "$CHECK_PYTHON" "$@"
                 return subprocess.run(['bash', 'deploy.sh', *args], cwd=checkout, env=dict(env, FAIL_STAGE=stage, SHELFSCAN_CONTAINER=container),
                                       capture_output=True, text=True, timeout=25)
 
+            yield SimpleNamespace(base=base, checkout=checkout, scratch=scratch, trace=trace, git=git, deploy=deploy)
+
+    def test_deploy_refusals_and_clean_archive(self):
+        with self.fixture() as fixture:
+            base, checkout, scratch, trace, deploy = (fixture.base, fixture.checkout, fixture.scratch,
+                                                      fixture.trace, fixture.deploy)
             dirty = checkout / 'dirty.txt'
             dirty.write_text('temporary')
             self.assertNotEqual(deploy().returncode, 0)
@@ -142,6 +151,79 @@ exec "$CHECK_PYTHON" "$@"
             self.assertIn('container stub-blob-container', lines)
             self.assertLess(lines.index('replay --publish'), lines.index('az webapp deploy'))
             self.assertLess(lines.index('az webapp deploy'), lines.index('promote'))
+
+    def test_deploy_requires_every_version_main_holds_and_accepts_an_undo_version(self):
+        with self.fixture() as fixture:
+            checkout, git, deploy, trace = fixture.checkout, fixture.git, fixture.deploy, fixture.trace
+            (checkout / 'var').mkdir(exist_ok=True)
+
+            def python(code):
+                return subprocess.check_output([sys.executable, '-c', code], cwd=checkout, text=True,
+                                               env=dict(os.environ, PYTHONDONTWRITEBYTECODE='1')).strip()
+
+            def add_version(entry_id, fingerprint, chart, text):
+                versions = checkout / 'data' / 'versions.json'
+                entries = json.loads(versions.read_text())
+                entry = {key: value for key, value in entries[-1].items() if key != 'history'}
+                entry.update(id=entry_id, kind='minor', fingerprint=fingerprint, flowchart=chart,
+                             changes=[{'step': 'g_match', 'type': 'rule', 'text': text}])
+                versions.write_text(json.dumps([*entries, entry], indent=2) + '\n')
+
+            def page_commit(message):
+                page = checkout / 'pages' / 'shared' / 'top.css'
+                page.write_text(page.read_text() + f'/* {message} */\n')
+                git('commit', '-qam', message)
+
+            def labels():
+                return json.loads(python(
+                    'import json, tempfile\n'
+                    'from shelfscan import compare, flowchart, version\n'
+                    'from shelfscan.store import LocalStore\n'
+                    "with tempfile.TemporaryDirectory(dir='var') as root:\n"
+                    "    labels = compare.label_map(LocalStore(root), [{'version': 'fixture-change'}])\n"
+                    "print(json.dumps({key: [label, flowchart.presentation(version.entry(key))['flowchart']]\n"
+                    '                  for key, label in labels.items()}))'))
+
+            def refused(completed):
+                self.assertNotEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+                self.assertIn('Published versions are immutable', completed.stderr)
+                self.assertNotIn('az webapp deploy', trace.read_text())
+
+            def deployed(completed):
+                self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+                self.assertIn('az webapp deploy', trace.read_text())
+
+            fingerprint = 'from shelfscan import version; print(version.fingerprint())'
+            rules = checkout / 'shelfscan' / 'rules.py'
+            original = rules.read_bytes()
+            released = python(fingerprint)
+            chart = python('from shelfscan import version; print(version.current()["flowchart"])')
+            older = git('rev-parse', 'HEAD')
+            rules.write_bytes(original + b'\n# A made-up rule change for the deploy check.\n')
+            add_version('fixture-change', python(fingerprint), chart, 'A made-up rule change')
+            git('commit', '-qam', 'A made-up rule change')
+            changed = git('rev-parse', 'HEAD')
+
+            git('checkout', '-q', older)
+            refused(deploy())
+            git('checkout', '-qb', 'from-older-main', older)
+            page_commit('A page change on a branch from an older main')
+            refused(deploy())
+
+            git('checkout', '-qb', 'from-current-main', changed)
+            page_commit('A page change on a branch holding every main version')
+            deployed(deploy())
+            before_undo = labels()
+
+            rules.write_bytes(original)
+            self.assertEqual(python(fingerprint), released)
+            add_version('fixture-undo', released, chart, 'Undo the made-up rule change')
+            git('commit', '-qam', 'Undo the made-up rule change')
+            deployed(deploy())
+            after_undo = labels()
+            self.assertEqual(after_undo['fixture-change'], before_undo['fixture-change'])
+            self.assertEqual(after_undo['fixture-undo'][1], before_undo['fixture-change'][1])
+            self.assertNotEqual(after_undo['fixture-undo'][0], after_undo['fixture-change'][0])
 
     def test_deploy_settings_must_match_the_cutover_account_and_container(self):
         def connection(account):

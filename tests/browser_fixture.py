@@ -1,6 +1,7 @@
 """Generated shelf images and a paid-reader substitute for Azurite browser checks."""
 from io import BytesIO
 import json
+import os
 from pathlib import Path
 import sys
 import time
@@ -25,16 +26,18 @@ def shelf_picture(tone, rotated=False):
         return data.getvalue()
 
 
-def seed_run(store, tone, *, rotated=False, count=1, old=False, entry=None):
+def seed_run(store, tone, *, rotated=False, count=1, old=False, entry=None, readings=None, pulls=(), capture=None):
     jpg = shelf_picture(tone, rotated)
-    photos = [('fixture.jpg' if i == 0 else 'second fixture.jpg', jpg) for i in range(count)]
-    capture = repo.create_capture(store, photos, {'category': 'rare'})
+    if capture is None:
+        photos = [('fixture.jpg' if i == 0 else 'second fixture.jpg', jpg) for i in range(count)]
+        capture = repo.create_capture(store, photos, {'category': 'rare'})
+    readings = [dict(reading) for reading in readings or [SPINE]]
     cid = capture['id']
     run = repo.start_run(store, cid, 2)
     entry = entry or (version.entries()[-2] if old else version.current())
     result = {'photos': [
-        {'file': photo['file'], 'readings': [dict(SPINE)], 'books': 1, 'unreadable': 0,
-         'shelves': [], 'pulls': [], 'leads': [], 'not_pulled': [], 'skipped': {'no signal': 1},
+        {'file': photo['file'], 'readings': readings, 'books': len(readings), 'unreadable': 0,
+         'shelves': [], 'pulls': list(pulls), 'leads': [], 'not_pulled': [], 'skipped': {'no signal': 1},
          'annotated': f'photo{i}_annotated.jpg'}
         for i, photo in enumerate(capture['photos'], 1)
     ]}
@@ -46,6 +49,14 @@ def seed_run(store, tone, *, rotated=False, count=1, old=False, entry=None):
     run.update(version=entry['id'], status='done', finished=repo.now_iso('microseconds'), **repo.run_counts(result))
     repo.save_run(store, run)
     return run
+
+
+def add_fixture_versions():
+    """Append made-up versions named by SHELFSCAN_FIXTURE_VERSIONS after the released ones."""
+    extra = json.loads(os.environ.get('SHELFSCAN_FIXTURE_VERSIONS') or '[]')
+    if extra:
+        released = version.entries
+        version.entries = lambda: [*released(), *extra]
 
 
 def read_shelf(claude, image, budget, second_read, progress=None, note=None):
@@ -65,6 +76,7 @@ def main():
     from shelfscan import claude, reader
 
     reader.read_photo = read_shelf
+    add_fixture_versions()
     claude.Claude.ask = refuse_provider
     from app import app
 

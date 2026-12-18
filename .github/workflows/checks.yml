@@ -52,7 +52,7 @@ jobs:
       - name: Run Azure emulator and browser journeys
         run: |
           demo_key=$(printf 'Disposable Azurite development account' | base64)
-          export AZURITE_ACCOUNTS="checksacct:$demo_key;cutoveracct:$demo_key"
+          export AZURITE_ACCOUNTS="checksacct:$demo_key;cutoveracct:$demo_key;donewhenacct:$demo_key"
           export AZURE_STORAGE_CONNECTION_STRING="DefaultEndpointsProtocol=http;AccountName=checksacct;AccountKey=$demo_key;BlobEndpoint=http://127.0.0.1:10000/checksacct;TableEndpoint=http://127.0.0.1:10002/checksacct"
           export SHELFSCAN_CONTAINER=checks-fixtures
           mkdir -p var/azurite
@@ -66,6 +66,9 @@ jobs:
           done
           export SHELFSCAN_TEST_AZURITE=1
           python -m tests.browser_journey --axe var/browser/node_modules/axe-core/axe.min.js
+          # Its own account, because Azure Tables are shared by every container in one account.
+          AZURE_STORAGE_CONNECTION_STRING="DefaultEndpointsProtocol=http;AccountName=donewhenacct;AccountKey=$demo_key;BlobEndpoint=http://127.0.0.1:10000/donewhenacct;TableEndpoint=http://127.0.0.1:10002/donewhenacct" \
+            SHELFSCAN_CONTAINER=done-when-fixtures python -m tests.browser_done_when --axe var/browser/node_modules/axe-core/axe.min.js
           python -m tests.store_check
           python -m tests.tables_check
           python -m tests.consolidate_check

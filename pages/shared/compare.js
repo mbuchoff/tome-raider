@@ -1,4 +1,4 @@
-import {agreement, date, decision, json, readRun, replayWarnings, runURL, versionLink} from './common.js';
+import {agreement, date, decision, gapNames, json, readRun, replayWarnings, runURL, versionLink} from './common.js';
 import {escape, renderChanges, renderFlowchart, replayVisits, wireFlowchart} from './flowchart.js';
 
 const choices = (sides, selected) => sides.map(side =>
@@ -70,7 +70,6 @@ export async function renderCompare(view, versions, drawing) {
     return `<a href="/compare?${escape(new URLSearchParams({...base, ...id}).toString())}">${escape(title(row))}</a>`;
   }
 
-  const gapNames = {awaiting: 'Awaiting replay', missing: 'Not found', ambiguous: 'Ambiguous'};
   const sideDecision = (row, gap) => decision(gapNames[gap] || row?.outcome, row?.value);
   async function half(name, side, row, gap, shouldPull) {
     const shownRun = row?.observation_id || row?.run_id || row?.source_run;

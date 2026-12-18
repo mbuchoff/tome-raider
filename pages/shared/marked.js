@@ -1,4 +1,4 @@
-import {agreement, date, decision, json, markEditor, pulled, readRun, runURL, versionLink, versionText, versionURL, wireFeedback} from './common.js';
+import {agreement, date, decision, gapNames, json, markEditor, pulled, readRun, runURL, versionLink, versionText, versionURL, wireFeedback} from './common.js';
 import {escape, renderChanges, renderFlowchart, replayVisits, wireFlowchart} from './flowchart.js';
 
 const view = document.querySelector('#view');
@@ -78,7 +78,7 @@ async function marked(versions) {
         <section><h3>As it ran · ${versionLink(book.version, versions)}</h3><p>${decision(book.outcome, book.value)} <span data-agreement="as-ran">${escape(agreement(book.mark?.should_pull, book.outcome))}</span></p>
         <a href="${runURL(book.run_id, book.spine_scan)}">Open spine scan</a>
         ${renderFlowchart(chart, {visits: route?.visits, path: paths?.spine_scans?.[book.spine_scan], answers: paths?.answers?.[book.spine_scan], workedOut: route?.worked_out ?? paths?.worked_out, omitted: paths?.omitted})}</section>
-        <section><h3>Now</h3><p>${decision(book.now?.outcome || book.now?.gap, book.now?.value)} <span data-agreement="now">${escape(agreement(book.mark?.should_pull, book.now?.outcome))}</span></p>
+        <section><h3>Now</h3><p>${decision(book.now?.outcome || gapNames[book.now?.gap] || book.now?.gap, book.now?.value)} <span data-agreement="now">${escape(agreement(book.mark?.should_pull, book.now?.outcome))}</span></p>
         ${book.now?.version ? `<p>${escape(book.now.basis)} · ${versionLink(book.now.version, versions)}</p>` : ''}
         ${nowNotes.length ? `<p>Not tested: ${nowNotes.map(change => escape(change.text)).join(', ')}</p>` : ''}
         ${currentChart ? renderFlowchart(currentChart, {visits: currentRoute?.visits || replayVisits(currentChart, now),
@@ -98,7 +98,7 @@ async function marked(versions) {
     <div class="${detail ? 'split' : ''}"><section class="panel list" aria-label="Matching books">
     ${rows.map(book => `<div class="row" data-book="${escape(book.book)}" data-capture="${escape(book.capture)}"><a href="${bookURL(book)}">${escape(book.title || 'Unreadable spine')}</a>
       <small>As it ran, ${escape(versionText(book.version, versions))} · ${decision(book.outcome, book.value)}</small>
-      <small>Now · ${decision(book.now?.outcome || book.now?.gap, book.now?.value)}</small></div>`).join('') || '<p>No books match the filters.</p>'}</section>${detail}</div>`;
+      <small>Now · ${decision(book.now?.outcome || gapNames[book.now?.gap] || book.now?.gap, book.now?.value)}</small></div>`).join('') || '<p>No books match the filters.</p>'}</section>${detail}</div>`;
   wireFeedback(view, (path, saved) => {
     if (!selectedBook) return;
     const row = view.querySelector(`[data-book="${CSS.escape(selectedBook.book)}"][data-capture="${CSS.escape(selectedBook.capture)}"]`);

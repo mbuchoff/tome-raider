@@ -12,6 +12,7 @@ export const versionLink = (id, versions) => versions.has(id)
   ? `<a href="${versionURL(id)}">Flowchart ${escape(versionText(id, versions))}</a>`
   : escape(versionText(id, versions));
 export const pulled = outcome => outcome === 'pull' || outcome === 'lead';
+export const gapNames = {awaiting: 'Awaiting replay', missing: 'Not found', ambiguous: 'Ambiguous'};
 export const decision = (outcome, value) => `${escape(outcome || 'Awaiting replay')}${value == null ? '' : ` · $${escape(value)}`}`;
 
 export function agreement(shouldPull, outcome) {
