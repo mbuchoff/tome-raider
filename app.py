@@ -29,6 +29,7 @@ THUMBS = os.path.join(HOME, 'thumbs')          # small copies of the photos, mad
 THUMB_SIZES = {'sm': 240, 'md': 720, 'lg': 1440}           # the longer side in px: the scan page's list, the capture's gallery
 PHOTO_CAP = float(os.environ.get('SHELFSCAN_PHOTO_CAP', '2.00'))
 DAILY_CAP = float(os.environ.get('SHELFSCAN_DAILY_CAP', '10.00'))
+reread._validate_caps(DAILY_CAP, PHOTO_CAP)
 ADMIN_KEY = os.environ.get('ANTHROPIC_ADMIN_KEY', '').strip()
 DESCRIPTIONS = {'thrift': 'under $10 a book', 'cheap': '$10–$30 a book', 'rare': '$30–$100 a book', 'extreme': '$100 and up', 'signed': 'signed copies'}
 os.makedirs(HOME, exist_ok=True)
@@ -83,15 +84,15 @@ def run_shop_work(cid, rid, claude):
     with store.mutate() as write:
         guard()
         run = repo.load_run(store, cid, rid)
-        if run['status'] not in repo.WAITING:
+        if run['status'] not in (*repo.WAITING, 'blocked'):
+            return
+        try:
+            exhausted = credit.strict_daily_spend(HOME) >= DAILY_CAP
+        except ValueError:
+            write()
+            repo.save_run(store, dict(run, status='deferred', progress='Waiting for the spending ledger'))
             return
         if not run.get('started'):
-            try:
-                exhausted = credit.strict_daily_spend(HOME) >= DAILY_CAP
-            except ValueError:
-                write()
-                repo.save_run(store, dict(run, status='deferred', progress='Waiting for the spending ledger'))
-                return
             if exhausted:
                 write()
                 repo.save_run(store, dict(run, status='deferred', progress='Waiting for the next UTC daily budget'))
@@ -105,17 +106,29 @@ def recover_work():
     """Read durable work when the queue is empty, including after a lost queue item."""
     if store.exists(MIGRATING):
         raise Conflict('The staged store is awaiting activation')
-    reserved = reread.reservation_ids(store)
+    waiting = [run for run in reversed(repo.all_runs(store)) if run['status'] in (*repo.WAITING, 'blocked') and not run.get('paid_job')]
+    legacy_reserved = reread.reservation_ids(store) if any(run.get('reread') and run['status'] == 'running' for run in waiting) else set()
     try:
         budget_available = credit.strict_daily_spend(HOME) < DAILY_CAP
+        ledger_readable = True
     except ValueError:
         budget_available = False
-    for run in reversed(repo.all_runs(store)):
-        if run['id'] not in reserved and run['status'] in repo.WAITING and (
-                run['status'] != 'deferred' or budget_available):
+        ledger_readable = False
+    repaired_inputs = False
+    if any(run['status'] == 'blocked' for run in waiting):
+        try:
+            version.inputs(store, version.current(), verify_bytes=True)
+            repaired_inputs = True
+        except (NotFound, ValueError):
+            pass
+    for run in waiting:
+        if run['status'] == 'blocked' and not repaired_inputs:
+            continue
+        if run['id'] not in legacy_reserved and (
+                run['status'] != 'deferred' or budget_available or (ledger_readable and run.get('started'))):
             work.put((run['capture_id'], run['id']))
-    for partition, job in reread.partitions(store).items():
-        if not partition.startswith('rerun:candidate:') and job.get('state') == 'running':
+    for partition in reread.partitions(store, state='running'):
+        if not partition.startswith('rerun:candidate:'):
             work.put((None, partition))
 
 

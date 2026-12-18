@@ -12,6 +12,7 @@ SECRET = re.compile(
 
 
 PRIVATE_PAYLOADS = (
+    {'capture', 'book', 'run_id', 'spine_scan', 'note', 'at'}, {'capture', 'book', 'title', 'note', 'before', 'after'},
     {'file', 'readings', 'pulls'}, {'run_id', 'book', 'verdict'}, {'run_id', 'spine_scan', 'should_pull'},
     {'photos', 'price_version', 'cost'}, {'photos', 'photos_read', 'version', 'capture_id'},
     {'capture', 'run', 'version', 'pulls', 'leads'}, {'capture_id', 'created', 'baseline', 'status'},
@@ -23,6 +24,9 @@ ARTIFACTS = {'capture.json', 'marks.json', 'stars.json', 'results.json', 'run.js
 
 def private_payload(value):
     if isinstance(value, dict):
+        if 'marks' in value and 'stars' in value and any(
+                isinstance(row, dict) and {'capture', 'book', 'at'} <= row.keys() for row in value.get('stars', [])):
+            return True
         return any(keys <= value.keys() for keys in PRIVATE_PAYLOADS) or any(map(private_payload, value.values()))
     if isinstance(value, list):
         return any(map(private_payload, value))

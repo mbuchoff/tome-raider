@@ -71,3 +71,5 @@ label { display: grid; gap: .18rem; font-weight: 550; }
   main { padding-inline: .7rem; }
   .split, .pair { grid-template-columns: minmax(0, 1fr); }
 }
+
+.chart .node.active > .box, .chart .edge.active { outline: 2px solid currentColor; outline-offset: 2px; }

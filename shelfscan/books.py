@@ -132,9 +132,29 @@ def placed(store, run, records=None, reference=None):
     return mapped, ambiguous
 
 
+def recover_feedback(store, cid):
+    key = f'feedback/changes/{cid}.json'
+    try:
+        pending = store.get_json(key)[0]
+    except NotFound:
+        return
+    book = pending['book']
+    row = f'{cid}_{book}'
+    for table, partition, field in (('marks', 'mark', 'mark'), ('stars', 'book', 'star')):
+        if field not in pending:
+            continue
+        if pending[field]:
+            store.tables.put(table, partition, row, pending[field])
+        else:
+            store.tables.delete(table, partition, row)
+    store.tables.put('books', cid, book, pending['anchor'])
+    store.delete(key)
+
+
 def update(store, run, spine_id, *, mark_fields=None, starred=None):
     cid = run['capture_id']
     with lock(cid):
+        recover_feedback(store, cid)
         return _update(store, run, spine_id, mark_fields, starred)
 
 
@@ -169,6 +189,16 @@ def _update(store, run, spine_id, mark_fields, starred):
             anchor = dict(run_id=rid, spine_scan=spine_id)
             if not record:
                 store.tables.put('books', cid, book, anchor)
+            elif any(record.get(field) != anchor[field] for field in anchor):
+                pending = dict(book=book, anchor=anchor)
+                if mark_fields is not None:
+                    pending['mark'] = mark
+                if starred is not None:
+                    pending['star'] = star
+                store.put_json(f'feedback/changes/{cid}.json', pending, if_none_match=True)
+                recover_feedback(store, cid)
+                return dict(book=book, should_pull=mark.get('should_pull'), note=mark.get('note', ''),
+                            at=mark.get('at'), starred=bool(star))
         try:
             if mark_fields is not None:
                 if mark:

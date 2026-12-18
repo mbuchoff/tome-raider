@@ -47,6 +47,20 @@ def version_rows():
     return {'versions': versions(store())}
 
 
+@bp.get('/flowcharts/counts.json')
+def flowchart_counts():
+    scope = compare.Scope(store())
+    issues = defaultdict(set)
+    for cid, runs in scope.by_capture.items():
+        for run in runs:
+            mapped, _ = scope.placements[run['id']]
+            for book in mapped:
+                if (cid, book) in scope.records:
+                    issues[run['version']].add((cid, book))
+    return {'runs': Counter(run['version'] for run in scope.runs),
+            'counts': {key: len(books_) for key, books_ in issues.items()}}
+
+
 @bp.get('/flowcharts/<chart>.json')
 def drawing(chart):
     try:
@@ -321,7 +335,7 @@ def reread_status():
 
 @bp.post('/compare/rerun')
 def reread_start():
-    data = _body(('version',))
+    data = _body(('version',), ('quote',))
     key = data['version']
     if key != version.current()['id']:
         abort(409)
@@ -329,7 +343,8 @@ def reread_start():
     partition = f'rerun:{key}'
     try:
         storage = store()
-        queued = reread.start(storage, partition, config['SCAN_HOME'], config['DAILY_CAP'], config['PHOTO_CAP'])
+        queued = reread.start(storage, partition, config['SCAN_HOME'], config['DAILY_CAP'], config['PHOTO_CAP'],
+                              quote=data.get('quote'))
     except OverflowError as exc:
         return {'error': str(exc)}, 429
     except (Conflict, NotFound, ValueError) as exc:

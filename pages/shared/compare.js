@@ -1,10 +1,15 @@
-import {agreement, decision, json, replayWarnings, runURL, versionLink, wireFeedback} from './common.js';
+import {agreement, date, decision, json, replayWarnings, runURL, versionLink} from './common.js';
 import {escape, renderFlowchart, wireFlowchart} from './flowchart.js';
 
 const choices = (sides, selected) => sides.map(side =>
   `<option value="${escape(side.id)}"${side.id === selected ? ' selected' : ''}>${escape(side.label)}</option>`).join('');
 
+const comparisons = new WeakMap();
+
 export async function renderCompare(view, versions, drawing) {
+  const revision = (comparisons.get(view) || 0) + 1;
+  comparisons.set(view, revision);
+  const isCurrent = () => comparisons.get(view) === revision;
   const query = new URLSearchParams(location.search);
   let {sides} = await json('/compare.json');
   let known = new Map(sides.map(side => [side.id, side]));
@@ -19,7 +24,7 @@ export async function renderCompare(view, versions, drawing) {
   const anySelected = query.get('book') || query.get('spine');
   const selected = marked.find(row => row.book === query.get('book') && row.capture === query.get('capture')) ||
     moved.find(row => row.run_id === query.get('run') && row.spine_scan === query.get('spine'));
-  const rerunSide = known.get(after).kind === 'replay' && !after.startsWith('candidate:') ? after : null;
+  const rerunSide = known.get(after)?.kind === 'replay' && !after.startsWith('candidate:') ? after : null;
   let rerun = null;
   const statusURL = '/compare/rerun.json?' + new URLSearchParams({version: rerunSide});
   if (rerunSide) {
@@ -41,7 +46,12 @@ export async function renderCompare(view, versions, drawing) {
   const gapNames = {awaiting: 'Awaiting replay', missing: 'Not found', ambiguous: 'Ambiguous'};
   const sideDecision = (row, gap) => decision(gapNames[gap] || row?.outcome, row?.value);
   async function half(name, side, row, gap, shouldPull) {
-    if (!row || gap) return `<section><h3>${name}</h3><p>${sideDecision(row, gap)}</p></section>`;
+    const shownRun = row?.run_id || row?.new_run || row?.source_run;
+    const provenance = shownRun ? `<p>${row.run_id ? 'Run' : row.new_run ? 'Mac read' : 'Source Run'} ${escape(shownRun)}
+      ${row.observed_at ? ` · ${escape(date(row.observed_at))}` : ''}</p>
+      ${row.new_run && row.source_run && row.new_run !== row.source_run ? `<p>Source Run ${escape(row.source_run)}
+        ${row.source_at ? ` · ${escape(date(row.source_at))}` : ''}</p>` : ''}` : '';
+    if (!row || gap) return `<section><h3>${name}</h3><p>${sideDecision(row, gap)}</p>${provenance}</section>`;
     const selectedSide = known.get(side);
     const chart = row.drawing ? drawings[side]
       : row.flowchart ? await json('/flowcharts/' + encodeURIComponent(row.flowchart) + '.json')
@@ -49,6 +59,7 @@ export async function renderCompare(view, versions, drawing) {
     return `<section>
       <h3>${name} · ${escape(selectedSide.label)}</h3>
       <p>${decision(row.outcome, row.value)} ${escape(agreement(shouldPull, row.outcome))}</p>
+      ${provenance}
       ${row.why ? `<p>${escape(row.why)}</p>` : ''}
       ${row.run_id && row.spine_scan ? `<a href="${runURL(row.run_id, row.spine_scan)}">Open spine scan</a>` : ''}
       ${renderFlowchart(chart, {path: row.path, answers: row.answers, omitted: row.omitted, workedOut: row.worked_out})}
@@ -62,11 +73,35 @@ export async function renderCompare(view, versions, drawing) {
     ['unscored', 'Unscored']];
   const context = [known.get(before), known.get(after)].filter((side, index, all) =>
     side.kind === 'replay' && all.findIndex(other => other.id === side.id) === index);
-  view.innerHTML = `<h1>Compare</h1>
-    <form class="filters" action="/compare">
-      <label>Before<select name="before">${choices(sides, before)}</select></label>
-      <label>After<select name="after">${choices(sides, after)}</select></label>
-    </form>
+  if (!isCurrent()) return;
+  if (!view.querySelector('#compare-results')) {
+    view.innerHTML = `<h1>Compare</h1>
+      <form class="filters" action="/compare">
+        <label>Before<select name="before">${choices(sides, before)}</select></label>
+        <label>After<select name="after">${choices(sides, after)}</select></label>
+      </form>
+      <p id="compare-status" class="muted" role="status"></p>
+      <div id="compare-results"></div>`;
+    const form = view.querySelector('form');
+    function choose(event) {
+      event.preventDefault();
+      const selection = new URLSearchParams(location.search);
+      for (const [key, value] of new FormData(form)) selection.set(key, value);
+      history.replaceState(null, '', '/compare?' + selection);
+      view.querySelector('#compare-status').textContent = 'Updating comparison…';
+      renderCompare(view, versions, drawing).catch(error => {
+        view.querySelector('#compare-status').textContent = error.message;
+      });
+    }
+    form.addEventListener('change', choose);
+    form.addEventListener('submit', choose);
+    wireFlowchart(view);
+  } else {
+    view.querySelector('#compare-status').textContent =
+      `Comparison updated. Before ${score.before}, after ${score.after}, out of ${score.of}.`;
+  }
+  const results = view.querySelector('#compare-results');
+  results.innerHTML = `
     ${context.map(side => `<p><strong>${escape(side.label)}</strong> · Rules on saved spine scans
       ${side.untested.length ? ` · Not tested: ${replayWarnings(side.changes, side.untested).map(escape).join(', ')}` : ''}</p>
       ${side.changes?.length ? `<ul>${side.changes.map(change => `<li>${escape(change.text)}</li>`).join('')}</ul>` : ''}`).join('')}
@@ -101,12 +136,14 @@ export async function renderCompare(view, versions, drawing) {
           <small>${row.agree} agree · ${row.disagree} disagree · ${row.not_found} not found ·
           ${row.unanswered} Unanswered pulls/leads · ${row.note_only} note-only</small></div>`;
     }).join('')}</section>`;
-  view.querySelector('form').addEventListener('change', event => event.currentTarget.requestSubmit());
   const rereadButton = view.querySelector('#reread');
   const statusMessage = view.querySelector('#rerun-status');
   let timer;
   let progress;
+  let currentQuote;
   function update(job) {
+    if (!isCurrent()) return;
+    currentQuote = job.quote;
     view.querySelector('#rerun-progress').textContent = `Reread so far: ${job.done} of ${job.to_read} captures · ${job.state}`;
     const settings = view.querySelector('#rerun-reads');
     settings.hidden = job.reads === job.to_read;
@@ -129,14 +166,16 @@ export async function renderCompare(view, versions, drawing) {
     const next = `${job.state}/${job.done}/${job.to_read}`;
     if (progress && progress !== next) {
       json('/compare.json').then(({sides}) => {
+        if (!isCurrent()) return;
         for (const select of view.querySelectorAll('form select')) {
-          select.innerHTML = choices(sides, select.value);
+          if (select !== document.activeElement) select.innerHTML = choices(sides, select.value);
         }
       }).catch(error => { statusMessage.textContent = error.message; });
     }
     progress = next;
   }
   async function refresh() {
+    if (!isCurrent()) return;
     try {
       update(await json(statusURL));
     } catch (error) {
@@ -148,13 +187,11 @@ export async function renderCompare(view, versions, drawing) {
     rereadButton.disabled = true;
     statusMessage.textContent = '';
     try {
-      update(await json('/compare/rerun', {version: rerunSide}));
+      update(await json('/compare/rerun', {version: rerunSide, quote: currentQuote}));
     } catch (error) {
       statusMessage.textContent = error.message;
-      rereadButton.disabled = false;
+      await refresh();
     }
   });
   if (rerun) update(rerun);
-  wireFlowchart(view);
-  wireFeedback(view);
 }

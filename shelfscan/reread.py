@@ -1,7 +1,9 @@
 """Resumable rereads for marked captures, with a per-day spending limit."""
 from collections import defaultdict
 import hashlib
+import hashlib
 import json
+import math
 import secrets
 import threading
 from contextlib import contextmanager
@@ -10,7 +12,7 @@ from . import books, compare, credit, flowchart, pipeline, repo, replay, version
 from .store import Conflict, NotFound
 from .tables import decode, encode
 
-JOB_JSON = ('settings', 'source_runs', 'photos', 'run', 'sources', 'inputs', 'generations')
+JOB_JSON = ('settings', 'source_runs', 'photos', 'run', 'sources', 'inputs', 'generations', 'artifacts')
 _job_lock = threading.RLock()
 
 
@@ -20,16 +22,15 @@ def targets(scope, *, exclude=()):
     for (cid, book), record in scope.records.items():
         if not record['mark']:
             continue
-        for run in scope.by_capture[cid]:
-            if run['id'] in exclude or book not in scope.placements[run['id']][0]:
-                continue
-            settings = run['settings']
-            signature = json.dumps(settings, sort_keys=True, separators=(',', ':'))
-            item = grouped[cid].setdefault(signature, dict(capture=cid, settings=settings, source_runs=[], sources={}))
-            if run['id'] not in item['source_runs']:
-                item['source_runs'].append(run['id'])
-            item['sources'][book] = run['id']
-            break
+        run, _, gap = scope.placed_book(cid, book, exclude=exclude)
+        if gap:
+            continue
+        settings = run['settings']
+        signature = json.dumps(settings, sort_keys=True, separators=(',', ':'))
+        item = grouped[cid].setdefault(signature, dict(capture=cid, settings=settings, source_runs=[], sources={}))
+        if run['id'] not in item['source_runs']:
+            item['source_runs'].append(run['id'])
+        item['sources'][book] = run['id']
     out = {}
     for cid, groups in grouped.items():
         capture = scope.captures[cid]
@@ -77,12 +78,16 @@ def completed_results(store, partition, about):
     return completed, results
 
 
-def partitions(store):
-    return {key: decode(row, JOB_JSON) for key, _, row in store.tables.rows('compare', row_key='about') if key.startswith('rerun:')}
+def partitions(store, *, state=None):
+    field = ('state', state) if state else None
+    return {key: decode(row, JOB_JSON) for key, _, row in store.tables.rows(
+        'compare', row_key='about', field=field, partition_prefix='rerun:')}
 
 
 def reservation_ids(store):
-    return {row['new_run'] for partition in partitions(store) for row in rows(store, partition).values() if row.get('new_run')}
+    return {row['new_run'] for partition, job in partitions(store).items()
+            if not partition.startswith('rerun:candidate:') and job['state'] != 'done'
+            for row in rows(store, partition, job).values() if row.get('new_run')}
 
 
 def _runs_by_capture(runs):
@@ -115,7 +120,18 @@ def _totals(groups):
                 reads_done=sum(group['state'] == 'done' for group in groups.values()))
 
 
+def _validate_caps(limit, photo_cap):
+    if not math.isfinite(limit) or limit <= 0 or not math.isfinite(photo_cap) or round(photo_cap, 2) <= 0:
+        raise ValueError('Paid rereads require a finite positive daily limit and a photo cap of at least one cent')
+
+
+def _quote(groups, credited, inputs, limit, photo_cap, estimates, spent):
+    active = {key: group for key, group in groups.items() if group['state'] != 'done'}
+    return replay.digest([active, sorted(credited, key=lambda row: row['run_id']), inputs, limit, photo_cap, estimates, spent])
+
+
 def status(store, partition, home, limit, photo_cap):
+    _validate_caps(limit, photo_cap)
     about = _get(store, partition, 'about')
     entry = version.current()
     candidate = partition.startswith('rerun:candidate:')
@@ -151,12 +167,19 @@ def status(store, partition, home, limit, photo_cap):
         if state not in ('paused: version', 'done'):
             state = 'paused: ledger'
     total = _totals(groups)
+    estimates = sorted((group['target'], _estimate(leases.get(group['capture'], ()), group, photo_cap)) for group in pending)
+    quote = None
+    if state == 'not started' and groups:
+        try:
+            quote = _quote(groups, credited, version.inputs(store, entry), limit, photo_cap, estimates, spent)
+        except (NotFound, ValueError):
+            state = 'paused: inputs'
     return dict(version=about['version'] if about else partition.removeprefix('rerun:'), state=state,
                 steps=[n['title'] for n in flowchart.read(entry['flowchart'])['nodes'] if n['kind'] == 'pay'] if deployable else [],
                 to_read=total['total'], done=total['done'], reads=total['reads'], reads_done=total['reads_done'],
                 failed=sum(group['state'] == 'failed' for group in groups.values()), credited=credited,
-                estimate=round(sum(_estimate(leases.get(g['capture'], ()), g, photo_cap) for g in pending), 2),
-                spent_today=spent, limit=limit, deployable=deployable, error=(about or {}).get('error'))
+                estimate=round(sum(amount for _, amount in estimates), 2),
+                spent_today=spent, limit=limit, deployable=deployable, quote=quote, error=(about or {}).get('error'))
 
 
 def _pricing_basis(store):
@@ -165,7 +188,8 @@ def _pricing_basis(store):
     return replay.digest([anchors, replay.source_signature(store)])
 
 
-def start(store, partition, home, limit, photo_cap, *, branch=None):
+def start(store, partition, home, limit, photo_cap, *, branch=None, quote=None):
+    _validate_caps(limit, photo_cap)
     entry = version.current()
     with _job_lock:
         raw, etag = replay.publication(store, partition)
@@ -176,12 +200,15 @@ def start(store, partition, home, limit, photo_cap, *, branch=None):
         if not branch and any(row.get('state') == 'running' and row.get('version') == entry['id']
                               for key, row in partitions(store).items() if key != partition and not key.startswith('rerun:candidate:')):
             raise Conflict('A reread is already running')
-        if credit.strict_daily_spend(home) >= limit:
+        spent = credit.strict_daily_spend(home)
+        if spent >= limit:
             raise OverflowError('Daily spending limit reached')
         inputs = version.inputs(store, entry, verify_bytes=True)
+        prior = existing if revised else None
         if revised:
-            _set(store, partition, f"previous_{existing['made']}", existing)
             existing = None
+        if existing and (existing.get('photo_cap', photo_cap), existing.get('limit', limit)) != (photo_cap, limit):
+            raise Conflict('Resume with the originally approved spending caps')
         groups = rows(store, partition, existing) if existing else {}
         if existing and existing.get('inputs') != inputs:
             raise Conflict('The reread was priced with another version or different effective inputs')
@@ -189,13 +216,26 @@ def start(store, partition, home, limit, photo_cap, *, branch=None):
                                  made=repo.now_iso('microseconds'), candidate=branch, generations=[],
                                  fingerprint=entry['fingerprint'], flowchart=entry['flowchart'],
                                  reference=entry['reference'], inputs=inputs,
-                                 source_commit=(version.baseline() or {}).get('sha'))
+                                 source_commit=(version.baseline() or {}).get('sha'), photo_cap=photo_cap, limit=limit)
         new_scope = not existing or existing['state'] == 'done'
         if new_scope:
             basis = _pricing_basis(store)
-            additions = _new_groups(store, groups)
+            runs = repo.all_runs(store)
+            additions = _new_groups(store, groups, runs=runs)
             if not additions:
                 return False
+            by_capture = _runs_by_capture(runs)
+            credits = []
+            estimates = []
+            for group in [*groups.values(), *additions.values()]:
+                if group.get('credited'):
+                    credits.append(dict(run_id=group['new_run'], finished=group.get('finished')))
+                elif not branch and group['state'] != 'done' and (run := _credit(by_capture[group['capture']], entry, group)):
+                    credits.append(dict(run_id=run['id'], finished=run['finished']))
+                elif group['state'] != 'done':
+                    estimates.append((group['target'], _estimate(by_capture[group['capture']], group, photo_cap)))
+            if quote != _quote(groups | additions, credits, inputs, limit, photo_cap, sorted(estimates), spent):
+                raise Conflict('The paid quotation changed. Review the refreshed estimate before starting')
             generation = secrets.token_hex(8)
             for key, group in additions.items():
                 member = f'job_{generation}_{key.removeprefix("job_")}'
@@ -208,9 +248,11 @@ def start(store, partition, home, limit, photo_cap, *, branch=None):
             about['drawing'] = path
         about.update(_totals(groups), state='running', error=None)
         with store.mutate() as write:
-            if new_scope and basis != _pricing_basis(store):
+            if new_scope and (basis != _pricing_basis(store) or spent != credit.strict_daily_spend(home)):
                 raise Conflict('Marked Books or their source Runs changed during pricing')
             write()
+            if prior:
+                _set(store, partition, f"previous_{prior['made']}", prior)
             _set(store, partition, 'about', about, create=etag is None, match=etag)
         return True
 
@@ -228,7 +270,8 @@ def _outcomes(store, group, new_run, new_scans, paths, job_key):
         sid = new['id']
         return dict(outcome=new['outcome'], why=new['reason'], value=new['value'], new_spine=sid,
                     path=paths.get('spine_scans', {}).get(sid, []), answers=paths.get('answers', {}).get(sid),
-                    worked_out=paths.get('worked_out', False), omitted=paths.get('omitted', []), match_state='matched')
+                    worked_out=paths.get('worked_out', False), omitted=paths.get('omitted', []), match_state='matched',
+                    observed_at=new_run.get('created'))
 
     def gap(ambiguous):
         state = 'ambiguous' if ambiguous else 'not found'
@@ -270,11 +313,20 @@ def _candidate_run(store, partition, group, run, claude, work_root):
         completed = None
     if completed:
         return completed
+    artifacts = {}
+
+    def write_bytes(name, data):
+        store.put_bytes(f'{prefix}/{name}', data)
+        artifacts[name] = hashlib.sha256(data).hexdigest()
+
+    def write_json(name, data):
+        write_bytes(name, json.dumps(data, indent=1, default=str).encode())
+
     info = pipeline.read_capture(store, capture, run, claude, work_root,
-                                 lambda name, data: store.put_bytes(f'{prefix}/files/{name}', data),
-                                 lambda name, data: store.put_json(f'{prefix}/{name}', data))
+                                 lambda name, data: write_bytes(f'files/{name}', data), write_json)
     completed = dict(run, **info)
     if completed['status'] == 'done':
+        completed['artifacts'] = artifacts
         store.put_json(f'{prefix}/completion.json', completed, if_none_match=True)
     return completed
 
@@ -320,7 +372,18 @@ def _work(store, partition, home, limit, photo_cap, claude, work_root, about, gr
     entry = version.current()
     candidate = partition.startswith('rerun:candidate:')
     runs = {run['id']: run for run in repo.all_runs(store)}
-    if about['version'] != entry['id'] or about['inputs'] != version.inputs(store, entry, verify_bytes=True):
+    try:
+        effective = version.inputs(store, entry, verify_bytes=True) if about['version'] == entry['id'] else None
+    except (NotFound, ValueError) as exc:
+        if not candidate:
+            for group in groups.values():
+                reserved = runs.get(group.get('new_run'))
+                if reserved and reserved['status'] in repo.WAITING:
+                    with write():
+                        repo.save_run(store, dict(reserved, status='blocked', progress='', error=str(exc)))
+        _save_progress(store, partition, dict(about, error=str(exc)), groups, 'paused: inputs', write)
+        return
+    if about['version'] != entry['id'] or about['inputs'] != effective:
         if not candidate:
             for group in groups.values():
                 reserved = runs.get(group.get('new_run'))
@@ -329,6 +392,7 @@ def _work(store, partition, home, limit, photo_cap, claude, work_root, about, gr
                         repo.save_run(store, dict(reserved, status='paused', progress='Awaiting the reserved version'))
         _save_progress(store, partition, about, groups, 'paused: version', write)
         return
+    limit, photo_cap = about.get('limit', limit), about.get('photo_cap', photo_cap)
     by_capture = _runs_by_capture(runs.values())
     capture_rows = {row['id']: row for row in repo.captures(store)}
     sorted_groups = sorted(groups.items(), key=lambda pair: repo._when(runs.get(pair[1]['source_run'], {})))
@@ -347,6 +411,13 @@ def _work(store, partition, home, limit, photo_cap, claude, work_root, about, gr
         if not run or run['status'] != 'done':
             run = _credit(by_capture[cid], entry, group) if not candidate else None
         credited = bool(run and group.get('new_run') != run['id'])
+        if credited and group.get('new_run') in runs:
+            original = runs[group['new_run']]
+            if original['status'] in (*repo.WAITING, 'paused', 'blocked'):
+                with write():
+                    repo.save_run(store, dict(original, status='stopped', finished=repo.now_iso(),
+                                              progress='Superseded by a finished Run'))
+            group['retired_run'] = original['id']
         if not run:
             try:
                 spent = credit.strict_daily_spend(home)
@@ -358,14 +429,14 @@ def _work(store, partition, home, limit, photo_cap, claude, work_root, about, gr
                 _save_progress(store, partition, about, groups, 'paused: limit', write)
                 return
             if group['state'] != 'running' or not group.get('new_run') or terminal:
-                created = group.get('created') or repo.now_iso('microseconds')
-                group.update(new_run=repo.new_run_id(), created=created, state='running')
+                order_at = group.get('order_at') or group.get('created') or repo.now_iso('microseconds')
+                group.update(new_run=repo.new_run_id(), created=repo.now_iso('microseconds'), order_at=order_at, state='running')
                 with write():
                     _set(store, partition, key, group)
             rid = group['new_run']
             if candidate:
                 cap = round(photo_cap * len(group['photos']), 2)
-                run = _candidate_run(store, partition, group, dict(id=rid, created=group['created'],
+                run = _candidate_run(store, partition, group, dict(id=rid, created=group['created'], order_at=group.get('order_at'),
                     cap=cap, settings=group['settings'], reread=True, commit=(version.baseline() or {}).get('sha')), claude, work_root)
             else:
                 with write():
@@ -373,7 +444,7 @@ def _work(store, partition, home, limit, photo_cap, claude, work_root, about, gr
                         run = repo.load_run(store, cid, rid)
                     except NotFound:
                         run = repo.start_run(store, cid, photo_cap, reread=True, settings=group['settings'], rid=rid,
-                                             created=group['created'])
+                                             order_at=group.get('order_at'), paid_job=partition)
                 run = pipeline.run_stored(store, cid, rid, claude, work_root)
         if run['status'] != 'done':
             groups[key] = dict(group, state='failed', error=run.get('error'))

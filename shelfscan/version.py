@@ -5,6 +5,11 @@ from pathlib import Path
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
+# Public history rewrote this exact legacy build without changing its scan logic.
+ROLLBACK_REVISION = '7ed136200708c814609c15ec70cfdf6d3b784bbf'
+ROLLBACK_VERSION = 'specialty-genres-always'
+
+
 LOGIC_FILES = sorted([
     'data/rules.json', 'data/given-names.txt', 'data/frequent-authors.tsv', 'data/watchlist.txt',
     'shelfscan/anthologies.py', 'shelfscan/catalogs.py', 'shelfscan/claude.py', 'shelfscan/edition_check.py',
@@ -144,8 +149,20 @@ def labels(versions, recorded, used):
 
 @functools.lru_cache(maxsize=None)
 def _ancestor(ancestor, commit):
-    return subprocess.run(['git', '-C', HERE, 'merge-base', '--is-ancestor', ancestor, commit],
-                          capture_output=True, timeout=5).returncode == 0
+    result = subprocess.run(['git', '-C', HERE, 'merge-base', '--is-ancestor', ancestor, commit],
+                            capture_output=True, timeout=5)
+    if result.returncode not in (0, 1):
+        raise ValueError('Historical Git objects are missing. Attach the private Git archive before copying.')
+    return result.returncode == 0
+
+
+@functools.lru_cache(maxsize=None)
+def _require_history(anchors):
+    result = subprocess.run(['git', '-C', HERE, 'cat-file', '--batch-check=%(objecttype)'],
+                            input=''.join(f'{anchor}^{{commit}}\n' for anchor in anchors),
+                            text=True, capture_output=True, timeout=5, check=True)
+    if result.stdout.splitlines() != ['commit'] * len(anchors):
+        raise ValueError('Historical Git objects are missing. Attach the private Git archive before copying.')
 
 
 def historical(run, results, versions=None):
@@ -154,11 +171,14 @@ def historical(run, results, versions=None):
         return run['version']
     versions = entries() if versions is None else versions
     commit = (run.get('baseline') or {}).get('sha')
+    if commit == ROLLBACK_REVISION:
+        return ROLLBACK_VERSION
     if commit:
-        for entry in reversed(versions):
-            anchor = entry.get('history', {}).get('commit')
+        anchors = [(entry['id'], entry.get('history', {}).get('commit')) for entry in versions]
+        _require_history(tuple(anchor for _, anchor in anchors if anchor))
+        for key, anchor in reversed(anchors):
             if anchor and _ancestor(anchor, commit):
-                return entry['id']
+                return key
     else:
         rules = ((results or {}).get('version') or {}).get('rules') or ''
         for entry in versions:

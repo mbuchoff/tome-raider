@@ -5,6 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 import os
+import secrets
 
 from shelfscan import books, flowchart, refsets, repo, replay, version
 from shelfscan.anthologies import Collections
@@ -208,6 +209,12 @@ def copy(source, target, cache, *, previous=None, references=True, final=False, 
         if rid in existing_runs and existing_runs[rid]['capture_id'] != destination[record['capture']]['id']:
             raise ValueError(f'Run {rid} already belongs to another Capture in the destination')
 
+    historical = {}
+    for rid, record in src['runs'].items():
+        old = dict(record['run'], id=rid)
+        if old.get('status') not in ('queued', 'running'):
+            historical[rid] = versions[version.historical(old, _json(source, repo.results_key(record['capture'], rid), {}), entries)]
+
     if references:
         _copy_files(source, target, 'reference/', immutable=True)
         _references(target, cache)
@@ -238,7 +245,7 @@ def copy(source, target, cache, *, previous=None, references=True, final=False, 
             if old.get('status') in ('queued', 'running'):
                 counts['runs still active'] += 1
                 continue
-            entry = versions[version.historical(old, results, entries)]
+            entry = historical[rid]
             commit = (old.get('baseline') or {}).get('sha')
             omitted = ('firsts?', 'firsts') if entry['id'] == 'author-and-edition-lookup' and commit and not version._ancestor(
                 'ffa0371', commit) else ()
@@ -388,8 +395,11 @@ def activate(target):
     if not receipt or receipt['target'] != target.identity:
         raise ValueError('Run the drained final copy before activating tables')
     existing = _json(target, CUTOVER)
-    if existing and existing['token'] == receipt['token'] and not target.exists(MIGRATING):
+    interval = _json(target, MIGRATING)
+    if existing and existing['token'] == receipt['token'] and not interval:
         return
+    if not interval or not interval.get('interval') or receipt.get('interval') != interval['interval']:
+        raise ValueError('The current migration interval needs a matching completed final copy')
     if receipt['inventory'] != inventory(target):
         raise ValueError('The drained inventory has changed. Repeat the final copy before activating')
     entries = {entry['id']: entry for entry in version.entries()}
@@ -400,7 +410,8 @@ def activate(target):
         if (about.get('inputs') != inputs or about.get('cutover') != receipt['token']
                 or about.get('row_count') != len(rows) or replay.coverage(rows) != receipt['inventory']['coverage']):
             raise ValueError(f"Publish and read back the final replay for {key} before activating")
-    target.put_json(CUTOVER, {'at': repo.now_iso(), 'token': receipt['token']})
+    target.put_json(CUTOVER, {'at': repo.now_iso(), 'token': receipt['token'], 'target': target.identity,
+                              'interval': interval['interval']})
     target.delete(MIGRATING)
 
 
@@ -431,10 +442,28 @@ def main():
         if args.snapshot:
             if any(run['status'] in ('queued', 'running') for run in repo.all_runs(destination)):
                 raise ValueError('Pause and drain table Runs before taking the rollback inventory')
-            current = snapshot(source, destination)
+            active = _json(destination, CUTOVER)
+            maintenance = _json(destination, MIGRATING)
+            if maintenance:
+                previous = json.loads(args.snapshot.read_text()) if args.snapshot.is_file() else {}
+                if maintenance.get('snapshot_digest') == _digest(previous):
+                    print('The current rollback inventory is already saved')
+                    return
+                raise ValueError('A migration or rollback interval is already open')
+            if not active or active.get('target') != destination.identity:
+                raise ValueError('Activate this store before taking a rollback inventory')
+            interval = secrets.token_hex(16)
+            current = dict(snapshot(source, destination), interval=interval)
+            # Write the private inventory before gating writes. A retry after a lost
+            # response can verify the same file against the persisted maintenance marker.
+            temp = args.snapshot.with_name(f'.{args.snapshot.name}.{interval}.tmp')
+            fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, 'w') as output:
+                json.dump(current, output)
+            temp.replace(args.snapshot)
             own()
-            destination.put_json(MIGRATING, {'source': source.identity})
-            args.snapshot.write_text(json.dumps(current))
+            destination.put_json(MIGRATING, {'source': source.identity, 'interval': interval,
+                                            'snapshot_digest': _digest(current)}, if_none_match=True)
             return
         if args.activate:
             if args.final_copy or args.since:
@@ -449,18 +478,24 @@ def main():
             raise ValueError('The previous copy used a different legacy source')
         if previous and (previous.get('source'), previous.get('target')) != (source.identity, destination.identity):
             raise ValueError('The rollback inventory belongs to different storage')
+        if previous is not None and (not state or previous.get('interval') != state.get('interval')
+                                     or _digest(previous) != state.get('snapshot_digest')):
+            raise ValueError('The inventory does not belong to the open rollback interval')
         if previous is None and destination.exists(CUTOVER):
             raise ValueError('The store has switched to tables. A full legacy copy would overwrite newer feedback.')
         if state is None:
-            destination.put_json(MIGRATING, {'source': source.identity}, if_none_match=True)
+            state = dict(source=source.identity, interval=secrets.token_hex(16))
+            destination.put_json(MIGRATING, state, if_none_match=True)
+        if args.final_copy:
+            destination.delete(FINAL_COPY)
         counts = copy(source, destination, args.cache, previous=previous, final=args.final_copy, source_inventory=before)
         own()
-        destination.put_json(MIGRATING, dict(source=source.identity, captures=sorted(before['captures']),
-                                            runs=sorted(before['runs'])))
+        destination.put_json(MIGRATING, dict(state, captures=sorted(before['captures']), runs=sorted(before['runs'])))
         saved = inventory(destination) if args.final_copy else {'counts': {'captures': len(repo.captures(destination))}}
         if args.final_copy:
             destination.put_json(FINAL_COPY, dict(target=destination.identity, inventory=saved,
-                                                 token=repo.now_iso('microseconds'), coverage=saved['coverage'],
+                                                 interval=state['interval'], token=repo.now_iso('microseconds'),
+                                                 coverage=saved['coverage'],
                                                  source_signature=replay.source_signature(destination)))
         print(f'Copied: {dict(counts)}; destination: {saved["counts"]}')
 

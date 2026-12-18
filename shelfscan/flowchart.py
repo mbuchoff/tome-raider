@@ -43,6 +43,9 @@ def spine_scans(photos, results):
 
 
 def attempted(reading, record):
+    if record == 'from_note':
+        origin = (reading.get('publisher_hint') or {}).get('from', '')
+        return bool(reading.get('from_note')) or origin.startswith("the scan's note")
     if record in EDITION_COMPARISONS:
         attempt = reading.get('edition_attempts', {}).get(record)
         return attempt['attempted'] if attempt is not None else record in reading

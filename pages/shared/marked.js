@@ -4,6 +4,8 @@ import {escape, renderFlowchart, wireFlowchart} from './flowchart.js';
 const view = document.querySelector('#view');
 const params = new URLSearchParams(location.search);
 const selected = params.get('version');
+if (location.pathname === '/compare') document.title = 'Compare · Tome Raider';
+if (location.pathname === '/marked') document.title = 'Marked books · Tome Raider';
 navigation();
 const drawings = new Map();
 async function drawing(version, versions) {
@@ -16,7 +18,7 @@ async function drawing(version, versions) {
 async function catalogue(versions) {
   const all = [...versions.values()].reverse();
   const entry = versions.get(selected) || all[0];
-  const [{runs}, {counts}] = await Promise.all([json('/runs.json'), json('/marked.json')]);
+  const {runs, counts} = await json('/flowcharts/counts.json');
   if (!entry) {
     view.innerHTML = '<h1>Flowcharts</h1><p>No flowcharts to show.</p>';
     return;
@@ -34,7 +36,7 @@ async function catalogue(versions) {
         ${escape(v.label)} · ${escape(v.at.slice(0, 10))}</a></div>`).join('')}`).join('')}</section>
     <section class="panel">
       <h2>Flowchart ${escape(entry.label)}</h2><p>${escape(entry.what)}</p>
-      <p><a href="/runs?version=${encodeURIComponent(entry.id)}">Runs (${runs.filter(r => r.version === entry.id).length})</a> ·
+      <p><a href="/runs?version=${encodeURIComponent(entry.id)}">Runs (${runs[entry.id] || 0})</a> ·
       <a href="/marked?version=${encodeURIComponent(entry.id)}">Marked books (${counts[entry.id] || 0})</a></p>
       ${entry.changes.length ? `<h3>Changes</h3><ul>${entry.changes.map(c => `<li><button type="button" data-jump="${escape(c.step)}">${escape(c.text)}</button></li>`).join('')}</ul>` : ''}
       ${renderFlowchart(await drawing(entry.id, versions), {changes: entry.changes})}
@@ -68,10 +70,10 @@ async function marked(versions) {
       <h2>${escape(book.title || 'Unreadable spine')}</h2><p>${escape(book.author)}</p>
       ${markEditor(book.run_id, book.spine_scan, book.mark || {}, book.starred)}
       <div class="pair">
-        <section><h3>As it ran · ${versionLink(book.version, versions)}</h3><p>${decision(book.outcome, book.value)} ${escape(agreement(book.mark?.should_pull, book.outcome))}</p>
+        <section><h3>As it ran · ${versionLink(book.version, versions)}</h3><p>${decision(book.outcome, book.value)} <span data-agreement="as-ran">${escape(agreement(book.mark?.should_pull, book.outcome))}</span></p>
         <a href="${runURL(book.run_id, book.spine_scan)}">Open spine scan</a>
         ${renderFlowchart(chart, {path: paths?.spine_scans?.[book.spine_scan], answers: paths?.answers?.[book.spine_scan], workedOut: paths?.worked_out, omitted: paths?.omitted})}</section>
-        <section><h3>Now</h3><p>${decision(book.now?.outcome || book.now?.gap, book.now?.value)} ${escape(agreement(book.mark?.should_pull, book.now?.outcome))}</p>
+        <section><h3>Now</h3><p>${decision(book.now?.outcome || book.now?.gap, book.now?.value)} <span data-agreement="now">${escape(agreement(book.mark?.should_pull, book.now?.outcome))}</span></p>
         ${book.now?.version ? `<p>${escape(book.now.basis)} · ${versionLink(book.now.version, versions)}</p>` : ''}
         ${nowNotes.length ? `<p>Not tested: ${nowNotes.map(change => escape(change.text)).join(', ')}</p>` : ''}
         ${book.now?.version ? renderFlowchart(await drawing(book.now.version, versions), {path: book.now.path, answers: book.now.answers, workedOut: book.now.worked_out, omitted: book.now.omitted}) : ''}</section>
@@ -93,12 +95,31 @@ async function marked(versions) {
       <small>Now · ${decision(book.now?.outcome || book.now?.gap, book.now?.value)}</small></div>`).join('') || '<p>No books match the filters.</p>'}</section>${detail}</div>`;
   wireFeedback(view, (path, saved) => {
     if (!selectedBook) return;
+    const row = view.querySelector(`[data-book="${CSS.escape(selectedBook.book)}"][data-capture="${CSS.escape(selectedBook.capture)}"]`);
     if (path === '/marks') selectedBook.mark = saved.book ? saved : null;
     else selectedBook.starred = saved.starred;
-    const row = view.querySelector(`[data-book="${CSS.escape(selectedBook.book)}"][data-capture="${CSS.escape(selectedBook.capture)}"]`);
+    view.querySelector('[data-agreement="as-ran"]').textContent =
+      agreement(selectedBook.mark?.should_pull, selectedBook.outcome);
+    view.querySelector('[data-agreement="now"]').textContent =
+      agreement(selectedBook.mark?.should_pull, selectedBook.now?.outcome);
+    if (saved.book !== selectedBook.book) {
+      const selection = new URLSearchParams(location.search);
+      if (saved.book) {
+        selectedBook.book = saved.book;
+        selection.set('book', saved.book);
+        if (row) {
+          row.dataset.book = saved.book;
+          row.querySelector('a').href = bookURL(selectedBook);
+        }
+      } else {
+        selection.delete('book');
+        selection.delete('capture');
+      }
+      history.replaceState(null, '', '/marked' + (selection.size ? '?' + selection : ''));
+    }
     if (row) row.hidden = filter === 'starred' ? !selectedBook.starred : !selectedBook.mark?.note &&
       selectedBook.mark?.should_pull == null || filter === 'disagree' &&
-      (selectedBook.mark?.should_pull == null || selectedBook.mark.should_pull === pulled(selectedBook.now?.outcome));
+      agreement(selectedBook.mark?.should_pull, selectedBook.now?.outcome) !== 'Disagrees with mark';
   });
   wireFlowchart(view);
 }

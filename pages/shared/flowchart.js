@@ -46,7 +46,20 @@ export function renderFlowchart(chart, {path = [], answers = {}, counts = {}, ch
     </div>`;
   }).join('');
   const final = outcomes.map(out => `<span class="edge ${ids.at(-1) === out ? 'active' : ''}" data-step="${out}">${out}${counts.outcomes?.[out] == null ? '' : ` · ${counts.outcomes[out]}`}</span>`).join('');
+  const visits = new Map();
+  const sequence = ids.map((id, index) => {
+    const visit = visits.get(id) || 0;
+    visits.set(id, visit + 1);
+    const known = answers?.[id];
+    const answer = Array.isArray(known) ? known[visit] : known;
+    const edges = nodes.get(id)?.next;
+    const alternatives = edges && typeof edges !== 'string'
+      ? Object.keys(edges).filter(key => targetForRun(edges[key]) === ids[index + 1]) : [];
+    const taken = answer || (alternatives.length === 1 ? alternatives[0] : null);
+    return `<li>${escape(name(id))}${taken ? ` · ${escape(taken)}` : ''}</li>`;
+  }).join('');
   return `${workedOut ? '<p class="muted">Worked out from saved results.</p>' : ''}
+    ${ids.length ? `<details class="chart-path"><summary>Path taken</summary><ol>${sequence}</ol></details>` : ''}
     <div class="chart-scroll" tabindex="0" role="region" aria-label="Flowchart">
       <div class="chart">${drawing}<div class="outcomes">${final}</div></div>
     </div>`;

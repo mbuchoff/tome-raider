@@ -6,7 +6,8 @@
 # account's connection string, where captures, runs and marks are kept) and ../shelfscan.md (app name, passcode and
 # session secret). Each run records its flowchart version. App settings are passed through a private file.
 #
-# usage: AZURE_CONFIG_DIR=<an isolated az profile folder> ./deploy.sh [--settings-only]
+# usage: AZURE_CONFIG_DIR=<an isolated az profile folder> ./deploy.sh [--settings-only | --rollback INVENTORY]
+#   --rollback        package the pinned legacy build using the current private rollback inventory
 #   --settings-only   update the app settings (for example after rotating an Anthropic key) without redeploying code
 set -euo pipefail
 
@@ -19,11 +20,19 @@ export AZURE_CONFIG_DIR
 
 cd "$HERE"
 PYTHON=${SHELFSCAN_PYTHON:-python3}
+mode="${1:-}"
+case "$mode" in
+  "") [ "$#" -eq 0 ] || exit 2 ;;
+  --settings-only) [ "$#" -eq 1 ] || exit 2 ;;
+  --rollback) [ "$#" -eq 2 ] && [ -f "$2" ] || exit 2 ;;
+  *) echo "Usage: $0 [--settings-only | --rollback INVENTORY]" >&2; exit 2 ;;
+esac
+: "${AZURE_STORAGE_CONNECTION_STRING:?use the same paired connection used during cutover}"
 if [ -n "$(git status --porcelain)" ]; then
   echo "Commit your changes before deploying." >&2
   exit 1
 fi
-if [ "${1:-}" != "--settings-only" ]; then
+if [ -z "$mode" ]; then
   git fetch origin main
   MAIN=$(git rev-parse FETCH_HEAD)
   "$PYTHON" -m tests.versions_check --main "$MAIN"
@@ -57,15 +66,15 @@ if not storage: sys.exit('azure-storage.md has no AZURE_STORAGE_CONNECTION_STRIN
 s.update(AZURE_STORAGE_CONNECTION_STRING=storage.group(1), SHELFSCAN_CONTAINER=os.environ.get('SHELFSCAN_CONTAINER') or 'shelfscan')
 json.dump([{'name': k, 'value': v, 'slotSetting': False} for k, v in s.items()], open(sys.argv[2], 'w'))
 EOF
-if [ "${1:-}" != "--settings-only" ]; then
+if [ "$mode" = "--rollback" ]; then
+  "$PYTHON" -m tools.release_check "$TMP/settings.json" --rollback "$2"
+else
+  "$PYTHON" -m tools.release_check "$TMP/settings.json"
+fi
+
+STARTUP=app:app
+if [ -z "$mode" ]; then
   export SHELFSCAN_HOME="$TMP"
-  AZURE_STORAGE_CONNECTION_STRING=$("$PYTHON" - "$TMP/settings.json" <<'EOF'
-import json, sys
-print(next(row['value'] for row in json.load(open(sys.argv[1])) if row['name'] == 'AZURE_STORAGE_CONNECTION_STRING'))
-EOF
-)
-  export AZURE_STORAGE_CONNECTION_STRING
-  export SHELFSCAN_CONTAINER="${SHELFSCAN_CONTAINER:-shelfscan}"
   active=$("$PYTHON" - <<'EOF'
 from shelfscan import repo
 from shelfscan.store import open_store
@@ -79,38 +88,60 @@ EOF
     case "$answer" in y|Y|yes|YES) ;; *) exit 1 ;; esac
   fi
   "$PYTHON" -m tools.replay --prepare "$TMP/replay.json" --by deploy.sh --azure
-  git archive --format=zip -o "$TMP/app.zip" HEAD app.py requirements.txt shelfscan templates pages data tools
+fi
+
+if [ "$mode" != "--settings-only" ]; then
   REVISION=$(git rev-parse HEAD)
-  "$PYTHON" - "$TMP/app.zip" "$REVISION" <<'EOF'
+  if [ "$mode" = "--rollback" ]; then
+    REVISION=$("$PYTHON" -c 'from shelfscan.version import ROLLBACK_REVISION; print(ROLLBACK_REVISION)')
+    STARTUP=legacy_release:app
+  fi
+  git archive --format=zip -o "$TMP/app.zip" "$REVISION" app.py requirements.txt shelfscan templates pages data tools
+  "$PYTHON" - "$TMP/app.zip" "$REVISION" "$mode" <<'EOF'
 import json, sys, zipfile
 with zipfile.ZipFile(sys.argv[1], 'a', zipfile.ZIP_DEFLATED) as archive:
     archive.writestr('version.json', json.dumps({'sha': sys.argv[2]}))
+    if sys.argv[3] == '--rollback':
+        archive.writestr('legacy_release.py', """from app import app
+from flask import request
+from shelfscan import version
+
+@app.after_request
+def revision_header(response):
+    if request.path == '/healthz':
+        response.headers['X-Shelfscan-Commit'] = version.baseline()['sha']
+    return response
+""")
 EOF
-  "$PYTHON" -m tools.replay --publish "$TMP/replay.json" --by deploy.sh --azure
+  if [ -z "$mode" ]; then
+    "$PYTHON" -m tools.replay --publish "$TMP/replay.json" --by deploy.sh --azure
+  fi
 fi
 
 az webapp config appsettings set -g "$RG" -n "$APP" --settings "@$TMP/settings.json" -o none
-if [ "${1:-}" = "--settings-only" ]; then
+if [ "$mode" = "--settings-only" ]; then
   az webapp restart -g "$RG" -n "$APP" -o none
 else
   az webapp config set -g "$RG" -n "$APP" -o none \
-    --startup-file "gunicorn --bind=0.0.0.0 --workers 1 --threads 8 --timeout 120 app:app"
+    --startup-file "gunicorn --bind=0.0.0.0 --workers 1 --threads 8 --timeout 120 $STARTUP"
   az webapp deploy -g "$RG" -n "$APP" --src-path "$TMP/app.zip" --type zip --timeout 900000 -o none
 fi
 
 URL="https://$APP.azurewebsites.net"
 health="$URL/healthz"
-if [ "${1:-}" != "--settings-only" ]; then health="$health?version=$REVISION"; fi
-for i in $(seq 1 40); do
-  code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 60 "$health" || true)
-  if [ "$code" = 200 ]; then
-    if [ "${1:-}" != "--settings-only" ] && [ -n "${SHELFSCAN_CANDIDATE:-}" ]; then
+if [ "$mode" != "--settings-only" ]; then health="$health?version=$REVISION"; fi
+for i in $(seq 1 "${SHELFSCAN_READY_ATTEMPTS:-40}"); do
+  : > "$TMP/health.headers"
+  code=$(curl -s -D "$TMP/health.headers" -o /dev/null -w '%{http_code}' --max-time 60 "$health" || true)
+  served=$(awk 'tolower($1) == "x-shelfscan-commit:" {sub(/$/, "", $2); print $2}' "$TMP/health.headers")
+  if [ "$code" = 200 ] && { [ "$mode" = "--settings-only" ] || [ "$served" = "$REVISION" ]; }; then
+    if [ -z "$mode" ] && [ -n "${SHELFSCAN_CANDIDATE:-}" ]; then
       "$PYTHON" -m tools.promote_candidate --candidate "$SHELFSCAN_CANDIDATE"
     fi
     echo "up: $URL"
     exit 0
   fi
-  sleep 15
+  if [ "$i" -lt "${SHELFSCAN_READY_ATTEMPTS:-40}" ]; then sleep 15; fi
 done
-echo "not answering yet at $URL/healthz; check the log stream in the Azure portal" >&2
+echo "not answering from the expected build at $URL/healthz; check the log stream in the Azure portal" >&2
 exit 1

@@ -35,6 +35,14 @@ class FlowchartTests(unittest.TestCase):
         self.assertEqual(paths['answers']['1-1']['binding'], 'hardcover')
         self.assertEqual(paths['spine_scans']['1-1'][-1], 'pull')
 
+    def test_path_shows_the_note_step_when_capture_settings_name_the_publisher(self):
+        chart = flowchart.read('binding-closeup')
+        for origin, expected in (("the scan's note", True), ('the shelf setting', False)):
+            with self.subTest(origin=origin):
+                scan = {'outcome': 'pull', 'reading': {'publisher_hint': {'publisher': 'Example Press', 'from': origin}}}
+                path, _ = flowchart.trace(scan, chart)
+                self.assertEqual('note' in path, expected)
+
     def test_early_version_four_and_opus_source(self):
         photos = [{'file': 'upload1.jpg'}]
         book = {'source': 'second read, close-up', 'first_photos': {'compared': []}}

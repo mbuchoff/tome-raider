@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from shelfscan import books, flowchart, pipeline, refsets, repo, reread, version
 from shelfscan.refdata import DATA
-from shelfscan.store import LocalStore
+from shelfscan.store import Conflict, LocalStore
 
 
 class RereadTests(unittest.TestCase):
@@ -52,8 +52,15 @@ class RereadTests(unittest.TestCase):
 
             ledger.write_text(json.dumps({'at': time.time(), 'cost': 9.90}) + '\n')
             partition = 'rerun:' + version.current()['id']
+            selected = reread.status(store, partition, home, 10, 2)['quote']
+            ledger.write_text(json.dumps({'at': time.time(), 'cost': 9.80}) + '\n')
+            with self.assertRaisesRegex(Conflict, 'quotation changed'):
+                reread.start(store, partition, home, 10, 2, quote=selected)
+            self.assertFalse(reread.partitions(store))
+            ledger.write_text(json.dumps({'at': time.time(), 'cost': 9.90}) + '\n')
             with patch.object(pipeline, 'run_stored', side_effect=charged) as read:
-                self.assertTrue(reread.start(store, partition, home, 10, 2))
+                self.assertTrue(reread.start(store, partition, home, 10, 2,
+                                             quote=reread.status(store, partition, home, 10, 2)['quote']))
                 reread.work(store, partition, home, 10, 2, None, home / 'work')
                 state = reread.status(store, partition, home, 10, 2)
                 self.assertEqual((state['state'], state['done'], read.call_count), ('paused: limit', 1, 1))
@@ -61,7 +68,8 @@ class RereadTests(unittest.TestCase):
                 pending = next(row['capture'] for row in reread.rows(store, partition).values() if row['state'] != 'done')
                 run = repo.start_run(store, pending, 2)
                 finish(store, pending, run['id'])
-                self.assertTrue(reread.start(store, partition, home, 10, 2))
+                self.assertTrue(reread.start(store, partition, home, 10, 2,
+                                             quote=reread.status(store, partition, home, 10, 2)['quote']))
                 reread.work(store, partition, home, 10, 2, None, home / 'work')
                 state = reread.status(store, partition, home, 10, 2)
                 self.assertEqual((state['state'], state['done'], read.call_count), ('done', 2, 1))

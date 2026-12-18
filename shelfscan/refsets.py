@@ -50,7 +50,6 @@ def fetch(store, row, cache, data_dir, *, check_store=False):
 def write(store, key, files, cache, *, data_dir):
     """Register files already uploaded to this store. Retrying the same set is safe."""
     from .refdata import Reference
-    from .tables import encode
 
     names = [name for name, _ in files]
     if not 2 <= len(names) <= 100 or len(names) != len(set(names)) or sum(kind == 'catalogue' for _, kind in files) != 1:
@@ -77,11 +76,18 @@ def write(store, key, files, cache, *, data_dir):
         sales = [sale for sale in ref.prices if sale['file'] == row['name']]
         dates = [sale['date'] for sale in sales if sale['date']]
         row.update(rows=len(sales), first_sale=min(dates, default=None), last_sale=max(dates, default=None))
-    expected = {row['name']: encode({k: v for k, v in row.items() if k != 'name'}) for row in rows}
-    try:
-        store.tables.create_partition('refsets', key, expected)
-    except Conflict:
-        existing = {name: fields for _, name, fields in store.tables.rows('refsets', key)}
-        if existing != expected:
-            raise Conflict(f'reference set {key} already has different files')
+    register(store, key, rows)
     return rows
+
+
+def register(store, key, rows):
+    from .tables import encode
+
+    expected = {row['name']: encode({k: v for k, v in row.items() if k != 'name'}) for row in rows}
+    with store.mutate(scope=f'reference:{key}', maintenance=True) as guard:
+        existing = {name: fields for _, name, fields in store.tables.rows('refsets', key)}
+        if existing and existing != expected:
+            raise Conflict(f'reference set {key} already has different files')
+        if not existing:
+            guard()
+            store.tables.create_partition('refsets', key, expected)

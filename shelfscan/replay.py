@@ -112,8 +112,11 @@ def build(store, entry, *, verify_own=False):
         if run['status'] in ('queued', 'running', 'paused', 'deferred'):
             continue
         own = run['version'] == entry['id']
-        if run['capture_id'] not in marked and not (own and verify_own):
+        if run['capture_id'] not in marked and not own:
             continue
+        if run['status'] == 'done' and (not store.exists(repo.results_key(run['capture_id'], run['id']))
+                                        or not store.exists(repo.paths_key(run['capture_id'], run['id']))):
+            raise ValueError(f"Finished Run {run['id']} is missing saved results or paths")
         if own:
             checked['runs'] += 1
         for scan, row in replay_run(store, run, entry, ref, chart):

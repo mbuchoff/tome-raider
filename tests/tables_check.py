@@ -1,13 +1,14 @@
 """Exercise run and Book storage against local or Azurite fixtures."""
 from concurrent.futures import ThreadPoolExecutor
 import os
+import secrets
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from shelfscan import books, flowchart, repo, version
-from shelfscan.store import LocalStore
+from shelfscan import books, flowchart, refsets, repo, version
+from shelfscan.store import Conflict, LocalStore
 from tests import emulator
 
 
@@ -42,6 +43,50 @@ class TableChecks(unittest.TestCase):
             (_, book), = books.feedback(store, cid)
             self.assertEqual(books.update(store, run, '1-1', mark_fields={'note': 'Inspect the jacket'})['book'], book)
             self.assertEqual(len(list(store.tables.rows('marks', 'mark'))), 1)
+
+    def test_retrying_a_failed_feedback_save_keeps_the_book_star_on_the_new_spine_scan(self):
+        with tempfile.TemporaryDirectory(dir=Path('var').resolve()) as root:
+            store = LocalStore(Path(root, 'store'))
+            cap = repo.create_capture(store, [('sample.jpg', b'image')], {'category': 'rare'})
+            cid = cap['id']
+            scan = {'title': 'Fiction', 'shelf': 1, 'x0': 10, 'x1': 25, 'y0': 10, 'y1': 90}
+
+            def finished(readings):
+                run = repo.start_run(store, cid, 2)
+                store.put_json(repo.results_key(cid, run['id']), {'photos': [{'file': 'upload1.jpg', 'readings': readings}]})
+                run.update(status='done', finished=repo.now_iso())
+                repo.save_run(store, run)
+                return run
+
+            earlier = finished([scan])
+            later = finished([dict(scan, title='Other', x0=40, x1=60), scan])
+            book = books.update(store, earlier, '1-1', mark_fields={'should_pull': True, 'note': 'Check jacket'},
+                                starred=True)['book']
+            put = store.tables.put
+
+            def fail_anchor(table, partition, key, row, **options):
+                if table == 'books' and row['run_id'] == later['id']:
+                    raise OSError('anchor storage unavailable')
+                put(table, partition, key, row, **options)
+
+            with patch.object(store.tables, 'put', side_effect=fail_anchor), self.assertRaises(OSError):
+                books.update(store, later, '1-2', mark_fields={'should_pull': False})
+            saved = books.update(store, later, '1-2', mark_fields={'should_pull': False})
+            self.assertEqual((saved['book'], saved['should_pull'], saved['note'], saved['starred']),
+                             (book, False, 'Check jacket', True))
+            self.assertEqual(store.tables.get('books', cid, book)['spine_scan'], '1-2')
+
+    @unittest.skipUnless(os.getenv('SHELFSCAN_TEST_AZURITE') == '1', 'requires Azurite')
+    def test_second_registration_with_different_files_keeps_the_first_reference_set(self):
+        storage = emulator.store()
+        key = 'fixture-' + secrets.token_hex(5)
+        rows = [[dict(name=f'{prefix}-sales.csv', order=0, kind='sales', sha256='sample'),
+                 dict(name=f'{prefix}-catalogue.json', order=1, kind='catalogue', sha256='sample')]
+                for prefix in ('east', 'west')]
+        with ThreadPoolExecutor(2) as workers:
+            attempts = [workers.submit(refsets.register, emulator.store(), key, files) for files in rows]
+        self.assertEqual(sum(isinstance(attempt.exception(), Conflict) for attempt in attempts), 1)
+        self.assertIn(refsets.read(storage, key), rows)
 
     def test_answer_note_and_star_share_a_book_across_runs(self):
         with tempfile.TemporaryDirectory(dir=Path('var').resolve()) as root:

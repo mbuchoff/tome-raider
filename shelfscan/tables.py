@@ -88,7 +88,7 @@ class LocalTables:
         for key in keys:
             self.delete(name, partition, key)
 
-    def rows(self, name, partition=None, *, prefix=None, row_key=None, field=None):
+    def rows(self, name, partition=None, *, prefix=None, row_key=None, field=None, partition_prefix=None):
         _keys(name, partition, row_key)
         if prefix is not None:
             _component(prefix)
@@ -96,7 +96,8 @@ class LocalTables:
         for key in self.files.list(base):
             _, part, file = key.split('/')
             row = file.removesuffix('.json')
-            if (prefix is None or row.startswith(prefix)) and (row_key is None or row == row_key):
+            if (prefix is None or row.startswith(prefix)) and (row_key is None or row == row_key) and (
+                    partition_prefix is None or part.startswith(partition_prefix)):
                 try:
                     values = self.files.get_json(key)[0]
                     if field is None or values.get(field[0]) == field[1]:
@@ -237,7 +238,7 @@ class AzureTables:
                 for key in batch:
                     self.delete(name, partition, key)
 
-    def rows(self, name, partition=None, *, prefix=None, row_key=None, field=None):
+    def rows(self, name, partition=None, *, prefix=None, row_key=None, field=None, partition_prefix=None):
         _keys(name, partition, row_key)
         if prefix is not None:
             _component(prefix)
@@ -252,6 +253,10 @@ class AzureTables:
         if field is not None:
             filters.append(f'{field[0]} eq @value')
             params['value'] = field[1]
+        if partition_prefix:
+            _component(partition_prefix)
+            filters.append('PartitionKey ge @pLow and PartitionKey lt @pHigh')
+            params.update(pLow=partition_prefix, pHigh=partition_prefix[:-1] + chr(ord(partition_prefix[-1]) + 1))
         if prefix:
             filters.append('RowKey ge @low and RowKey lt @high')
             params.update(low=prefix, high=prefix[:-1] + chr(ord(prefix[-1]) + 1))

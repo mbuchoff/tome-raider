@@ -23,7 +23,7 @@ def _observed(store, run, scan):
     return dict(run_id=run['id'], spine_scan=scan['id'], outcome=scan['outcome'], value=scan['value'],
                 why=scan['reason'], path=paths.get('spine_scans', {}).get(scan['id'], []),
                 answers=paths.get('answers', {}).get(scan['id']), worked_out=paths.get('worked_out', False), omitted=paths.get('omitted', []),
-                version=run['version'], title=scan['title'], basis='As it ran')
+                version=run['version'], title=scan['title'], basis='As it ran', observed_at=run['created'])
 
 
 class Scope:
@@ -52,6 +52,19 @@ class Scope:
             self.source[cid] = source
             for run in self.by_capture[cid]:
                 self.placements[run['id']] = books.placed(store, run, records, source)
+
+    def placed_book(self, cid, book, *, exclude=(), covered=None, has_spine=None):
+        for run in self.by_capture[cid]:
+            rid = run['id']
+            if rid in exclude or (covered is not None and rid not in covered):
+                continue
+            mapped, ambiguous = self.placements[rid]
+            if book in ambiguous:
+                return None, None, 'ambiguous'
+            sid = mapped.get(book)
+            if sid and (has_spine is None or has_spine(rid, sid)):
+                return run, self.scans(run)[sid], None
+        return None, None, 'missing'
 
     def scans(self, run):
         if run['id'] not in self._scans:
@@ -154,7 +167,10 @@ class Side:
             return None
         run_id = row.get('new_run', rid)
         spine_scan = row.get('new_spine') if self.is_rerun else sid
-        return dict(row, run_id=run_id if run_id in self.scope.by_run and spine_scan and not _gap(row) else None,
+        ordinary = self.scope.by_run.get(run_id, {})
+        source = self.scope.by_run.get(rid, {})
+        return dict(row, observed_at=ordinary.get('created') or row.get('observed_at') or source.get('created'),
+                    source_at=source.get('created'), run_id=run_id if run_id in self.scope.by_run and spine_scan and not _gap(row) else None,
                     spine_scan=spine_scan, source_run=rid, version=self.metadata.get('version') or self.side,
                     drawing=self.metadata.get('drawing'), flowchart=self.metadata.get('flowchart'),
                     basis='Reread' if self.is_rerun else 'Saved spine scan',
@@ -177,19 +193,14 @@ class Side:
             if row:
                 return row, _gap(row)
             return dict(outcome='not found', new_run=new_run, run_id=None), 'missing'
-        for run in self.scope.by_capture[cid]:
-            rid = run['id']
-            mapped, ambiguous = self.scope.placements[rid]
-            if book in ambiguous and (self.side == AS_RAN or rid in self.covered_runs):
-                return None, 'ambiguous'
-            sid = mapped.get(book)
-            if not sid:
-                continue
-            outcome = self.outcome(run, self.scope.scans(run)[sid])
+        covered = None if self.side == AS_RAN else self.covered_runs
+        has_spine = None if covered is None else lambda rid, sid: f'{rid}_{sid}' in self.data
+        run, scan, gap = self.scope.placed_book(cid, book, covered=covered, has_spine=has_spine)
+        if run:
+            outcome = self.outcome(run, scan)
             if outcome:
-                gap = _gap(outcome)
-                return outcome, gap
-        return None, 'awaiting' if self.side != AS_RAN else 'missing'
+                return outcome, _gap(outcome)
+        return None, 'ambiguous' if gap == 'ambiguous' else ('awaiting' if self.side != AS_RAN else 'missing')
 
 
 def _gap(row):

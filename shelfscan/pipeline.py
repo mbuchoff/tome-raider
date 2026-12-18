@@ -7,6 +7,7 @@ from functools import partial
 from . import anthologies, catalogs, edition_check, flowchart, images, notes, reader, repo, rules, scan_note, version
 from .claude import Budget, CapReached, Claude
 from .reference import open_reference
+from .store import NotFound
 
 UNREADABLE_COLOR = '#ffb000'
 
@@ -257,7 +258,12 @@ def run_stored(store, cid, rid, claude, work_root, *, archive_store=None):
             write()
             repo.save_run(store, run_)
 
-    effective = version.inputs(store, entry, verify_bytes=True)
+    try:
+        effective = version.inputs(store, entry, verify_bytes=True)
+    except (NotFound, ValueError) as exc:
+        run_.update(status='blocked', progress='', error=str(exc))
+        save_run()
+        return run_
     run_.update(version=entry['id'], inputs=effective, commit=(version.baseline() or {}).get('sha'))
     save_run()
     last = 0.0

@@ -109,7 +109,8 @@ def candidate_promotion(page, store, home):
     mac.mkdir()
     with patch.object(reader, 'read_photo', read_shelf), patch.object(claude.Claude, 'ask', refuse_provider):
         client = claude.Claude(str(mac / 'cache'), ledger=str(mac / 'spend.jsonl'))
-        assert reread.start(store, partition, mac, 10, 2, branch=branch)
+        assert reread.start(store, partition, mac, 10, 2, branch=branch,
+                            quote=reread.status(store, partition, mac, 10, 2)['quote'])
         reread.work(store, partition, mac, 10, 2, client, mac / 'work')
     record = replay.about(store, partition)
     key, job = next(iter(reread.rows(store, partition).items()))
@@ -170,6 +171,18 @@ def replay_publication(page, store):
 
     replay.publish(store, entry, rows('First generation'), branch=branch)
     expect_generation('First generation')
+    after = page.get_by_role('combobox', name='After')
+    after.focus()
+    page.evaluate('window.compareWasAlreadyOpen = true')
+    after.select_option('asran')
+    expect(page.get_by_role('status')).to_contain_text('Comparison updated')
+    expect(after).to_be_focused()
+    assert page.evaluate('window.compareWasAlreadyOpen')
+    expect(page.get_by_role('heading', name='Glass Meridian')).to_be_visible()
+    after.select_option(partition)
+    expect(page.get_by_text('First generation', exact=True)).to_be_visible()
+    expect(after).to_be_focused()
+
     writer = store.tables.write_batch
 
     def interrupt(name, key, values):

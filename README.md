@@ -103,8 +103,8 @@ store and a separate output directory.
 - Use `python -m tests.versions_check` to verify the rule fingerprint. The check prints the new fingerprint for a
   version entry when the rules change. A comment-only tidy-up can update the newest entry’s fingerprint.
 - Run `python -m tools.replay --candidate BRANCH` from the candidate's checkout to publish a free comparison.
-  For a paid candidate, `python -m tools.replay --paid BRANCH` prints the estimate first. Adding `--confirm-paid`
-  starts or resumes work using the Mac's separate daily ledger.
+  For a paid candidate, `python -m tools.replay --paid BRANCH` prints the estimate first. Add `--confirm-paid --quote QUOTE` using the returned quotation to start the priced work. Resume a saved job with
+  `--confirm-paid` and its original limits. The Mac uses its separate daily ledger.
 - `deploy.sh` expects the resources to exist. It checks committed code, verifies a free replay against the pinned
   reference set, and publishes the replay before sending the archive. It promotes compatible Mac rereads only after
   the code deploy succeeds. The existing isolated Azure profile and private app settings files are required.
@@ -132,15 +132,13 @@ generations against that copy. After an interrupted activation, repeat the repla
 Repeat the final copy first if legacy writers resumed.
 
 For rollback, stop table writers and drain their active work. Save an inventory outside the checkout before starting
-the legacy build. The pinned commit below is the public-history equivalent of the legacy build before the table switch.
+the legacy build. The rollback launcher packages the pinned legacy revision `7ed136200708c814609c15ec70cfdf6d3b784bbf`.
 
 ```sh
 inventory=/private/path/to/inventory.json
-legacy_checkout=../tome-raider-rollback
 python -m tools.copy_tables --azure --snapshot "$inventory"
-git worktree add --detach "$legacy_checkout" 7ed136200708c814609c15ec70cfdf6d3b784bbf
 # From this shell, AZURE_CONFIG_DIR points to the approved isolated Azure profile.
-(cd "$legacy_checkout" && WALKTHROUGH_DATA=skip ./deploy.sh)
+./deploy.sh --rollback "$inventory"
 ```
 
 When returning to the table app, stop and drain the legacy writers again. Run these commands from the table checkout

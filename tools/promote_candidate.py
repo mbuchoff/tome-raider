@@ -1,5 +1,6 @@
 """Publish the selected candidate's compatible rereads after a successful release."""
 import argparse
+import hashlib
 
 from shelfscan import compare, repo, replay, reread, version
 from shelfscan.store import Conflict, NotFound
@@ -27,7 +28,9 @@ def _promote(store, paid, free, publisher):
         if partition == free and metadata.get('inputs') != inputs:
             continue
         if partition == paid and metadata.get('inputs') == inputs:
-            _promote_reads(store, partition, entry, metadata)
+            if not _promote_reads(store, partition, entry, metadata):
+                continue
+            _retire_superseded(store, partition, publisher)
         prefixes, artifacts = (f"{raw['made']}_",), []
         if partition == paid:
             jobs = reread.rows(store, partition, metadata)
@@ -44,34 +47,83 @@ def _promote(store, paid, free, publisher):
         replay._clean_retired(store, partition, publisher)
 
 
+def _paid_cleanup(store, partition, metadata):
+    jobs = reread.rows(store, partition, metadata)
+    prefixes = tuple(f'job_{generation}_' for generation in metadata['generations'])
+    prefixes += tuple(f"result_{group['result']}_" for group in jobs.values() if group.get('result'))
+    artifacts = [reread._candidate_prefix(partition, group, group['new_run']) + '/'
+                 for group in jobs.values() if group.get('new_run')]
+    replay.schedule_cleanup(store, partition, metadata['made'], prefixes,
+                            drawing=metadata.get('drawing'), artifacts=artifacts)
+
+
+def _retire_superseded(store, partition, publisher):
+    _, active_etag = replay.publication(store, partition)
+    for _, key, _ in list(store.tables.rows('compare', partition, prefix='previous_')):
+        metadata = reread._get(store, partition, key)
+        with store.mutate() as write:
+            if replay.publication(store, partition)[1] != active_etag:
+                raise Conflict('Selected candidate changed before its retired revisions were recorded')
+            write()
+            _paid_cleanup(store, partition, metadata)
+            store.tables.delete('compare', partition, key)
+    replay._clean_retired(store, partition, publisher)
+
+
 def _promote_reads(store, partition, entry, metadata):
     groups = reread.rows(store, partition, metadata)
     reserved = {group['new_run'] for group in groups.values() if group.get('new_run')}
     current = reread.targets(compare.Scope(store), exclude=reserved)
+    complete = True
     for key, group in groups.items():
         if group['state'] != 'done' or group.get('promoted'):
             continue
         target = current.get(group['target'])
-        if not target or any(target.get(field) != group.get(field) for field in ('source_runs', 'settings', 'photos')):
+        if not target or any(target.get(field) != group.get(field) for field in ('source_runs', 'settings', 'photos', 'sources')):
             continue
         cid, rid = group['capture'], group['new_run']
         prefix = reread._candidate_prefix(partition, group, rid)
+        receipt = group['run'].get('artifacts') or {}
         try:
-            run = repo.load_run(store, cid, rid)
-        except NotFound:
-            run = None
-        if run is None:
-            dest = f'captures/{cid}/runs/{rid}'
-            for name in store.list(prefix + '/'):
-                if name == f'{prefix}/completion.json':
-                    continue
-                store.put_bytes(dest + name[len(prefix):], store.get_bytes(name))
+            result = store.get_json(f'{prefix}/results.json')[0]
+            paths = store.get_json(f'{prefix}/paths.json')[0]
+            required = {'results.json', 'paths.json'}
+            for photo in result['photos']:
+                if photo.get('annotated'):
+                    required.add(f"files/{photo['annotated']}")
+                for row in (photo.get('pulls') or []) + (photo.get('leads') or []):
+                    for copy in (row, *(row.get('copies') or [])):
+                        if copy.get('thumb'):
+                            required.add(f"files/{copy['thumb']}")
+            if not required <= receipt.keys() or 'spine_scans' not in paths:
+                complete = False
+                continue
+            for name, expected in receipt.items():
+                data = store.get_bytes(f'{prefix}/{name}')
+                if hashlib.sha256(data).hexdigest() != expected:
+                    raise Conflict('A candidate Run artifact has changed')
+                store.put_bytes(f'captures/{cid}/runs/{rid}/{name}', data)
+        except (Conflict, NotFound, ValueError, KeyError):
+            complete = False
+            continue
+        with store.mutate() as write:
+            fresh = reread.targets(compare.Scope(store), exclude=reserved).get(group['target'])
+            if not fresh or any(fresh.get(field) != group.get(field)
+                                for field in ('source_runs', 'settings', 'photos', 'sources')):
+                continue
             run = dict(group['run'], id=rid, capture_id=cid, version=entry['id'],
                        commit=group['run'].get('commit') or metadata.get('source_commit'), read_on_mac=True)
-            repo.save_run(store, run, create=True)
-        elif not run['read_on_mac'] or run['version'] != entry['id']:
-            continue
-        reread._set(store, partition, key, dict(group, promoted=True))
+            write()
+            try:
+                existing = repo.load_run(store, cid, rid)
+            except NotFound:
+                repo.save_run(store, run, create=True)
+            else:
+                if not existing['read_on_mac'] or existing['version'] != entry['id']:
+                    complete = False
+                    continue
+            reread._set(store, partition, key, dict(group, promoted=True))
+    return complete
 
 
 if __name__ == '__main__':

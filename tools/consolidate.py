@@ -45,6 +45,8 @@ def _plan(store, keep, dup):
         if any(group['state'] != 'done' and group['capture'] in (keep, dup)
                for group in reread.rows(store, partition, about).values()):
             raise ValueError('Finish pending rereads for both Captures before consolidation')
+    books.recover_feedback(store, keep)
+    books.recover_feedback(store, dup)
     kept, gone = books.feedback(store, keep), books.feedback(store, dup)
     runs = {run['id']: run for run in repo.all_runs(store)}
     if any(not repo.readable(run) and run['capture_id'] in (keep, dup) for run in runs.values()):

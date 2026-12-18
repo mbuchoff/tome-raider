@@ -43,10 +43,14 @@ class CutoverChecks(unittest.TestCase):
         mark = {'run_id': rid, 'book': dict(scan, photo=1), 'verdict': 'not', 'at': at}
         store.put_json(repo.marks_key(cid), {'fixture-book': mark})
 
-        def cli(module, *args):
+        def cli(module, *args, expected_failure=None):
             finished = subprocess.run([sys.executable, '-m', module, '--azure', *args],
                                       env=environment, timeout=90, text=True, capture_output=True)
-            self.assertEqual(finished.returncode, 0, finished.stdout + finished.stderr)
+            if expected_failure:
+                self.assertNotEqual(finished.returncode, 0)
+                self.assertIn(expected_failure, finished.stderr)
+            else:
+                self.assertEqual(finished.returncode, 0, finished.stdout + finished.stderr)
 
         def activate():
             cli('tools.replay', '--version', 'binding-closeup', '--verify-own')
@@ -64,12 +68,24 @@ class CutoverChecks(unittest.TestCase):
             cli('tools.copy_tables', '--final-copy')
             activate()
             cli('tools.copy_tables', '--snapshot', saved)
+            cli('tools.copy_tables', '--activate', expected_failure='matching completed final copy')
+            legacy_rid = 'rollback-fixture-run'
+            store.put_json(repo.run_key(cid, legacy_rid), {'created': '2026-12-02T12:00:00+00:00', 'status': 'done',
+                           'baseline': {'sha': version.ROLLBACK_REVISION}})
+            store.put_json(repo.results_key(cid, legacy_rid), store.get_json(repo.results_key(cid, rid))[0])
             store.put_json(repo.marks_key(cid), {'fixture-book': dict(mark, note='Recheck', at='2026-12-02T12:00:00+00:00')})
             cli('tools.copy_tables', '--since', saved, '--final-copy')
             activate()
             self.assertEqual(store.tables.get('marks', 'mark', f'{cid}_fixture-book')['note'], 'Recheck')
+            self.assertEqual(repo.load_run(store, cid, legacy_rid)['version'], version.ROLLBACK_VERSION)
+            restored_paths = store.get_json(repo.paths_key(cid, legacy_rid))[0]['spine_scans']['1-1']
+            self.assertIn('binding?', restored_paths)
             for key in copy_tables.LAUNCH_VERSIONS:
-                self.assertEqual(set(replay.read(store, key)[1]), {f'{rid}_1-1'})
+                self.assertEqual(set(replay.read(store, key)[1]), {f'{rid}_1-1', f'{legacy_rid}_1-1'})
+            another = str(Path(folder, 'next-inventory.json'))
+            cli('tools.copy_tables', '--snapshot', another)
+            cli('tools.copy_tables', '--since', saved, '--final-copy', expected_failure='open rollback interval')
+            cli('tools.copy_tables', '--activate', expected_failure='matching completed final copy')
 
     def test_final_copy_activation_and_rollback_delta(self):
         base = Path('var')
@@ -101,7 +117,8 @@ class CutoverChecks(unittest.TestCase):
 
             # The activation receipt fails before both corresponding generations are present.
             token = 'synthetic-cutover'
-            current.put_json(copy_tables.FINAL_COPY, {'target': current.identity,
+            current.put_json(copy_tables.MIGRATING, {'interval': token})
+            current.put_json(copy_tables.FINAL_COPY, {'target': current.identity, 'interval': token,
                              'inventory': copy_tables.inventory(current), 'token': token})
             effective = {'logic': 'fixture'}
             with patch.object(version, 'inputs', return_value=effective):

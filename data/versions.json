@@ -366,7 +366,7 @@
   },
   {
     "id": "binding-closeup",
-    "replay_evaluator": "sha256:24d5fe97e26408e5b7f7154332ab47ab8c10622cef85c07bbeb18feabf618de5",
+    "replay_evaluator": "sha256:a5af0b1138bf8e9c9aa9ab592694d0f8501b1c792d23b4f9b08c1c762f617743",
     "at": "2026-11-23T12:20:29-08:00",
     "kind": "major",
     "what": "New step: a close-up of the binding for paperbacks whose titles sell as hardcovers",
@@ -397,7 +397,7 @@
         "text": "The Specialty Genres file is always searched, not only when the other files have no sale"
       }
     ],
-    "fingerprint": "sha256:4ffe0cd35680b45bff3088dc71fa13b4681d33c833add7eb8c06b663ce1062f8",
+    "fingerprint": "sha256:3a09bcd44a39d4857055d7ae246b50a5918ebc81d4d2d826e65129d02cdb3203",
     "reference": "2026-11-08-new-first-editions",
     "flowchart": "binding-closeup",
     "history": {

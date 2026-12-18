@@ -35,14 +35,21 @@ class PublicPolicy(unittest.TestCase):
                 'capture': 'fixture', 'run': 'sample', 'version': 'fixture', 'pulls': [], 'leads': []
             }))
             (root / 'local.html').write_text('<h1>Scan report</h1><a href="store/captures/sample/photos/upload1.jpg">Open</a>')
+            comparison = {'marked': [{'capture': 'fixture', 'book': 'fiction', 'title': 'Sample', 'note': 'Inspect',
+                                      'before': {'run_id': 'run1', 'spine_scan': '1-1'}, 'after': None}]}
+            feedback = {'marks': [{'capture': 'fixture', 'book': 'fiction', 'run_id': 'run1',
+                                   'spine_scan': '1-1', 'at': '2026-12-01', 'note': 'Inspect'}], 'stars': []}
+            (root / 'public-view.json').write_text(json.dumps(comparison))
+            (root / 'public-view.js').write_text('window.fixture = ' + json.dumps(feedback))
+            (root / 'view.log').write_text('Run output ' + json.dumps(comparison))
             git('add', '.')
             git('commit', '-qm', 'Add disposable examples')
-            git('rm', 'generated-real.js', 'sheet.xlsx', 'render.js', 'render.html', 'azure.log', 'catalogue.json', 'thumbnail.bin', 'output.log', 'local.html')
+            git('rm', 'generated-real.js', 'sheet.xlsx', 'render.js', 'render.html', 'azure.log', 'catalogue.json', 'thumbnail.bin', 'output.log', 'local.html', 'public-view.json', 'public-view.js', 'view.log')
             git('commit', '-qm', 'Remove the examples')
             original = Path.cwd()
             try:
                 os.chdir(root)
-                expected = ['azure.log', 'catalogue.json', 'generated-real.js', 'local.html', 'output.log', 'render.html', 'render.js', 'sheet.xlsx', 'thumbnail.bin']
+                expected = ['azure.log', 'catalogue.json', 'generated-real.js', 'local.html', 'output.log', 'public-view.js', 'public-view.json', 'render.html', 'render.js', 'sheet.xlsx', 'thumbnail.bin', 'view.log']
                 self.assertEqual(public_check.check(base, 'HEAD'), expected)
                 self.assertEqual(public_check.check(None, 'HEAD'), expected)
             finally:

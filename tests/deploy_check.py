@@ -8,6 +8,10 @@ import tempfile
 import unittest
 import zipfile
 
+from shelfscan.version import ROLLBACK_REVISION
+from tools import release_check
+import json
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -40,10 +44,25 @@ if [ "$1 $2" = "webapp deploy" ]; then
   if [ "${FAIL_STAGE:-}" = azure ]; then exit 1; fi
 fi
 ''')
-            self.executable(commands / 'curl', '#!/bin/bash\nprintf 200\n')
+            self.executable(commands / 'curl', '''#!/bin/bash
+while [ "$1" != -D ]; do shift; done
+headers="$2"
+shift 2
+url="${!#}"
+case "${FAIL_STAGE:-}" in
+  old-health) : > "$headers" ;;
+  wrong-health) printf 'X-Shelfscan-Commit: other-revision\\r\\n' > "$headers" ;;
+  *) printf 'X-Shelfscan-Commit: %s\\r\\n' "${url##*version=}" > "$headers" ;;
+esac
+printf 200
+''')
             self.executable(commands / 'python-check', '''#!/bin/bash
 if [ "$1" = -m ]; then
   case "$2" in
+    tools.release_check)
+      printf 'verify %s\n' "${4:-forward}" >>"$TRACE"
+      if [ "${FAIL_STAGE:-}" = pairing ]; then exit 1; fi
+      exit 0 ;;
     tools.replay)
       printf 'replay %s\n' "$3" >>"$TRACE"
       printf 'container %s\n' "$SHELFSCAN_CONTAINER" >>"$TRACE"
@@ -71,14 +90,16 @@ exec "$CHECK_PYTHON" "$@"
             git('add', '.')
             git('commit', '-qm', 'Published fixture')
             git('remote', 'add', 'origin', str(checkout))
+            git('fetch', str(ROOT), ROLLBACK_REVISION)
             trace = scratch / 'trace'
             env = dict(os.environ, PATH=str(commands) + os.pathsep + os.environ['PATH'],
                        TRACE=str(trace), SAVED_ZIP=str(scratch / 'archive.zip'),
                        AZURE_CONFIG_DIR=str(scratch), SHELFSCAN_PYTHON=str(commands / 'python-check'),
-                       CHECK_PYTHON=sys.executable, SHELFSCAN_CANDIDATE='fixture')
-            def deploy(stage='', container='shelfscan'):
+                       CHECK_PYTHON=sys.executable, SHELFSCAN_CANDIDATE='fixture', SHELFSCAN_READY_ATTEMPTS='1',
+                       AZURE_STORAGE_CONNECTION_STRING='dummy')
+            def deploy(stage='', container='shelfscan', args=()):
                 trace.write_text('')
-                return subprocess.run(['bash', 'deploy.sh'], cwd=checkout, env=dict(env, FAIL_STAGE=stage, SHELFSCAN_CONTAINER=container),
+                return subprocess.run(['bash', 'deploy.sh', *args], cwd=checkout, env=dict(env, FAIL_STAGE=stage, SHELFSCAN_CONTAINER=container),
                                       capture_output=True, text=True, timeout=25)
 
             dirty = checkout / 'dirty.txt'
@@ -95,6 +116,21 @@ exec "$CHECK_PYTHON" "$@"
             self.assertNotIn('az webapp deploy', trace.read_text())
             self.assertNotEqual(deploy('azure').returncode, 0)
             self.assertNotIn('promote', trace.read_text())
+            for stage in ('old-health', 'wrong-health'):
+                self.assertNotEqual(deploy(stage).returncode, 0)
+                self.assertNotIn('promote', trace.read_text())
+            for args in ((), ('--rollback', str(base / 'inventory.json'))):
+                self.write(base / 'inventory.json', '{}')
+                self.assertNotEqual(deploy('pairing', args=args).returncode, 0)
+                self.assertNotIn('az webapp config appsettings', trace.read_text())
+            rollback = deploy(container='stub-blob-container', args=('--rollback', str(base / 'inventory.json')))
+            self.assertEqual(rollback.returncode, 0, rollback.stdout + rollback.stderr)
+            self.assertNotIn('promote', trace.read_text())
+            self.assertNotIn('replay', trace.read_text())
+            with zipfile.ZipFile(scratch / 'archive.zip') as archive:
+                self.assertIn('legacy_release.py', archive.namelist())
+                self.assertEqual(json.loads(archive.read('version.json'))['sha'], ROLLBACK_REVISION)
+
             ignored = checkout / 'pages' / 'example-real.js'
             ignored.write_text('const synthetic = true;\n')
             completed = deploy(container='stub-blob-container')
@@ -106,6 +142,22 @@ exec "$CHECK_PYTHON" "$@"
             self.assertIn('container stub-blob-container', lines)
             self.assertLess(lines.index('replay --publish'), lines.index('az webapp deploy'))
             self.assertLess(lines.index('az webapp deploy'), lines.index('promote'))
+
+    def test_deploy_settings_must_match_the_cutover_account_and_container(self):
+        def connection(account):
+            return f'DefaultEndpointsProtocol=http;AccountName={account};AccountKey=ZmFrZQ=='
+
+        for account, container in (('unselected', 'selected-box'), ('selected', 'another-box')):
+            settings = {'AZURE_STORAGE_CONNECTION_STRING': connection(account), 'SHELFSCAN_CONTAINER': container}
+            with self.subTest(account=account, container=container), self.assertRaisesRegex(ValueError, 'different account'):
+                release_check.verify(settings, connection('selected'), 'selected-box')
+
+    def test_deploy_rejects_a_different_table_endpoint_for_the_same_blob_container(self):
+        selected = 'DefaultEndpointsProtocol=http;AccountName=fixture;AccountKey=ZmFrZQ=='
+        configured = selected + ';TableEndpoint=http://127.0.0.1:9000/other'
+        settings = {'AZURE_STORAGE_CONNECTION_STRING': configured, 'SHELFSCAN_CONTAINER': 'selected'}
+        with self.assertRaisesRegex(ValueError, 'different account'):
+            release_check.verify(settings, selected, 'selected')
 
     @staticmethod
     def write(path, content):

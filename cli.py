@@ -52,9 +52,7 @@ for row in reference_rows:
     if not store.exists(key):
         store.put_bytes(key, reference_store.get_bytes(key), if_none_match=True)
 if existing is None:
-    store.tables.create_partition('refsets', reference_id, {
-        row['name']: {key: value for key, value in row.items() if key != 'name'} for row in reference_rows
-    })
+    refsets.register(store, reference_id, reference_rows)
 settings = dict(category=a.category, overrides={str(k): v for k, v in pipeline.parse_overrides(a.overrides).items()},
                 publishers={str(k): v for k, v in pipeline.parse_publishers(a.overrides).items()} or None,
                 minimum=a.minimum, note=a.note, second_read=not a.no_second_read)

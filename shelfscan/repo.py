@@ -12,12 +12,12 @@ WAITING = ('queued', 'running', 'deferred')
 
 
 def readable(run):
-    return run['status'] not in (*WAITING, 'paused')
+    return run['status'] not in (*WAITING, 'paused', 'blocked')
 
 
 SETTINGS = ('category', 'overrides', 'publishers', 'minimum', 'note', 'second_read')
 RUN_FIELDS = ('capture_id', 'version', 'commit', 'created', 'started', 'finished', 'status', 'progress', 'error',
-              'reread', 'settings', 'cap', 'cost', 'photos_read', 'spines', 'pulls', 'leads', 'unreadable', 'read_on_mac', 'inputs')
+              'reread', 'settings', 'cap', 'cost', 'photos_read', 'spines', 'pulls', 'leads', 'unreadable', 'read_on_mac', 'inputs', 'order_at', 'paid_job')
 CAPTURE_FIELDS = ('created', 'photos', 'settings', 'merged_into')
 CAPTURE_JSON = ('photos', 'settings')
 RUN_JSON = ('settings', 'cost', 'inputs')
@@ -138,10 +138,10 @@ def get_photo(store, cid, name):
     return store.get_bytes(photo_key(cid, name))
 
 
-def start_run(store, cid, photo_cap, reread=False, settings=None, rid=None, created=None):
+def start_run(store, cid, photo_cap, reread=False, settings=None, rid=None, order_at=None, paid_job=None):
     capture = load_capture(store, cid)
     cap = round(photo_cap * len(capture['photos']), 2)
-    run = dict(id=rid or new_run_id(), capture_id=cid, created=created or now_iso('microseconds'), status='queued',
+    run = dict(id=rid or new_run_id(), capture_id=cid, created=now_iso('microseconds'), order_at=order_at, paid_job=paid_job, status='queued',
                progress='waiting to start', cap=cap, commit=(version.baseline() or {}).get('sha'), version=version.current()['id'],
                reread=reread, settings=settings if settings is not None else capture['settings'])
     save_run(store, run, create=True)
@@ -203,7 +203,8 @@ def stamp(value):
 
 def _when(run):
     rid = run.get('id', '')
-    return stamp(run.get('created')) or stamp(rid) or datetime.datetime.min.replace(tzinfo=datetime.timezone.utc), rid
+    instant = stamp(run.get('created')) or stamp(rid) or datetime.datetime.min.replace(tzinfo=datetime.timezone.utc)
+    return stamp(run.get('order_at')) or instant, instant, rid
 
 
 def latest_run(store, cid, done_only=False):

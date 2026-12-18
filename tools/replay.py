@@ -22,6 +22,7 @@ def main():
     args.add_argument('--verify-own', action='store_true')
     args.add_argument('--paid', metavar='BRANCH')
     args.add_argument('--confirm-paid', action='store_true')
+    args.add_argument('--quote', help='Quotation printed by the paid planning command')
     args.add_argument('--paid-home', type=Path, default=Path('var/paid-replay'))
     args.add_argument('--daily-limit', type=float, default=10.0)
     args.add_argument('--photo-cap', type=float, default=2.0)
@@ -35,6 +36,10 @@ def main():
     entries = {row['id']: row for row in version.entries()}
     entry = entries[options.version] if options.version else version.current()
     if options.paid:
+        try:
+            reread._validate_caps(options.daily_limit, options.photo_cap)
+        except ValueError as exc:
+            args.error(str(exc))
         branch = options.paid
         partition = 'rerun:' + replay.candidate_key(branch)
         try:
@@ -56,7 +61,8 @@ def main():
                     args.error('A paid worker is already using this ledger')
                 state = reread.status(store, partition, home, options.daily_limit, options.photo_cap)
                 if state['state'] != 'running':
-                    reread.start(store, partition, home, options.daily_limit, options.photo_cap, branch=branch)
+                    reread.start(store, partition, home, options.daily_limit, options.photo_cap, branch=branch,
+                                 quote=options.quote)
                 client = Claude(str(home / 'cache'), ledger=str(home / 'spend.jsonl'))
                 reread.work(store, partition, home, options.daily_limit, options.photo_cap, client, home / 'work')
                 print(json.dumps(reread.status(store, partition, home, options.daily_limit, options.photo_cap)))
