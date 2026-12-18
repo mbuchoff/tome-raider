@@ -305,10 +305,15 @@ def comparison():
     before, after = request.args.get('before'), request.args.get('after')
     if before is None and after is None:
         return result
-    ids = {side['id'] for side in sides}
-    if before not in ids or after not in ids:
+    choices = {side['id']: side for side in sides}
+    if before not in choices or after not in choices:
         abort(400)
-    result.update(compare.compare(compare.Scope(storage, runs=runs), before, after))
+    scope = compare.Scope(storage, runs=runs)
+    first, second = choices[before], choices[after]
+    if first['scorable'] and second['scorable']:
+        result.update(compare.compare(scope, before, after))
+    else:
+        result.update(compare.drawings_only(scope, first, second))
     return result
 
 

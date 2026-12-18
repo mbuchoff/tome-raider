@@ -46,9 +46,10 @@ The worker copies a capture's photos into a temporary folder on the app's disk, 
    and star follow it between Runs.
 
 **Runs** lists every Run. Open one to see its photos, spine scans and frozen flowchart. **Flowcharts** lists Versions,
-what changed in each, and links to the Runs and marked Books they read. **Compare** scores saved decisions on the marked
-Books and shows unmarked moves within marked Captures. A replay applies the rules to saved spine scans. It can flag
-a newly reached paid step, and a paid reread reads the photos again.
+what changed in each, and links to the Runs and marked Books they read. **Compare** uses one Before and After pair to view
+any two version drawings and the changes between them. It scores As it ran, the latest version and candidates against the
+SME's marks, including unmarked moves within marked Captures. A replay applies the rules to saved spine scans and can flag
+a newly reached paid step. A paid reread reads the photos again.
 
 Photos in one capture are read in parallel. If the app restarts in the middle of a run, the run starts again, and the crops already read cost nothing the second time.
 

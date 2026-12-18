@@ -148,6 +148,11 @@ def paid_panel(browser, store, home, passcode):
         expect(card.get_by_text('Reread so far: 2 of 2 captures · done')).to_be_visible(timeout=10000)
         assert sorted(len(repo.list_runs(store, run['capture_id'])) for run in runs) == [2, 2]
         assert ledger_costs(home) == [9.9, .25, .25]
+        after = page.get_by_role('combobox', name='After')
+        expect(after.get_by_role('option', name=re.compile('rerun'))).to_have_count(1)
+        after.select_option('rerun:' + entry['id'])
+        expect(page.get_by_role('heading', name='Marked books', exact=True)).to_be_visible()
+        expect(page.get_by_role('region', name='Version flowcharts')).to_be_visible()
         page.close()
 
     for run in runs:
@@ -269,7 +274,7 @@ def replay_publication(page, store):
         assert {row['why'] for row in saved.values()} == {reason}
         page.goto('/compare?' + urlencode({'before': 'asran', 'after': partition, 'capture': cid, 'book': book}))
         expect(page.get_by_text(reason, exact=True)).to_be_visible()
-        expect(page.get_by_role('region', name='Version flowcharts')).to_have_count(0)
+        expect(page.get_by_role('region', name='Version flowcharts')).to_be_visible()
 
     replay.publish(store, entry, rows('First generation'), branch=branch)
     expect_generation('First generation')

@@ -25,13 +25,13 @@ def shelf_picture(tone, rotated=False):
         return data.getvalue()
 
 
-def seed_run(store, tone, *, rotated=False, count=1, old=False):
+def seed_run(store, tone, *, rotated=False, count=1, old=False, entry=None):
     jpg = shelf_picture(tone, rotated)
     photos = [('fixture.jpg' if i == 0 else 'second fixture.jpg', jpg) for i in range(count)]
     capture = repo.create_capture(store, photos, {'category': 'rare'})
     cid = capture['id']
     run = repo.start_run(store, cid, 2)
-    entry = version.entries()[-2] if old else version.current()
+    entry = entry or (version.entries()[-2] if old else version.current())
     result = {'photos': [
         {'file': photo['file'], 'readings': [dict(SPINE)], 'books': 1, 'unreadable': 0,
          'shelves': [], 'pulls': [], 'leads': [], 'not_pulled': [], 'skipped': {'no signal': 1},

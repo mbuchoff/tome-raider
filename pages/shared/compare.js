@@ -42,14 +42,16 @@ export async function renderCompare(view, versions, drawing) {
   const before = known.has(query.get('before')) ? query.get('before') : 'asran';
   const after = known.has(query.get('after')) ? query.get('after') : defaultAfter;
   const comparison = await json('/compare.json?' + new URLSearchParams({before, after}));
-  const {score, marked, moved, counts, reach, apart, drawings, changes} = comparison;
+  const {score, marked = [], moved = [], counts, reach, apart, drawings, changes} = comparison;
   sides = comparison.sides;
   known = new Map(sides.map(side => [side.id, side]));
+  const first = known.get(before);
+  const second = known.get(after);
   const base = {before, after};
   const anySelected = query.get('book') || query.get('spine');
   const selected = marked.find(row => row.book === query.get('book') && row.capture === query.get('capture')) ||
     moved.find(row => row.run_id === query.get('run') && row.spine_scan === query.get('spine'));
-  const rerunSide = known.get(after)?.kind === 'replay' && !after.startsWith('candidate:') ? after : null;
+  const rerunSide = score && second.kind === 'replay' && second.made && !after.startsWith('candidate:') ? after : null;
   let rerun = null;
   const statusURL = '/compare/rerun.json?' + new URLSearchParams({version: rerunSide});
   if (rerunSide) {
@@ -94,17 +96,15 @@ export async function renderCompare(view, versions, drawing) {
     <h2>${escape(title(selected))}</h2>${selected.read_again ? '<p>Read again on a different run</p>' : ''}
     <div class="pair">${await half('Before', before, selected.before, selected.before_gap, selected.should_pull)}${await half('After', after, selected.after, selected.after_gap, selected.should_pull)}</div>
   </section>` : anySelected ? '<p>This spine scan is unavailable for the selected sides.</p>' : '';
-  const overview = anySelected ? ''
-    : await versionFlowcharts(known.get(before), known.get(after), versions, drawing, drawings, changes);
+  const overview = await versionFlowcharts(first, second, versions, drawing, drawings, changes);
   const breakdown = [['fixed', 'Fixed'], ['broken', 'Broken'], ['still_wrong', 'Still wrong'], ['still_right', 'Still right'],
     ['unscored', 'Unscored']];
-  const context = [known.get(before), known.get(after)].filter((side, index, all) =>
-    side.kind === 'replay' && all.findIndex(other => other.id === side.id) === index);
+  const selectedSides = before === after ? [first] : [first, second];
   if (!isCurrent()) return;
   if (!view.querySelector('#compare-results')) {
     view.innerHTML = `<h1>Compare</h1>
       <p>Compare scores two ways of deciding which books to pull against the SME’s marks.</p>
-      <p class="muted" id="compare-hint">As it ran shows what the app decided at the time. A version replays its rules for free on saved spine scans. A paid reread reads the photos again.</p>
+      <p class="muted" id="compare-hint">As it ran shows what the app decided at the time. The latest version and its candidates replay their rules for free on saved spine scans. A paid reread reads the photos again.</p>
       <form class="filters" action="/compare">
         <label>Before<select name="before" aria-describedby="compare-hint">${choices(sides, before)}</select></label>
         <label>After<select name="after" aria-describedby="compare-hint">${choices(sides, after)}</select></label>
@@ -119,6 +119,10 @@ export async function renderCompare(view, versions, drawing) {
       history.replaceState(null, '', '/compare?' + selection);
       const outgoing = view.querySelector('#reread');
       if (outgoing) outgoing.disabled = true;
+      const scorePanel = view.querySelector('#comparison-score');
+      if (scorePanel && ['before', 'after'].some(name => known.get(selection.get(name))?.scorable === false)) {
+        scorePanel.hidden = true;
+      }
       view.querySelector('#compare-status').textContent = 'Updating comparison…';
       const request = renderCompare(view, versions, drawing);
       const requestedRevision = comparisons.get(view);
@@ -130,13 +134,14 @@ export async function renderCompare(view, versions, drawing) {
     form.addEventListener('submit', choose);
     wireFlowchart(view);
   } else {
-    view.querySelector('#compare-status').textContent =
-      `Comparison updated. Before ${score.before}, after ${score.after}, out of ${score.of}.`;
+    view.querySelector('#compare-status').textContent = score
+      ? `Comparison updated. Before ${score.before}, after ${score.after}, out of ${score.of}.`
+      : 'Comparison updated. Flowcharts only.';
   }
   const results = view.querySelector('#compare-results');
   results.innerHTML = `
-    ${context.filter(side => side.untested.length).map(side => `<p><strong>${escape(side.label)}</strong>
-      · Not tested: ${replayWarnings(side.changes, side.untested).map(escape).join(', ')}</p>`).join('')}
+    ${score ? selectedSides.filter(side => side.untested.length).map(side => `<p><strong>${escape(side.label)}</strong>
+      · Not tested: ${replayWarnings(side.changes, side.untested).map(escape).join(', ')}</p>`).join('') : ''}
     ${rerun ? `<section class="panel" aria-label="Paid rerun">
       <h2>Reread marked captures</h2><p id="rerun-progress" aria-live="polite">Reread so far: ${rerun.done} of ${rerun.to_read} captures · ${escape(rerun.state)}</p>
       <p id="rerun-reads" hidden></p>
@@ -147,7 +152,7 @@ export async function renderCompare(view, versions, drawing) {
       <span id="rerun-status" role="status"></span>
     </section>` : ''}
     ${overview}
-    <h2>Marked books</h2>
+    ${score ? `<div id="comparison-score"><h2>Marked books</h2>
     <p>${score.before} → ${score.after} correct out of ${score.of}</p>
     <ul class="stats">${breakdown.map(([key, label]) => `<li>${label} <strong>${score[key]}</strong></li>`).join('')}</ul>
     ${extra}
@@ -161,7 +166,8 @@ export async function renderCompare(view, versions, drawing) {
       ${reach.list.map(row => `<li>${escape(title(row))} · ${row.steps.map(escape).join(', ')}</li>`).join('')}</ul>` : ''}
     ${Object.entries(apart).filter(([, rows]) => rows.length).map(([key, rows]) => `<details class="panel">
       <summary>${escape(key[0].toUpperCase() + key.slice(1))} (${rows.length})</summary><ul>
-      ${rows.map(row => `<li>${escape(title(row))}</li>`).join('')}</ul></details>`).join('')}
+      ${rows.map(row => `<li>${escape(title(row))}</li>`).join('')}</ul></details>`).join('')}</div>`
+      : selectedSides.filter(side => !side.scorable).map(side => `<p>${escape(side.label)} can't be scored: only the latest version and its candidates are replayed.</p>`).join('')}
     <h2>Scores by flowchart</h2><section class="panel list">
       ${[...versions.values()].reverse().filter(v => counts[v.id]).map(v => {
         const row = counts[v.id];

@@ -64,25 +64,39 @@ def main_tabs_journey(page, store, axe):
 
 def compare_flowcharts_journey(page, store, axe, before, after):
     earlier = next(entry for entry in version.entries() if entry['id'] == 'author-and-edition-lookup')
-    replay.publish(store, earlier, {}, branch='fixture-drawing')
+    candidate = dict(after, id='fixture-drawing', flowchart=earlier['flowchart'], changes=earlier['changes'])
+    replay.publish(store, candidate, {}, branch='fixture-drawing')
     query = urlencode({'before': before['id'], 'after': after['id']})
     page.goto('/compare?' + query)
     overview = page.get_by_role('region', name='Version flowcharts')
     charts = overview.get_by_role('region', name='Flowchart', exact=True)
+    before_menu = page.get_by_role('combobox', name='Before')
+    after_menu = page.get_by_role('combobox', name='After')
+    expect(page.get_by_role('combobox')).to_have_count(2)
+    catalogue = page.request.get('/versions.json').json()['versions']
+    expected = ['asran', *[entry['id'] for entry in reversed(catalogue)]]
+    for menu in (before_menu, after_menu):
+        assert menu.locator('option').evaluate_all('options => options.map(option => option.value)')[:len(expected)] == expected
+    unavailable = page.get_by_text(re.compile("can't be scored: only the latest version and its candidates are replayed"))
+    expect(unavailable).to_have_count(1)
+    expect(page.get_by_role('heading', name='Marked books', exact=True)).to_have_count(0)
+    expect(page.get_by_role('heading', name='Scores by flowchart')).to_be_visible()
+    response = page.request.get('/compare.json?' + query)
+    assert response.ok
+    result = response.json()
+    assert not {'score', 'marked', 'moved', 'reach', 'apart'} & result.keys()
+
     expect(charts).to_have_count(1)
     expect(charts.locator('[data-step="g_match"]')).to_have_class('changed')
     assert 'changed' not in charts.locator('[data-step="binding"]').get_attribute('class').split()
     overview.get_by_role('button', name=re.compile('Specialty Genres')).click()
     expect(charts.locator('[data-step="g_match"] .box')).to_be_focused()
 
-    page.get_by_role('combobox', name='Before').select_option('asran')
-    expect(overview.get_by_text(re.compile('As it ran.*mixes versions'))).to_be_visible()
-    expect(charts).to_have_count(1)
-
-    page.get_by_role('combobox', name='Before').select_option('candidate:fixture-drawing')
+    before_menu.select_option(earlier['id'])
     expect(charts).to_have_count(2)
+    expect(unavailable).to_have_count(1)
     expect(charts.nth(0).locator('[data-step="binding"]')).to_have_count(0)
-    expect(charts.nth(1).locator('[data-step="binding"]')).to_be_visible()
+    expect(charts.nth(1).locator('[data-step="binding"].changed')).to_be_visible()
     expect(charts.nth(1).locator('[data-step="g_match"]')).to_have_class('changed')
     assert charts.nth(1).bounding_box()['y'] > charts.nth(0).bounding_box()['y']
     check_accessibility(page, axe)
@@ -91,6 +105,25 @@ def compare_flowcharts_journey(page, store, axe, before, after):
     assert charts.nth(1).bounding_box()['x'] > charts.nth(0).bounding_box()['x']
     check_accessibility(page, axe)
     page.set_viewport_size({'width': 640, 'height': 800})
+
+    after_menu.select_option(before['id'])
+    expect(unavailable).to_have_count(2)
+    expect(charts).to_have_count(2)
+    after_menu.select_option(after['id'])
+    expect(unavailable).to_have_count(1)
+
+    before_menu.focus()
+    before_menu.select_option('asran')
+    expect(overview.get_by_text(re.compile('As it ran.*mixes versions'))).to_be_visible()
+    expect(charts).to_have_count(1)
+    expect(page.get_by_role('heading', name='Marked books', exact=True)).to_be_visible()
+    expect(before_menu).to_be_focused()
+
+    before_menu.select_option('candidate:fixture-drawing')
+    expect(charts).to_have_count(2)
+    expect(charts.nth(0).locator('[data-step="binding"]')).to_have_count(0)
+    expect(page.get_by_role('heading', name='Marked books', exact=True)).to_be_visible()
+    expect(unavailable).to_have_count(0)
 
 
 def feedback_journey(page, store, axe):
@@ -186,6 +219,7 @@ def main():
                       [('browser-fixture.csv', 'sales'), ('browser-catalogue.json', 'catalogue')],
                       home / 'cache', data_dir=DATA)
         entries = {entry['id']: entry for entry in version.entries()}
+        seed_run(store, '#bdcbd3', entry=entries['author-and-edition-lookup'])
         before, after = entries['binding-closeup'], entries['specialty-genres-always']
         for entry in (before, after):
             replay.publish(store, entry, {})

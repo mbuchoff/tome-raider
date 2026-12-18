@@ -97,24 +97,32 @@ def sides(store, runs, pinned=None):
     if pinned:
         published.update(pinned)
     labels = label_map(store, runs, published)
-    known = {entry['id'] for entry in version.entries()}
-    out = [{'id': AS_RAN, 'label': 'As it ran', 'kind': 'as it ran', 'untested': []}]
+    entries = version.entries()
+    latest = entries[-1]['id']
+    out = [dict(id=AS_RAN, label='As it ran', kind='as it ran', scorable=True, untested=[])]
+    for entry in sorted((entry for entry in entries if entry['id'] in labels),
+                        key=lambda entry: version.label_order(labels[entry['id']]), reverse=True):
+        key = entry['id']
+        row = published.get(key, {})
+        current = key == latest
+        out.append(dict(id=key, label=labels[key], kind='replay' if current else 'version',
+                        scorable=current, made=row.get('made'), untested=row.get('untested', []) if current else [],
+                        changes=entry['changes'], flowchart=entry['flowchart'], version=key))
     for key, row in sorted(published.items(), key=_publication_order, reverse=True):
         if key.startswith('rerun:'):
             target = key.removeprefix('rerun:')
-            if target in known or target.startswith('candidate:'):
+            if target == latest or target.startswith('candidate:'):
                 name = labels.get(target, row.get('candidate') and f"candidate: {row['candidate']}")
                 if name:
                     out.append(dict(id=key, label=f"{name} · rerun ({row.get('done', 0)} of {row.get('total', 0)})",
-                                    kind='rerun', done=row.get('done', 0), made=row.get('made'), untested=[],
-                                    version=target, flowchart=row.get('flowchart'),
+                                    kind='rerun', scorable=True, done=row.get('done', 0), made=row.get('made'), untested=[],
+                                    version=row.get('version') or target, flowchart=row.get('flowchart'),
                                     drawing=row.get('drawing'), changes=row.get('changes', [])))
-        elif key in known or key.startswith('candidate:'):
-            name = f"candidate: {row['candidate']}" if row.get('candidate') else labels.get(key)
-            if name and row.get('made'):
-                out.append(dict(id=key, label=f'{name} · saved spine scans', kind='replay', made=row['made'],
-                                untested=row.get('untested', []), changes=row.get('changes', []), flowchart=row.get('flowchart'),
-                                drawing=row.get('drawing'), version=row.get('version', key)))
+        elif key.startswith('candidate:') and row.get('candidate') and row.get('made'):
+            out.append(dict(id=key, label=f"candidate: {row['candidate']} · saved spine scans",
+                            kind='replay', scorable=True, made=row['made'], untested=row.get('untested', []),
+                            changes=row.get('changes', []), flowchart=row.get('flowchart'),
+                            drawing=row.get('drawing'), version=row.get('version', key)))
     return out
 
 
@@ -123,8 +131,13 @@ def flowchart_changes(before, after):
         return []
     entries = version.entries()
     positions = {entry['id']: i for i, entry in enumerate(entries)}
-    selected = sorted({positions[side['version']] for side in (before, after)
-                       if side.get('version') in positions})
+
+    def is_candidate(side):
+        return side['id'].startswith(('candidate:', 'rerun:candidate:'))
+
+    # A new candidate version branches from the latest released rules.
+    selected = sorted({positions.get(side['version'], len(entries) - 1) for side in (before, after)
+                       if side.get('version') in positions or is_candidate(side)})
     if len(selected) == 2:
         earlier, later = selected
         changes = [change for entry in entries[earlier + 1:later + 1] for change in entry['changes']]
@@ -133,12 +146,24 @@ def flowchart_changes(before, after):
     for side, other in ((before, after), (after, before)):
         index = positions.get(side.get('version'))
         version_changes = entries[index]['changes'] if index is not None else []
-        if side['id'].startswith(('candidate:', 'rerun:candidate:')):
+        if is_candidate(side):
             changes.extend(change for change in side['changes']
                            if other['id'] == AS_RAN or change not in version_changes)
         elif other['id'] == AS_RAN:
             changes.extend(version_changes)
     return list({(change['step'], change['text']): change for change in changes}.values())
+
+
+def drawings_only(scope, before, after):
+    drawings = {}
+    for side in (before, after):
+        if side['id'] not in drawings and side.get('drawing'):
+            try:
+                drawings[side['id']] = scope.store.get_json(side['drawing'])[0]
+            except NotFound:
+                # A candidate may be republished while this request holds its previous drawing path.
+                continue
+    return dict(counts=own_counts(scope), drawings=drawings, changes=flowchart_changes(before, after))
 
 
 class Side:
