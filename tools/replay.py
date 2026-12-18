@@ -6,7 +6,7 @@ import json
 import subprocess
 from pathlib import Path
 
-from shelfscan import replay, reread, version
+from shelfscan import compare, replay, repo, reread, version
 from shelfscan.claude import Claude
 from shelfscan.store import NotFound, open_store
 from tools.copy_tables import FINAL_COPY
@@ -94,7 +94,8 @@ def main():
         if final.get('source_signature') == source and not options.candidate and final.get('coverage') != replay.coverage(rows):
             args.error('Replay is missing spine coverage from the drained cutover')
         fields = replay.publish(store, entry, rows, branch=options.candidate, by=options.by, inputs=inputs, expected=etag, cutover=cutover, source=source)
-        print(f"Published {fields.get('label') or fields['candidate']}")
+        label = fields['candidate'] if options.candidate else compare.label_map(store, repo.all_runs(store))[entry['id']]
+        print(f"Published {label}")
 
 
 if __name__ == '__main__':

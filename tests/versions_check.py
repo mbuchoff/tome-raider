@@ -11,6 +11,7 @@ from shelfscan import flowchart, version
 ROOT = Path(version.HERE)
 LOGIC_FILES = version.LOGIC_FILES
 fingerprint = version.fingerprint
+SEMANTIC_PYTHON = (3, 12)
 
 
 def git_file(ref, path):
@@ -39,24 +40,40 @@ def _without_fingerprint(entry):
 
 
 def errors(main=None):
+    if sys.version_info[:2] != SEMANTIC_PYTHON:
+        yield (f'The version guard requires Python {SEMANTIC_PYTHON[0]}.{SEMANTIC_PYTHON[1]} '
+               f'for the published replay digests. This interpreter is {sys.version_info.major}.{sys.version_info.minor}.')
+        return
     entries = version.entries()
+    current = entries[-1]
+    revisions = flowchart.revisions()
     files = {f.stem: f for f in flowchart.DATA.glob('*.json')}
     if len({entry['id'] for entry in entries}) != len(entries):
         yield 'Version ids must be unique'
     if any(not version.valid_id(entry['id']) for entry in entries):
         yield 'Version ids must be supported and must not use reserved names'
     expected = fingerprint()
-    if version.expected_fingerprint(entries[-1]) != expected:
-        yield f'Logic files changed. Fingerprint: {expected}. Add a version for changed logic or update the newest fingerprint for a tidy-up.'
+    if version.expected_fingerprint(current) != expected:
+        override = revisions.get(current['id'], {}).get('fingerprint')
+        path = 'data/flowchart-revisions.json' if override else 'data/versions.json'
+        yield (f'Logic files changed. Fingerprint: {expected}. Add a version for changed logic. '
+               f'For an outcome-neutral edit, update the fingerprint in {path}.')
+    receipt = revisions.get(current['id'], {}).get('receipt_logic')
+    if receipt and version.outcome_digest() != receipt:
+        yield 'Outcome logic differs from the published replay receipt. Add a version for changed logic.'
     for entry in entries:
         if entry['flowchart'] not in files:
             yield f"{entry['id']} names an unavailable flowchart {entry['flowchart']}"
-    for key, revision in flowchart.revisions().items():
+    for key, revision in revisions.items():
         if key not in {entry['id'] for entry in entries}:
             yield f'Presentation revision names an unknown version {key}'
         for chart in (revision['flowchart'], *revision.get('baseline_flowcharts', {}).values()):
             if chart not in files or flowchart.read(chart).get('revision') != 2:
                 yield f'{key} names an unavailable revised drawing {chart}'
+        for commit, omitted in revision.get('baseline_omissions', {}).items():
+            chart = revision.get('baseline_flowcharts', {}).get(commit, revision['flowchart'])
+            if chart in files and set(omitted) - {node['id'] for node in flowchart.read(chart)['nodes']}:
+                yield f'{key} names an unavailable omitted step at {commit}'
         if revision.get('receipt_logic') and not revision.get('fingerprint'):
             yield f'{key} needs a source fingerprint to use an earlier replay receipt'
     for key, file in files.items():

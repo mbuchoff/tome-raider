@@ -19,7 +19,12 @@ LOGIC_FILES = sorted([
 
 
 class _WithoutDecisionLog(ast.NodeTransformer):
-    """Compare the sale evaluator with its pinned pre-observation logic."""
+    """Remove observation calls and unwrap their original expressions for replay receipts."""
+
+    _records = {
+        'match', 'record', 'record_catalog', 'record_first_candidates', 'record_first_results',
+        'record_kept', 'record_note', 'record_publishers', 'record_readings', 'record_selection', 'revise', 'visit',
+    }
     @staticmethod
     def _method(node):
         if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
@@ -28,21 +33,37 @@ class _WithoutDecisionLog(ast.NodeTransformer):
         return None
 
     def visit_ImportFrom(self, node):
-        if node.level == 1 and node.module is None and [n.name for n in node.names] == ['decision_log']:
-            return None
+        if node.level == 1 and node.module is None:
+            node.names = [name for name in node.names if name.name != 'decision_log']
+            if not node.names:
+                return None
         return node
 
     def visit_Expr(self, node):
-        if self._method(node.value) in ('visit', 'match'):
+        if self._method(node.value) in self._records:
+            return None
+        return self.generic_visit(node)
+
+    def visit_Assign(self, node):
+        if self._method(node.value) == 'photos':
             return None
         return self.generic_visit(node)
 
     def visit_Call(self, node):
         method = self._method(node)
+        if method == 'after':
+            return self.visit(node.args[0])
         if method in ('answer', 'reached', 'match'):
             return self.visit(node.args[1])
-        if method in ('assess', 'lookup'):
-            return self.generic_visit(ast.Call(func=node.args[0], args=node.args[1:], keywords=node.keywords))
+        if method == 'record_answer':
+            return self.visit(node.args[2])
+        if method in ('assess', 'call', 'for_book', 'lookup', 'unrecorded'):
+            arguments = node.keywords
+            if method == 'call':
+                arguments = [kw for kw in arguments if kw.arg not in ('timeline', 'phase')]
+            return self.generic_visit(ast.Call(func=node.args[0], args=node.args[1:], keywords=arguments))
+        node.keywords = [kw for kw in node.keywords
+                         if kw.arg != 'decision_visits' or self._method(kw.value) != 'export']
         return self.generic_visit(node)
 
     def visit_BoolOp(self, node):
@@ -52,13 +73,13 @@ class _WithoutDecisionLog(ast.NodeTransformer):
         return node
 
 
-def _digest(files, semantic=False, *, evaluator=False):
+def _digest(files, semantic=False, *, strip_observation=False):
     digest = hashlib.sha256()
     for name in files:
         data = Path(HERE, name).read_bytes()
         if semantic and name.endswith('.py'):
             tree = ast.parse(data)
-            if evaluator and name in ('shelfscan/rules.py', 'shelfscan/refdata.py'):
+            if strip_observation:
                 tree = _WithoutDecisionLog().visit(tree)
             data = ast.dump(tree).encode()
         elif semantic and name.endswith('.json'):
@@ -71,6 +92,10 @@ def fingerprint():
     return _digest(LOGIC_FILES + ['shelfscan/decision_log.py'])
 
 
+def outcome_digest():
+    return _digest(LOGIC_FILES, semantic=True, strip_observation=True)
+
+
 def expected_fingerprint(entry):
     from .flowchart import revisions
     return revisions().get(entry['id'], {}).get('fingerprint', entry['fingerprint'])
@@ -80,7 +105,7 @@ def historical_evaluator():
     files = [name for name in LOGIC_FILES if name.startswith('data/') or
              name in ('shelfscan/rules.py', 'shelfscan/refdata.py', 'shelfscan/reference.py',
                       'shelfscan/refsets.py', 'shelfscan/anthologies.py', 'shelfscan/xlsx_read.py')]
-    return _digest(files, semantic=True, evaluator=True)
+    return _digest(files, semantic=True, strip_observation=True)
 
 
 def validate_logic():
@@ -175,7 +200,7 @@ def label_order(label):
     return tuple(int(n) for n in label[1:].split('.')) if '.' in label else (int(label[1:]), 0)
 
 
-def labels(versions, recorded, used):
+def labels(versions, recorded, used, *, published=()):
     """Assign labels in order, retaining recorded labels even for deployments that never went live."""
     from .flowchart import revisions
 
@@ -184,7 +209,7 @@ def labels(versions, recorded, used):
     for item in versions:
         key = item['id']
         rename = revised.get(key, {}).get('rename_unused')
-        if rename and recorded.get(key) == rename['from']:
+        if rename and key not in used and recorded.get(key) == rename['from']:
             recorded[key] = rename['to']
     latest = max(map(label_order, recorded.values()), default=(0, 0))
     provisional = (0, 0)
@@ -194,7 +219,7 @@ def labels(versions, recorded, used):
         if key in recorded:
             result[key] = recorded[key]
             provisional = max(provisional, label_order(result[key]))
-        elif key in used or entry is versions[-1]:
+        elif key in used or key in published or entry is versions[-1]:
             # Historical versions were labelled before any replay. A new entry starts after
             # every reservation, including reservations the current checkout doesn't know.
             if entry.get('history'):

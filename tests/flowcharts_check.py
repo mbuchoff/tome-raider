@@ -1,15 +1,41 @@
 """Exercise version labels and frozen paths over made-up runs."""
 from pathlib import Path
+import re
 from tempfile import TemporaryDirectory
 import unittest
 
 from PIL import Image
 
-from shelfscan import flowchart, pipeline, reader, version
+from shelfscan import decision_log, flowchart, pipeline, reader, rules, version
 from shelfscan.refdata import Reference
 
 
+class ShelfReader:
+    def __init__(self, format_):
+        self.format = format_
+
+    def ask(self, model, image, prompt, *args):
+        if prompt == reader.SHELF_PROMPT:
+            return '{"shelves":[{"top_pct":10,"bottom_pct":87,"sign":""}]}'
+        if prompt.startswith('This is part of one shelf'):
+            values = ['1', '8', '15', '5', '90', 'Glass Meridian', 'Ivy Hill', 'Glass Meridian',
+                      '', self.format, '', 'modern', '', '', 'clear', '0.95']
+            return '\t'.join(reader.COLS) + '\n' + '\t'.join(values)
+        if self.format == 'hardcover':
+            return '{"books":[]}'
+        raise AssertionError('Unexpected paid step after a paperback was set aside')
+
+
 class FlowchartTests(unittest.TestCase):
+    def test_a_v4_run_before_the_first_edition_comparison_shows_that_step_as_not_applicable(self):
+        scan = {'id': '1-1', 'outcome': 'pull', 'reading': {}}
+        for sha in ('8e7154930c27bc1835a1504d3355ab7d658b452a', '0420b12fa94490e497e4362a97edbffdf3f78102'):
+            with self.subTest(sha=sha):
+                run = {'version': 'author-and-edition-lookup', 'commit': sha}
+                _, visits = flowchart.present(run, scan, {}, {})
+                self.assertEqual(dict(visits)['firsts?'], 'not applicable')
+                self.assertEqual(dict(visits)['firsts'], 'not applicable')
+
     def test_a_saved_binding_answer_is_kept_while_unsaved_rules_answers_are_unknown(self):
         run = {'version': 'binding-closeup'}
         scan = {'id': '1-1', 'outcome': 'pull', 'reason': None,
@@ -30,22 +56,56 @@ class FlowchartTests(unittest.TestCase):
         self.assertEqual(version.labels(version.entries(), {entry['id']: 'v5.1'},
                                         {'binding-closeup'})[entry['id']], 'v6')
 
-    def test_a_new_scan_saves_the_rules_answers_that_led_to_skipping_a_paperback(self):
-        class ShelfReader:
-            def ask(self, model, image, prompt, *args):
-                if prompt == reader.SHELF_PROMPT:
-                    return '{"shelves":[{"top_pct":10,"bottom_pct":87,"sign":""}]}'
-                if prompt.startswith('This is part of one shelf'):
-                    values = ['1', '8', '15', '5', '90', 'Glass Meridian', 'Ivy Hill', 'Glass Meridian',
-                              '', 'paperback', '', 'modern', '', '', 'clear', '0.95']
-                    return '\t'.join(reader.COLS) + '\n' + '\t'.join(values)
-                raise AssertionError('Unexpected paid step after a paperback was set aside')
+    def test_a_version_keeps_its_recorded_label_once_a_run_uses_it(self):
+        entry = version.current()
+        labels = version.labels(version.entries(), {entry['id']: 'v5.1'}, {'binding-closeup', entry['id']})
+        self.assertEqual(labels[entry['id']], 'v5.1')
 
+    def test_a_signed_shelf_run_checks_the_author_sales_once_before_setting_check_order(self):
+        with TemporaryDirectory() as home:
+            Image.new('RGB', (240, 300), 'linen').save(Path(home, 'upload1.jpg'))
+            sales = Path(home, 'specialty_genres.csv')
+            sales.write_text('Title,Price,Author,Signed\nA Different Title signed,90,Ivy Hill,yes\n')
+            photos = [{'file': 'upload1.jpg', 'category': 'signed'}]
+            pipeline.save_job(home, {'photos': photos})
+            job, results = pipeline.run(home, ShelfReader('hardcover'), ref=Reference(price_files=[sales]))
+        self.assertEqual(job['status'], 'done')
+        self.assertEqual(results['photos'][0]['pulls'][0]['assessment']['value'], 90)
+        visits = flowchart.freeze(photos, results, version.current()['flowchart'])['visits']['1-1']
+        self.assertEqual([step for step, _ in visits if step in ('g_author_main?', 'g_author_retry', 'g_check_order')],
+                         ['g_author_main?', 'g_author_retry', 'g_check_order'])
+        self.assertEqual(visits[visits.index(['g_check_order', None]) + 1], ['g_decision', 'pull'])
+
+    def test_recording_decisions_preserves_the_published_replay_logic(self):
+        from shelfscan.flowchart import revisions
+
+        receipt = revisions()[version.current()['id']]['receipt_logic']
+        self.assertEqual(version.outcome_digest(), receipt)
+
+    def test_a_modern_copy_without_title_sales_continues_as_a_lead_only_on_a_rare_shelf(self):
+        ref = Reference(price_files=[])
+        ref.watch = [('Ivy Hill', re.compile('ivy hill', re.IGNORECASE))]
+        copy = {'title': 'Glass Meridian', 'author': 'Ivy Hill', 'format': 'hardcover', 'look': 'modern'}
+        chart = flowchart.read(flowchart.presentation(version.current())['flowchart'])
+        fork = next(node for node in chart['nodes'] if node['id'] == 'g_modern_rare?')
+        for category, answer, next_step, decision in (
+            ('cheap', 'no', 'g_decision', 'not pulled'),
+            ('rare', 'yes', 'g_shelf_evidence', 'lead'),
+        ):
+            with self.subTest(category=category):
+                log = decision_log.PhotoLog()
+                assessment = log.call(decision_log.assess, rules.assess, copy, category, ref, 50, phase='initial')
+                visits = log.routes[id(copy)]
+                self.assertEqual(assessment['decision'], decision)
+                self.assertEqual(visits[visits.index(['g_modern_rare?', answer]) + 1][0], next_step)
+                self.assertEqual(fork['next'][answer], next_step)
+
+    def test_a_new_scan_saves_the_rules_answers_that_led_to_skipping_a_paperback(self):
         with TemporaryDirectory() as home:
             Image.new('RGB', (240, 300), 'linen').save(Path(home, 'upload1.jpg'))
             photos = [{'file': 'upload1.jpg', 'category': 'cheap'}]
             pipeline.save_job(home, {'photos': photos})
-            job, results = pipeline.run(home, ShelfReader(), ref=Reference(price_files=[]))
+            job, results = pipeline.run(home, ShelfReader('paperback'), ref=Reference(price_files=[]))
         self.assertEqual(job['status'], 'done')
         frozen = flowchart.freeze(photos, results, version.current()['flowchart'])
         visits = frozen['visits']['1-1']

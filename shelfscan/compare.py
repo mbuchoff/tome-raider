@@ -80,8 +80,10 @@ def label_map(store, runs, published=None):
     published = _published(store) if published is None else published
     recorded = {row['version']: label for _, label, row in store.tables.rows('compare', 'labels')}
     recorded.update({id_: row['label'] for id_, row in published.items() if row.get('label')})
-    used = {run['version'] for run in runs} | set(published) | {version.current()['id']}
-    return {key: label for key, label in version.labels(version.entries(), recorded, used).items() if key in used}
+    used = {run['version'] for run in runs}
+    visible = used | set(published) | {version.current()['id']}
+    labels = version.labels(version.entries(), recorded, used, published=published)
+    return {key: label for key, label in labels.items() if key in visible}
 
 
 def _publication_order(item):

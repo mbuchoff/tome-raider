@@ -96,108 +96,80 @@ def run(job_dir, claude, now=time.time, on_progress=None, *, ref, sale_photo=lam
         shelf_category, _ = settings(p)
         def wants_second(s): return bool(p.get('second_read')) and shelf_category(s) in ('rare', 'extreme', 'signed')
         def note(s): return reader.STICKER_NOTE if shelf_category(s) in rules.CHECK_ORDER else ''
-        log = decision_log.PhotoLog()
-        bands, books = log.call(reader.read_photo, claude, im, budget, wants_second,
-                                progress=lambda d, n, msg=None: progress(k, msg or f'read {d} of {n} crops'), note=note)
-        log.books = books
-        return im, bands, books, log
+        bands, books = decision_log.call(reader.read_photo, claude, im, budget, wants_second,
+                                         progress=lambda d, n, msg=None: progress(k, msg or f'read {d} of {n} crops'),
+                                         note=note, timeline=logs[k])
+        return im, bands, books
 
-    def one_photo(k, p, im, bands, books, log, note_applied):
+    def one_photo(k, p, im, bands, books, note_applied):
         budget = parts[k - 1]
         shelf_category, minimum_for = settings(p)
-        noted = bool((p.get('note') or '').strip())
-        for book in books:
-            origin = (book.get('publisher_hint') or {}).get('from', '')
-            log.visit(book, 'note?', 'yes' if noted else 'no')
-            if noted:
-                tag = book.get('from_note') or ('publisher' if origin == "the scan's note" else 'none')
-                log.visit(book, 'note', 'no answer' if not note_applied or note_applied.get('error') else tag)
-
-        def evaluate(phase, wants=None):
-            return log.call(rules.evaluate, books, shelf_category, ref, minimum_for, wants, phase=phase)
-
+        # a book with no author whose title found no sales is looked up in free catalogs; an author found there is used
+        # like one read on the spine
+        decision_log.record_note(logs[k], p, note_applied)
         progress(k, 'looking up authors')
-        try:
-            log.call(catalogs.add_authors, books, ref)
+        try: decision_log.call(catalogs.add_authors, books, ref, timeline=logs[k])
         except Exception as e:                  # the lookups are extra; keep the results
             print(f'photo {k}: no author lookups ({type(e).__name__}: {e})', flush=True)
-        wants = []
-        pulls, leads, not_pulled, skipped = evaluate('initial', wants)
+        wants = []          # leatherbound copies with no publisher on the spine, to compare with their title's sale photos
+        pulls, leads, not_pulled, skipped = decision_log.call(
+                rules.evaluate, books, shelf_category, ref, minimum_for, wants, timeline=logs[k], phase='initial')
+        # paperbacks whose titles sell as hardcovers, up close: a hardcover without its dust jacket is easily read as a
+        # paperback at shelf scale, and a paperback is skipped before any check below could see it
         bindings = rules.binding_candidates(books, shelf_category, ref, minimum_for)
-        if bindings:
+        if decision_log.after(bindings, decision_log.binding_queue, logs[k]):
             progress(k, 'looking again at the bindings of paperbacks that sell as hardcovers')
-            changed = log.call(reader.check_bindings, claude, im, bindings, budget)
-        else:
-            log.group('binding?', 'no')
-            changed = 0
-        log.group('binding_rerun?', 'yes' if changed else 'no')
-        if changed:
-            wants = []
-            pulls, leads, not_pulled, skipped = evaluate('binding', wants)
-
-        def candidate_copies():
-            return [c['book'] for item in pulls + leads for c in [item] + item['copies']]
-
+            if decision_log.after(decision_log.call(reader.check_bindings, claude, im, bindings, budget, timeline=logs[k]),
+                                  decision_log.group_answer, logs[k], 'binding_rerun?'):
+                wants = []
+                pulls, leads, not_pulled, skipped = decision_log.call(
+                rules.evaluate, books, shelf_category, ref, minimum_for, wants, timeline=logs[k], phase='binding')
+        # the feet of the candidates' spines, up close: book-club logos and reprint imprints there are easy to miss at shelf scale
         progress(k, 'checking the feet of the candidate spines')
-        candidates = candidate_copies()
-        log.select('candidate?', candidates)
-        feet = log.call(reader.check_feet, claude, im, candidates, budget)
-        log.group('feet_rerun?', 'yes' if feet else 'no')
-        if feet:
+        if decision_log.after(
+                decision_log.call(reader.check_feet, claude, im, decision_log.after(
+                    [c['book'] for x in pulls + leads for c in [x] + x['copies']], decision_log.candidates, logs[k], 'candidate?'),
+                    budget, timeline=logs[k]), decision_log.group_answer, logs[k], 'feet_rerun?'):
             wants = []
-            pulls, leads, not_pulled, skipped = evaluate('foot', wants)
-
-        log.select('edition?', (book for book, _ in wants))
-        compared = 0
-        if wants:
+            pulls, leads, not_pulled, skipped = decision_log.call(
+                rules.evaluate, books, shelf_category, ref, minimum_for, wants, timeline=logs[k], phase='foot')
+        # which edition each of those is, from the sale photos: it's valued only from the sales that match
+        if decision_log.after(wants, decision_log.edition_queue, logs[k]):
             progress(k, 'comparing leather spines with sale photos')
-            compared = edition_check.run(claude, im, wants, budget, sale_photo)
-            for book, _ in wants:
-                attempt = book.get('edition_attempts', {}).get('edition_check', {})
-                check = book.get('edition_check')
-                if attempt.get('attempted'):
-                    log.visit(book, 'edition_photos?', 'yes')
-                    log.visit(book, 'edition', 'no answer' if check is None else 'matched' if check['matched'] else 'no match')
-                else:
-                    log.visit(book, 'edition_photos?', 'no' if check is not None else 'unavailable')
-        log.group('edition_rerun?', 'yes' if compared else 'no')
-        if compared:
-            pulls, leads, not_pulled, skipped = evaluate('edition')
-
+            if decision_log.after(edition_check.run(claude, im, wants, budget, sale_photo),
+                                  decision_log.edition_results, logs[k], wants):
+                pulls, leads, not_pulled, skipped = decision_log.call(
+                    rules.evaluate, books, shelf_category, ref, minimum_for, timeline=logs[k], phase='edition')
+        # when each candidate copy was printed, from its whole spine, so it's valued from sales of its own years
         progress(k, 'dating the candidate copies')
-        try:
-            dated = log.call(reader.date_copies, claude, im, candidate_copies(), budget)
+        try: dated = decision_log.call(reader.date_copies, claude, im,
+                                       [c['book'] for x in pulls + leads for c in [x] + x['copies']], budget, timeline=logs[k])
         except Exception as e:                  # the dates are extra; keep the results
             dated = 0
             print(f'photo {k}: no dates ({type(e).__name__}: {e})', flush=True)
-        log.group('dates_rerun?', 'yes' if dated else 'no')
-        if dated:
-            pulls, leads, not_pulled, skipped = evaluate('dates')
-
+        if decision_log.after(dated, decision_log.group_answer, logs[k], 'dates_rerun?'):
+            pulls, leads, not_pulled, skipped = decision_log.call(
+                rules.evaluate, books, shelf_category, ref, minimum_for, timeline=logs[k], phase='dates')
         progress(k, 'writing notes on the candidates')
-        try:
-            written = log.call(notes.add_notes, claude, pulls + leads, budget)
+        try: written = decision_log.call(notes.add_notes, claude, pulls + leads, budget, timeline=logs[k])
         except Exception as e:                  # the notes are extra; keep the results
             written = 0
             print(f'photo {k}: no notes ({type(e).__name__}: {e})', flush=True)
-        reconsider = written or any(ref.collections.kind(x['book'])[0] for x in pulls + leads)
-        log.group('notes_rerun?', 'yes' if reconsider else 'no')
-        if reconsider:
-            pulls, leads, not_pulled, skipped = evaluate('notes')
-
-        # A separate card annotation uses the same evaluator to gather candidate sale photos.
-        eligible_firsts = [c['book'] for item in pulls + leads for c in [item] + item['copies']
-                           if c['assessment'].get('on_firsts') and 'first_photos' not in c['book']]
-        log.select('firsts?', eligible_firsts)
-        if eligible_firsts:
+        # what the notes found (the author, who a book is about, the copy's publisher, a collection) can change a decision
+        if decision_log.after(written or any(ref.collections.kind(x['book'])[0] for x in pulls + leads),
+                              decision_log.group_answer, logs[k], 'notes_rerun?'):
+            pulls, leads, not_pulled, skipped = decision_log.call(
+                rules.evaluate, books, shelf_category, ref, minimum_for, timeline=logs[k], phase='notes')
+        # pulls and leads valued from first-edition sales: their spines against those sales' photos, for a line on the card
+        # when one looks like another edition (or like the first); the values stay as they are
+        decision_log.record_first_candidates(logs[k], pulls + leads)
+        if any(c['assessment'].get('on_firsts') and 'first_photos' not in c['book'] for x in pulls + leads for c in [x] + x['copies']):
             firsts = []
             pulls, leads, not_pulled, skipped = rules.evaluate(books, shelf_category, ref, minimum_for, firsts=firsts)
             progress(k, 'comparing spines with first-edition photos')
             if firsts and edition_check.run(claude, im, firsts, budget, sale_photo, how=edition_check.compare_first):
                 pulls, leads, not_pulled, skipped = rules.evaluate(books, shelf_category, ref, minimum_for)
-            for book in eligible_firsts:
-                check = book.get('first_photos')
-                log.visit(book, 'firsts', 'no answer' if check is None else 'comparison saved' if check['compared'] else 'no photos')
+        decision_log.record_first_results(logs[k])
         stem = f'photo{k}'
         # spines nothing could be read from get a '?' box, drawn first so the numbered boxes sit on top
         unread = [b for b in books if rules.unreadable(b)]
@@ -223,7 +195,7 @@ def run(job_dir, claude, now=time.time, on_progress=None, *, ref, sale_photo=lam
                       **({'sign': signs[s]} if s in signs else {})}
                      for s in shelves],
             annotated=f'{stem}_annotated.jpg', books=len(books), unreadable=len(unread), pulls=pulls, leads=leads, not_pulled=not_pulled, skipped=skipped,
-            decision_visits=[log.routes[id(book)] for book in books],
+            decision_visits=decision_log.export(logs[k]),
             second_read=bool(p.get('second_read')), readings=books,       # every reading, so the rules can be replayed for free
             **({'note_applied': note_applied} if note_applied else {}))
 
@@ -231,17 +203,14 @@ def run(job_dir, claude, now=time.time, on_progress=None, *, ref, sale_photo=lam
     # a photo that fails or hits the cap doesn't lose the others' results. Every photo is read before any is assessed, since
     # the scan's note can name a section on any of them (scan_note); its call counts toward the scan, not a photo.
     photos = list(enumerate(job['photos'], 1))
+    logs = decision_log.photos(photos)
     with cf.ThreadPoolExecutor(min(3, len(photos))) as ex:
         reads = {k: ex.submit(read_one, k, p) for k, p in photos}
     read = {k: f.result() for k, f in reads.items() if not f.exception()}
     for k, p in photos:
         if k in read:
-            _, bands, books, log = read[k]
-            publisher_hints(p, bands, books)
-            for book in books:
-                origin = (book.get('publisher_hint') or {}).get('from', '')
-                log.visit(book, 'publisher', ('shelf setting' if origin == 'the shelf setting'
-                                             else 'shelf sign' if origin.startswith("the shelf's sign") else 'none'))
+            publisher_hints(p, read[k][1], read[k][2])
+            decision_log.record_publishers(logs[k], read[k][2])
     applied = {}
     noted = [(k, p.get('name') or p['file'], p.get('note'), read[k][2]) for k, p in photos if k in read and (p.get('note') or '').strip()]
     if noted:

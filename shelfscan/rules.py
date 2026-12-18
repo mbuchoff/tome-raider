@@ -641,7 +641,7 @@ def assess(b, category, ref, minimum):
         # no minimum: every candidate is listed, ordered by the likeliest value the evidence gives. A copy whose title has no
         # sales: a signed one from its author's signed sales, else from the author's other books, both rough guides (an
         # author's signed sales can be letters or paintings)
-        sc = same_house(ref.signed_comps(author), house) if signed_copy and not comps and not about else []
+        sc = same_house(decision_log.unrecorded(ref.signed_comps, author), house) if signed_copy and not comps and not about else []
         if sc: estimate(sc, 'signed copies by this author (a rough guide)', rough=True)
         elif not comps and len(ac) >= 3: estimate(ac, "this author's other books (a rough guide)", rough=True)
         ok = True
@@ -650,7 +650,8 @@ def assess(b, category, ref, minimum):
     elif decision_log.answer('g_minimum?', val is not None and val < minimum and not wl):
         return no(f'matching sales median {fmt_money(val)}, under the {fmt_money(minimum)} minimum')
     elif decision_log.answer('g_modern_no_sales?', not old and not matched and not (ill or imp or mk or wl) and category != 'extreme'):
-        if category != 'rare': return no('modern copy by a collected author, with no sales of this title')
+        if decision_log.answer('g_modern_rare?', category != 'rare', invert=True):
+            return no('modern copy by a collected author, with no sales of this title')
         ok, lead_only = True, True          # on a rare shelf, a lead to check rather than a pull
         sig.append('no sales of this title')
     elif decision_log.answer('g_one_sale?', not old and matched and len(comps) < 2 and category in ('thrift', 'cheap') and not (imp or mk or wl or listed_pb)):
@@ -661,7 +662,7 @@ def assess(b, category, ref, minimum):
         ok = bool(wl or (listed_pb and matched)) or ((matched or freq or watch or ill or imp) and old) or bool(imp or mk) or (matched and author_known and fmt != 'paperback')
     else:   # rare: everything plausible, ranked by value
         ok = True
-    decision_log.visit('g_shelf_evidence', category)
+    decision_log.visit('g_shelf_evidence', category, when=not check_order)
     if not ok:
         if matched and not old: return no('title sells, but this looks like a later modern copy')
         return no('not enough evidence for this shelf category')

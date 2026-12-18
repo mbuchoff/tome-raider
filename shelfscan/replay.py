@@ -255,7 +255,7 @@ def reserve_label(store, entry):
             return recorded[entry['id']]
         existing = version.entries()
         used = {r['version'] for r in repo.all_runs(store)}
-        selected = version.labels(existing, recorded, used | {entry['id']})
+        selected = version.labels(existing, recorded, used, published={entry['id']})
         label = selected[entry['id']]
         try:
             store.tables.put('compare', 'labels', label, {'version': entry['id']}, create=True)

@@ -122,10 +122,13 @@ def present(run, scan, photo, paths):
     from . import version
 
     entry = version.entry(run['version'])
-    chart = read(presentation(entry, run.get('commit'))['flowchart'])
+    commit = run.get('commit')
+    chart = read(presentation(entry, commit)['flowchart'])
     visits = paths.get('visits', {}).get(scan['id'])
     if visits is None:
-        visits = display_route(scan, photo, chart, paths.get('omitted') or ())
+        baseline_omissions = revisions().get(entry['id'], {}).get('baseline_omissions', {})
+        omitted = set(paths.get('omitted') or ()) | set(baseline_omissions.get(commit, ()))
+        visits = display_route(scan, photo, chart, omitted)
     return chart, visits
 
 
