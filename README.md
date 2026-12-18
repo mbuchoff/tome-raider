@@ -23,7 +23,7 @@ The worker copies a capture's photos into a temporary folder on the app's disk, 
    - **a book with no author on the spine** (the SME's note of 29 October 2026, settled 8 November) is found by its whole title alone when it has two distinctive words or more, the title stands alone in the listings ("The Red Barn" isn't "The Red Barn Mystery"), they agree on another word, it isn't a common phrase (more than 20 listings), and a publisher the spine shows clearly is in them. If its title still finds nothing, `shelfscan/catalogs.py` looks it up in **Open Library**, then the **Internet Archive** (free, about a second a book), before the rules run: a record counts when it has the same title, a person as author, the spine's publisher if it shows one and the record names any, and a year that fits the spine's look; most of the records must agree. The author found is used like one read on the spine, the card says where it came from, and it's kept with the reading so replays don't ask again. Sales found with it count only where the title stands alone in the listing. Chosen over the Library of Congress (about 7 seconds a title), Wikidata (almost no books) and a web search (about a cent a book): on 145 hand-checked authorless books from the shop's photos, it named the right author for 47 and a wrong one for 4. `tests/catalogs_check.py` checks it offline;
    - on rare and extremely rare shelves, antique books, and old ones whose spine shows illustrations, a translation or a small press, are listed as **lesser-known leads** (blue) when the price file has nothing on them;
    - several copies of one title share a single entry and number, the most promising copy first;
-   - **story collections, anthologies and omnibuses** are treated like paperbacks: left out unless their title is on the whitelist (the SME's rule, since most sell for little). A book is recognised by its title ("stories", "novels", "anthology"...), by the form the notes give it (they have the last word), or, if the notes give none, by the list of collections found in the price file. Illustrated and fine-press editions are kept anyway. The SME keeps the whitelist on the **Collections** page: Keep or Leave out with an optional note for each collection found in the sales data, plus titles added by hand; `data/rules.json` holds the built-in entries (The Bachman Books). `tools/classify_collections.py` rebuilds the list in the store when the price file changes;
+   - **story collections, anthologies and omnibuses** are treated like paperbacks: left out unless their title is on the keep list (the SME's rule, since most sell for little). A book is recognised by its title ("stories", "novels", "anthology"...), by the form the notes give it (they have the last word), or, if the notes give none, by the list of collections found in the price file. Illustrated and fine-press editions are kept anyway. The read-only **Collections** page shows the pinned catalogue and the keep list from the Version's `data/rules.json`. `tools/classify_collections.py` rebuilds the catalogue from sales files;
    - **extremely rare and signed shelves** are priced high already, so they have no minimum value, and age alone (an antique look) doesn't list a book there. Every book with a sign of value is listed in one **check order**, likeliest value first, with a short table at the top of the photo giving each book's place, likely value and the first thing to check. The likely value comes from the best evidence there is: sales of this title, then, for a title with none, the lower quartile of the author's signed sales (for a signed copy) or of the author's other sales (rough guides; an author with three or more sales also counts as a sign of value on these shelves). Books with no price evidence come last, strongest signs first. On these shelves the reading prompt also asks for **signed stickers** on spines and jackets.
    - **Signed copies** (the SME's rules of 8 November 2026): a copy is signed when its shelf is a signed one, the scan's note puts it in a signed section, or its spine, a sticker or a tag says so plainly ("signed?" and "possibly signed" don't count), on any shelf. A signed copy is valued from signed sales of its title; with none, or where they sold for less, from its unsigned sales, which a signed copy always outsells ("a signature adds to it"). Any other copy is valued from unsigned sales only, and one whose title sold only signed is not pulled. A sale counts as signed when its listing says so: the first-editions table's "Signed?" column flags any listing with "sign" in it ("The Sign of the Four"), so it isn't read.
    - **The scan's note** says which books are signed, not signed, book-club copies or one publisher's, by shelf and landmark books, so it can cover part of a shelf ("Top left shelf 1 is signed up until Asimov books, which aren't signed"). Once every photo is read, one text-only Sonnet call (about a cent) sees the note and each photo's books shelf by shelf, left to right, and names the books it covers (`shelfscan/scan_note.py`). A book in a signed section is treated as on a signed shelf; one the note calls not signed isn't signed, whatever its shelf; a book-club copy is valued from book-club sales. Each photo's results say what the note was taken to mean. Anything else in the note isn't used.
@@ -53,6 +53,8 @@ a newly reached paid step, and a paid reread reads the photos again.
 Photos in one capture are read in parallel. If the app restarts in the middle of a run, the run starts again, and the crops already read cost nothing the second time.
 
 Saved responses are keyed by image and prompt. An interrupted Run can reuse responses from the same attempt.
+A Run's Path records edition comparisons attempted through the reader, including cached responses and attempts that stop
+during the reader's preflight checks. The spend ledger records charges.
 
 ## Cost
 - **Claude**, billed to the personal Anthropic key:
@@ -85,8 +87,10 @@ SHELFSCAN_PASSCODE=local-review SHELFSCAN_INSECURE_COOKIE=1 \
   .venv/bin/gunicorn --bind 127.0.0.1:8765 --workers 1 --threads 8 app:app
 ```
 
-A migrated store is read-only until you finish the launch replay and activation steps below. Browsing and free replay work without an Anthropic key. To run a photo from the CLI, supply the version's reference
-store and a separate output directory.
+A migrated store is read-only until you finish the launch replay and activation steps below. Browsing and free replay work
+without an Anthropic key. To run a photo from the CLI, supply the Version's local reference store and a separate output
+directory. The CLI uses listing photos from the selected local archive. It skips a comparison when the archive has no
+usable listing photos.
 
 ```sh
 .venv/bin/python cli.py photo.jpg --category rare --reference-store "$SHELFSCAN_HOME/store" --out var/scan
@@ -114,6 +118,7 @@ Rehearse against a local copy or Azurite first. For a local destination, replace
 Refresh the source copy after draining the legacy writers wherever those writers were running. Use the same source
 and destination throughout.
 
+For the v5 and v5.1 launch, use the copy, replay, activation, and deploy commands from the same launch checkout.
 For an approved in-place Azure switch, configure `AZURE_STORAGE_CONNECTION_STRING` and `SHELFSCAN_CONTAINER`
 for the same account and container. Start with the first copy. Then stop accepting legacy writes, drain queued and running
 Runs, and keep legacy writers stopped through activation and startup of the table app.
@@ -133,6 +138,8 @@ Repeat the final copy first if legacy writers resumed.
 
 For rollback, stop table writers and drain their active work. Save an inventory outside the checkout before starting
 the legacy build. The rollback launcher packages the pinned legacy revision `7ed136200708c814609c15ec70cfdf6d3b784bbf`.
+That build opens the legacy files left at the switch and writes rollback edits there. Table-only records become available
+again after returning to the table app.
 
 ```sh
 inventory=/private/path/to/inventory.json

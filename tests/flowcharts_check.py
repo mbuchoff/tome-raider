@@ -5,7 +5,7 @@ from shelfscan import flowchart, version
 
 
 class FlowchartTests(unittest.TestCase):
-    def test_partial_photo_and_duplicate_box(self):
+    def test_when_only_photo_two_is_read_overlapping_boxes_keep_distinct_paths_and_photo_two_spine_scan_ids(self):
         capture = [{'file': 'upload1.jpg'}, {'file': 'upload2.jpg'}]
         first = dict(title='A', shelf=1, x0=0, y0=0, x1=10, y1=20)
         second = dict(first, title='B')
@@ -16,7 +16,8 @@ class FlowchartTests(unittest.TestCase):
         self.assertEqual([(s['id'], s['outcome']) for s in scans],
                          [('2-1', 'skipped'), ('2-2', 'pull')])
         frozen = flowchart.freeze(capture, {'photos': [photo]}, version.current()['flowchart'])
-        self.assertEqual(frozen['spine_scans']['2-2'][-1], 'pull')
+        self.assertEqual({scan: path[-1] for scan, path in frozen['spine_scans'].items()},
+                         {'2-1': 'skipped', '2-2': 'pull'})
         self.assertEqual(frozen['counts']['outcomes'], {'skipped': 1, 'pull': 1})
 
     def test_binding_call_with_no_answer_is_recorded(self):
@@ -35,7 +36,7 @@ class FlowchartTests(unittest.TestCase):
         self.assertEqual(paths['answers']['1-1']['binding'], 'hardcover')
         self.assertEqual(paths['spine_scans']['1-1'][-1], 'pull')
 
-    def test_path_shows_the_note_step_when_capture_settings_name_the_publisher(self):
+    def test_apply_scan_note_appears_in_the_path_for_a_publisher_supplied_by_the_capture_note(self):
         chart = flowchart.read('binding-closeup')
         for origin, expected in (("the scan's note", True), ('the shelf setting', False)):
             with self.subTest(origin=origin):
@@ -43,7 +44,7 @@ class FlowchartTests(unittest.TestCase):
                 path, _ = flowchart.trace(scan, chart)
                 self.assertEqual('note' in path, expected)
 
-    def test_early_version_four_and_opus_source(self):
+    def test_the_early_v4_path_shows_the_recorded_second_read_and_close_up_and_omits_the_first_editions_comparison(self):
         photos = [{'file': 'upload1.jpg'}]
         book = {'source': 'second read, close-up', 'first_photos': {'compared': []}}
         results = {'photos': [{'file': 'upload1.jpg', 'readings': [book]}]}

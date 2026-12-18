@@ -46,12 +46,14 @@ class CaptureRoutes(unittest.TestCase):
         app.store.put_json(repo.paths_key(self.cid, self.run['id']), flowchart.freeze(
             self.capture['photos'], results, version.current()['flowchart']))
 
-    def test_signed_in_views_and_repeat_upload_reuse_the_finished_run(self):
-        rid = self.run['id']
+    def test_runs_require_sign_in_walkthrough_redirects_to_runs_and_eval_returns_not_found(self):
         browser = self.web.app.test_client()
         self.assertEqual(browser.get('/runs.json').status_code, 302)
         self.assertEqual(self.client.get('/walkthrough').headers['Location'], '/runs')
         self.assertEqual(self.client.get('/eval').status_code, 404)
+
+    def test_resubmitting_identical_photos_and_settings_at_the_daily_spend_limit_reuses_the_finished_run(self):
+        rid = self.run['id']
         response = self.client.post('/captures', data={'category': 'rare', 'photos': [
             (BytesIO(self.picture), 'first.jpg'), (BytesIO(self.picture), 'second.jpg')]})
         self.assertTrue(response.headers['Location'].endswith(f'?run={rid}'))
@@ -66,6 +68,9 @@ class CaptureRoutes(unittest.TestCase):
             self.assertEqual(changed.status_code, 429)
             self.assertEqual(repo.load_capture(self.web.store, self.cid)['settings']['category'], 'rare')
         self.assertEqual(len(repo.list_runs(self.web.store, self.cid)), 1)
+
+    def test_when_only_photo_two_is_read_it_opens_and_its_book_can_be_marked(self):
+        rid = self.run['id']
         run = self.client.get(f'/runs/{rid}.json').json
         self.assertEqual([photo['read'] for photo in run['photos']], [False, True])
         self.assertEqual([scan['id'] for scan in run['spine_scans']], ['2-1'])

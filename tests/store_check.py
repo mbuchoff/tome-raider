@@ -1,4 +1,5 @@
 """Verify conditional writes and listings using generated content."""
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import secrets
@@ -7,20 +8,28 @@ import unittest
 from unittest.mock import patch
 
 from shelfscan.store import BlobStore, Conflict, LocalStore, NotFound
+from shelfscan.tables import encode
 from tests import emulator
 
 
 class StoreTests(unittest.TestCase):
-    def test_condition_on_write_and_table_properties(self):
+    @contextmanager
+    def paired_stores(self):
         Path('var').mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir='var') as root:
             if os.getenv('SHELFSCAN_TEST_AZURITE') == '1':
                 store = emulator.store()
                 if not store.container.exists():
                     store.container.create_container()
+                other = emulator.store()
             else:
                 store = LocalStore(Path(root) / 'store')
+                other = LocalStore(store.root)
             store.tables.create()
+            yield store, other
+
+    def test_a_blob_rejects_duplicate_creation_and_stale_updates_then_can_be_listed_and_deleted(self):
+        with self.paired_stores() as (store, _):
             key = 'example/' + secrets.token_hex(6) + '.json'
             store.put_json(key, {'made_up': True}, if_none_match=True)
             row, etag = store.get_json(key)
@@ -34,6 +43,27 @@ class StoreTests(unittest.TestCase):
             store.delete(key)
             with self.assertRaises(NotFound):
                 store.get_json(key)
+
+    def test_replacing_a_mark_saves_should_not_pull_and_refuses_updates_and_deletes_using_the_old_revision(self):
+        with self.paired_stores() as (first, second):
+            key = secrets.token_hex(6)
+            first.tables.put('marks', 'etag-check', key, {'should_pull': True, 'note': 'Look again'}, create=True)
+            _, stale = first.tables.read('marks', 'etag-check', key)
+            _, current = second.tables.read('marks', 'etag-check', key)
+            replacement = encode({'should_pull': False, 'note': None})
+            try:
+                second.tables.put('marks', 'etag-check', key, replacement, match=current)
+                with self.assertRaises(Conflict):
+                    first.tables.put('marks', 'etag-check', key, {'should_pull': True}, match=stale)
+                with self.assertRaises(Conflict):
+                    first.tables.delete('marks', 'etag-check', key, match=stale)
+                saved, latest = first.tables.read('marks', 'etag-check', key)
+                self.assertEqual(saved, {'should_pull': False})
+                first.tables.delete('marks', 'etag-check', key, match=latest)
+                with self.assertRaises(NotFound):
+                    second.tables.get('marks', 'etag-check', key)
+            finally:
+                first.tables.delete('marks', 'etag-check', key)
 
     def test_emulator_flag_rejects_nonlocal_connection_before_opening_a_store(self):
         with patch.dict(os.environ, {'SHELFSCAN_TEST_AZURITE': '1',

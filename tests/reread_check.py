@@ -12,68 +12,103 @@ from shelfscan.store import Conflict, LocalStore
 
 
 class RereadTests(unittest.TestCase):
-    def test_limit_pauses_before_the_next_capture_and_resume_credits_a_finished_run(self):
+    def setUp(self):
         base = Path('var')
         base.mkdir(exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=base) as directory:
-            home = Path(directory)
-            store = LocalStore(home / 'store')
-            store.put_bytes('reference/test-sales.csv', b'Title,Sold Price\nSynthetic title,30\n')
-            store.put_json('reference/test-catalogue.json', {'works': []})
-            refsets.write(store, version.current()['reference'],
-                          [('test-sales.csv', 'sales'), ('test-catalogue.json', 'catalogue')], home / 'cache', data_dir=DATA)
-            ledger = home / 'spend.jsonl'
-            readings = [{'title': 'A sample book', 'author': 'K. Example', 'shelf': 1,
-                         'x0': 10, 'y0': 5, 'x1': 30, 'y1': 150}]
-            results = {'photos': [{'file': 'upload1.jpg', 'readings': readings}]}
+        directory = tempfile.TemporaryDirectory(dir=base)
+        self.addCleanup(directory.cleanup)
+        self.home = Path(directory.name)
+        self.store = LocalStore(self.home / 'store')
+        self.ledger = self.home / 'spend.jsonl'
+        self.partition = 'rerun:' + version.current()['id']
+        self.store.put_bytes('reference/test-sales.csv', b'Title,Sold Price\nSynthetic title,30\n')
+        self.store.put_json('reference/test-catalogue.json', {'works': []})
+        refsets.write(self.store, version.current()['reference'],
+                      [('test-sales.csv', 'sales'), ('test-catalogue.json', 'catalogue')], self.home / 'cache', data_dir=DATA)
+        self.readings = [{'title': 'A sample book', 'author': 'K. Example', 'shelf': 1,
+                          'x0': 10, 'y0': 5, 'x1': 30, 'y1': 150}]
+        self.add_marked_capture(b'first shelf')
+        self.add_marked_capture(b'second shelf')
+        self.record_spend(9.90)
 
-            def finish(storage, cid, rid, *_):
-                run = repo.load_run(storage, cid, rid)
-                storage.put_json(repo.results_key(cid, rid), results)
-                storage.put_json(repo.paths_key(cid, rid), flowchart.freeze(
-                    repo.load_capture(storage, cid)['photos'], results, version.current()['flowchart']))
-                run.update(status='done', finished=repo.now_iso('microseconds'))
-                repo.save_run(storage, run)
-                return run
+    def record_spend(self, amount):
+        self.ledger.write_text(json.dumps({'at': time.time(), 'cost': amount}) + '\n')
 
-            captures = [repo.create_capture(store, [('shelf.jpg', bytes([i]))], {'category': 'rare'})['id']
-                        for i in range(2)]
-            for cid in captures:
-                run = repo.start_run(store, cid, 2)
-                run = finish(store, cid, run['id'])
-                run['version'] = version.entries()[-2]['id']
-                repo.save_run(store, run)
-                books.update(store, run, '1-1', mark_fields={'should_pull': False})
+    def add_marked_capture(self, photo):
+        capture = repo.create_capture(self.store, [('shelf.jpg', photo)], {'category': 'rare'})
+        cid = capture['id']
+        run = self.finish(self.store, cid, repo.start_run(self.store, cid, 2)['id'])
+        run['version'] = version.entries()[-2]['id']
+        repo.save_run(self.store, run)
+        books.update(self.store, run, '1-1', mark_fields={'should_pull': False})
+        return cid
 
-            def charged(storage, cid, rid, *_):
-                with ledger.open('a') as file:
-                    file.write(json.dumps({'at': time.time(), 'cost': 6}) + '\n')
-                return finish(storage, cid, rid)
+    def finish(self, storage, cid, rid, *, readings=None):
+        run = repo.load_run(storage, cid, rid)
+        results = {'photos': [{'file': 'upload1.jpg', 'readings': self.readings if readings is None else readings}]}
+        storage.put_json(repo.results_key(cid, rid), results)
+        storage.put_json(repo.paths_key(cid, rid), flowchart.freeze(
+            repo.load_capture(storage, cid)['photos'], results, version.current()['flowchart']))
+        run.update(status='done', finished=repo.now_iso('microseconds'))
+        repo.save_run(storage, run)
+        return run
 
-            ledger.write_text(json.dumps({'at': time.time(), 'cost': 9.90}) + '\n')
-            partition = 'rerun:' + version.current()['id']
-            selected = reread.status(store, partition, home, 10, 2)['quote']
-            ledger.write_text(json.dumps({'at': time.time(), 'cost': 9.80}) + '\n')
-            with self.assertRaisesRegex(Conflict, 'quotation changed'):
-                reread.start(store, partition, home, 10, 2, quote=selected)
-            self.assertFalse(reread.partitions(store))
-            ledger.write_text(json.dumps({'at': time.time(), 'cost': 9.90}) + '\n')
-            with patch.object(pipeline, 'run_stored', side_effect=charged) as read:
-                self.assertTrue(reread.start(store, partition, home, 10, 2,
-                                             quote=reread.status(store, partition, home, 10, 2)['quote']))
-                reread.work(store, partition, home, 10, 2, None, home / 'work')
-                state = reread.status(store, partition, home, 10, 2)
-                self.assertEqual((state['state'], state['done'], read.call_count), ('paused: limit', 1, 1))
-                ledger.write_text('')
-                pending = next(row['capture'] for row in reread.rows(store, partition).values() if row['state'] != 'done')
-                run = repo.start_run(store, pending, 2)
-                finish(store, pending, run['id'])
-                self.assertTrue(reread.start(store, partition, home, 10, 2,
-                                             quote=reread.status(store, partition, home, 10, 2)['quote']))
-                reread.work(store, partition, home, 10, 2, None, home / 'work')
-                state = reread.status(store, partition, home, 10, 2)
-                self.assertEqual((state['state'], state['done'], read.call_count), ('done', 2, 1))
-                self.assertEqual([row['run_id'] for row in state['credited']], [run['id']])
+    def status(self):
+        return reread.status(self.store, self.partition, self.home, 10, 2)
+
+    def start(self, quote):
+        return reread.start(self.store, self.partition, self.home, 10, 2, quote=quote)
+
+    def test_marking_a_book_in_another_capture_requires_a_new_quote_before_starting_paid_rereads(self):
+        initial = self.status()
+        self.assertEqual(initial['to_read'], 2)
+        self.add_marked_capture(b'third shelf')
+        runs_before = repo.all_runs(self.store)
+        spend_before = self.ledger.read_text()
+        with self.assertRaisesRegex(Conflict, 'quotation changed'):
+            self.start(initial['quote'])
+        refreshed = self.status()
+        self.assertEqual(refreshed['to_read'], 3)
+        self.assertNotEqual(refreshed['quote'], initial['quote'])
+        self.assertFalse(reread.partitions(self.store))
+        self.assertEqual(repo.all_runs(self.store), runs_before)
+        self.assertEqual(self.ledger.read_text(), spend_before)
+
+    def test_resumed_paid_rereads_count_finished_runs_with_the_quoted_settings_toward_completion(self):
+        initial = self.status()
+        self.record_spend(9.80)
+        with self.assertRaisesRegex(Conflict, 'quotation changed'):
+            self.start(initial['quote'])
+        self.assertFalse(reread.partitions(self.store))
+        self.record_spend(9.90)
+
+        def charged(storage, cid, rid, *_):
+            with self.ledger.open('a') as file:
+                file.write(json.dumps({'at': time.time(), 'cost': 6}) + '\n')
+            return self.finish(storage, cid, rid)
+
+        with patch.object(pipeline, 'run_stored', side_effect=charged) as read:
+            self.assertTrue(self.start(self.status()['quote']))
+            reread.work(self.store, self.partition, self.home, 10, 2, None, self.home / 'work')
+            paused = self.status()
+            self.assertEqual((paused['state'], paused['done'], read.call_count), ('paused: limit', 1, 1))
+
+            self.ledger.write_text('')
+            pending = next(row['capture'] for row in reread.rows(self.store, self.partition).values() if row['state'] != 'done')
+            matching = self.finish(self.store, pending, repo.start_run(self.store, pending, 2)['id'])
+            newer = repo.start_run(self.store, pending, 2, settings={'category': 'signed'})
+            other_spine = dict(self.readings[0], title='Different title', x0=100, x1=120)
+            self.finish(self.store, pending, newer['id'], readings=[other_spine])
+            unfinished = repo.start_run(self.store, pending, 2)
+            self.assertEqual([run['id'] for run in repo.list_runs(self.store, pending)[:3]],
+                             [unfinished['id'], newer['id'], matching['id']])
+
+            self.assertTrue(self.start(self.status()['quote']))
+            reread.work(self.store, self.partition, self.home, 10, 2, None, self.home / 'work')
+            finished = self.status()
+            self.assertEqual((finished['state'], finished['done'], read.call_count), ('done', 2, 1))
+            self.assertEqual([row['run_id'] for row in finished['credited']], [matching['id']])
+            self.assertEqual(self.ledger.read_text(), '')
 
 
 if __name__ == '__main__':

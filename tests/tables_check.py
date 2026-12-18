@@ -41,7 +41,10 @@ class TableChecks(unittest.TestCase):
             with patch.object(store.tables, 'put', side_effect=lose_reply), self.assertRaises(OSError):
                 books.update(store, run, '1-1', mark_fields={'should_pull': True})
             (_, book), = books.feedback(store, cid)
-            self.assertEqual(books.update(store, run, '1-1', mark_fields={'note': 'Inspect the jacket'})['book'], book)
+            saved = books.update(store, run, '1-1', mark_fields={'note': 'Inspect the jacket'})
+            self.assertEqual(saved['book'], book)
+            self.assertIs(saved['should_pull'], True)
+            self.assertEqual(saved['note'], 'Inspect the jacket')
             self.assertEqual(len(list(store.tables.rows('marks', 'mark'))), 1)
 
     def test_retrying_a_failed_feedback_save_keeps_the_book_star_on_the_new_spine_scan(self):
@@ -77,7 +80,7 @@ class TableChecks(unittest.TestCase):
             self.assertEqual(store.tables.get('books', cid, book)['spine_scan'], '1-2')
 
     @unittest.skipUnless(os.getenv('SHELFSCAN_TEST_AZURITE') == '1', 'requires Azurite')
-    def test_second_registration_with_different_files_keeps_the_first_reference_set(self):
+    def test_concurrent_registrations_under_the_same_reference_set_name_keep_only_one_submissions_files(self):
         storage = emulator.store()
         key = 'fixture-' + secrets.token_hex(5)
         rows = [[dict(name=f'{prefix}-sales.csv', order=0, kind='sales', sha256='sample'),

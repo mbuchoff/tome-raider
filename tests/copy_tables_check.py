@@ -71,15 +71,16 @@ class CutoverChecks(unittest.TestCase):
             cli('tools.copy_tables', '--activate', expected_failure='matching completed final copy')
             legacy_rid = 'rollback-fixture-run'
             store.put_json(repo.run_key(cid, legacy_rid), {'created': '2026-12-02T12:00:00+00:00', 'status': 'done',
-                           'baseline': {'sha': version.ROLLBACK_REVISION}})
+                           'baseline': {'sha': '7ed136200708c814609c15ec70cfdf6d3b784bbf'}})
             store.put_json(repo.results_key(cid, legacy_rid), store.get_json(repo.results_key(cid, rid))[0])
             store.put_json(repo.marks_key(cid), {'fixture-book': dict(mark, note='Recheck', at='2026-12-02T12:00:00+00:00')})
             cli('tools.copy_tables', '--since', saved, '--final-copy')
             activate()
             self.assertEqual(store.tables.get('marks', 'mark', f'{cid}_fixture-book')['note'], 'Recheck')
-            self.assertEqual(repo.load_run(store, cid, legacy_rid)['version'], version.ROLLBACK_VERSION)
+            self.assertEqual(repo.load_run(store, cid, legacy_rid)['version'], 'specialty-genres-always')
             restored_paths = store.get_json(repo.paths_key(cid, legacy_rid))[0]['spine_scans']['1-1']
             self.assertIn('binding?', restored_paths)
+            self.assertEqual(restored_paths[-1], 'skipped')
             for key in copy_tables.LAUNCH_VERSIONS:
                 self.assertEqual(set(replay.read(store, key)[1]), {f'{rid}_1-1', f'{legacy_rid}_1-1'})
             another = str(Path(folder, 'next-inventory.json'))
@@ -87,7 +88,7 @@ class CutoverChecks(unittest.TestCase):
             cli('tools.copy_tables', '--since', saved, '--final-copy', expected_failure='open rollback interval')
             cli('tools.copy_tables', '--activate', expected_failure='matching completed final copy')
 
-    def test_final_copy_activation_and_rollback_delta(self):
+    def test_activating_table_storage_requires_v5_and_v5_1_replays_and_imports_feedback_removals_from_rollback(self):
         base = Path('var')
         base.mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir=base) as folder:
@@ -124,8 +125,12 @@ class CutoverChecks(unittest.TestCase):
             with patch.object(version, 'inputs', return_value=effective):
                 with self.assertRaisesRegex(ValueError, 'final replay'):
                     copy_tables.activate(current)
-                for entry in version.entries()[-2:]:
-                    replay.publish(current, entry, {f'{rid}_2-1': {'outcome': 'skipped'}}, inputs=effective, cutover=token)
+                v5, v51 = version.entries()[-2:]
+                rows = {f'{rid}_2-1': {'outcome': 'skipped'}}
+                replay.publish(current, v5, rows, inputs=effective, cutover=token)
+                with self.assertRaisesRegex(ValueError, 'final replay for specialty-genres-always'):
+                    copy_tables.activate(current)
+                replay.publish(current, v51, rows, inputs=effective, cutover=token)
                 paths_key = repo.paths_key(cid, rid)
                 original = current.get_json(paths_key)[0]
                 current.put_json(paths_key, dict(original, spine_scans={}))
@@ -135,11 +140,12 @@ class CutoverChecks(unittest.TestCase):
                 copy_tables.activate(current)
                 copy_tables.activate(current)
 
-            current.tables.delete('stars', 'run', rid)
             current.tables.put('marks', 'mark', f'{cid}_sample-book', {'should_pull': True, 'note': 'Newer table answer',
                                                                       'at': '2026-12-02T12:00:00+00:00'})
             current.tables.put('stars', 'book', f'{cid}_sample-book', {'at': at})
             snapshot = copy_tables.snapshot(legacy, current)
+            self.assertEqual(snapshot['stars'][rid], snapshot['table_stars'][rid])
+            legacy.put_json(repo.STARS_KEY, {})
             legacy.put_json(repo.marks_key(cid), {'sample-book': dict(mark, verdict=None, tags=['checked'])})
             for _ in range(2):
                 copy_tables.copy(legacy, current, root / 'cache', previous=snapshot, references=False)

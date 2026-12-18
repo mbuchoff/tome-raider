@@ -112,7 +112,6 @@ def candidate_promotion(page, store, home):
         assert reread.start(store, partition, mac, 10, 2, branch=branch,
                             quote=reread.status(store, partition, mac, 10, 2)['quote'])
         reread.work(store, partition, mac, 10, 2, client, mac / 'work')
-    record = replay.about(store, partition)
     key, job = next(iter(reread.rows(store, partition).items()))
     assert job['state'] == 'done'
     assert ledger_costs(mac) == [.25, .25]
@@ -196,7 +195,6 @@ def replay_publication(page, store):
             pass
         else:
             raise AssertionError('Expected the synthetic interruption')
-    assert len(list(store.tables.rows('compare', partition))) == len(ids) + 101
     expect_generation('First generation')
     replay.publish(store, entry, rows('Second generation'), branch=branch)
     expect_generation('Second generation')

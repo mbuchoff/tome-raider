@@ -9,7 +9,7 @@ from shelfscan.store import LocalStore
 
 
 class CompareChecks(unittest.TestCase):
-    def test_an_ambiguous_newer_covered_scan_is_not_scored_on_an_older_run(self):
+    def test_compare_uses_the_older_run_on_one_side_and_flags_a_tie_between_two_spine_scans_on_the_other(self):
         Path('var').mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir='var') as root:
             store = LocalStore(Path(root) / 'store')
@@ -18,20 +18,25 @@ class CompareChecks(unittest.TestCase):
             older = self.save_run(store, cid, [spine])
             books.update(store, older, '1-1', mark_fields={'should_pull': False})
             newer = self.save_run(store, cid, [dict(spine, pos=1), dict(spine, pos=2)])
-            entry = version.current()
+            before, after = version.entries()[-2:]
             first = f"{older['id']}_1-1"
-            second = f"{newer['id']}_1-1"
             skipped = {'outcome': 'skipped', 'path': ['rules', 'final', 'skipped'], 'untested': []}
-            replay.publish(store, entry, {first: skipped, second: skipped, f"{newer['id']}_1-2": skipped})
-            score = compare.compare(compare.Scope(store), entry['id'], entry['id'])
-            self.assertEqual(score['score']['of'], 0)
-            self.assertEqual(score['score']['unscored'], 1)
-            self.assertEqual(len(score['apart']['ambiguous']), 1)
+            replay.publish(store, before, {first: skipped})
+            replay.publish(store, after, {first: skipped, f"{newer['id']}_1-1": skipped, f"{newer['id']}_1-2": skipped})
 
-            # A side that stops covering the newer run can still score the older spine.
-            replay.publish(store, entry, {first: skipped})
-            score = compare.compare(compare.Scope(store), entry['id'], entry['id'])
-            self.assertEqual(score['score']['of'], 1)
+            for left, right, covered, ambiguous in (
+                (before, after, 'before', 'after'),
+                (after, before, 'after', 'before'),
+            ):
+                with self.subTest(covered=covered, ambiguous=ambiguous):
+                    score = compare.compare(compare.Scope(store), left['id'], right['id'])
+                    row, = score['marked']
+                    self.assertEqual(row[covered]['run_id'], older['id'])
+                    self.assertEqual(row[covered]['spine_scan'], '1-1')
+                    self.assertIsNone(row[ambiguous])
+                    self.assertEqual(row[f'{ambiguous}_gap'], 'ambiguous')
+                    self.assertEqual(score['apart']['ambiguous'], [row])
+                    self.assertEqual((score['score']['of'], score['score']['unscored']), (0, 1))
 
     def test_failed_publication_keeps_the_previous_generation_and_label(self):
         Path('var').mkdir(exist_ok=True)
