@@ -66,7 +66,7 @@ tome-flowchart { display: block; min-width: 0; }
   background: #f8faf8 radial-gradient(#d4ddd7 1px, transparent 1px) 0 0 / 16px 16px;
 }
 .chart-size { position: relative; overflow: hidden; margin-inline: auto; }
-.chart-evidence { margin: .65rem .75rem 0; font-size: .875rem; }
+.chart-evidence { position: sticky; left: .75rem; margin: .65rem .75rem 0; font-size: .875rem; }
 .chart { position: absolute; inset: 0 auto auto 0; transform-origin: top left; }
 .chart-arrows { position: absolute; inset: 0; }
 .chart-arrow > path { stroke: #647973; stroke-width: 1.5; fill: none; stroke-linejoin: round; }
