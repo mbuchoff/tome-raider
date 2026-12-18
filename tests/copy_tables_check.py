@@ -1,15 +1,76 @@
 """Exercise a drained final copy and effective legacy feedback reconciliation with synthetic data."""
+from io import BytesIO
+import os
+import shutil
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+from zipfile import ZipFile
 
 from shelfscan import replay, repo, version
 from shelfscan.store import LocalStore
 from tools import copy_tables
+from tests import emulator
 
 
 class CutoverChecks(unittest.TestCase):
+    @unittest.skipUnless(os.getenv('SHELFSCAN_CUTOVER_AZURITE') == '1', 'requires a disposable cutover account')
+    def test_v5_and_v5_1_replays_cover_the_marked_book_after_azure_switch_and_rollback(self):
+        store = emulator.store()
+        if store.container.exists():
+            self.fail('The cutover fixture must use a fresh container')
+        store.container.create_container()
+        csv = b'Title,Sold Price\nAn unrelated title,80\n'
+        workbook = BytesIO()
+        with ZipFile(workbook, 'w') as book:
+            book.writestr('xl/workbook.xml', '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheets/></workbook>')
+            book.writestr('xl/_rels/workbook.xml.rels', '<Relationships/>')
+        for name in (*copy_tables.BASE_SALES, *copy_tables.EXTRA_SALES, 'first_editions_2026-11-08.xlsx'):
+            store.put_bytes(f'reference/{name}', csv if name.endswith('.csv') else workbook.getvalue())
+        store.put_json('reference/collections.json', {'works': []})
+        cid, rid = 'fixture-capture', 'fixture-run'
+        at = '2026-12-01T12:00:00+00:00'
+        scan = dict(shelf=1, pos=1, title='Plain paperback', author='Example Author', format='paperback',
+                    x0=1, x1=10, y0=1, y1=70)
+        photos = [{'file': 'upload1.jpg', 'name': 'fixture', 'category': 'rare'}]
+        store.put_bytes(repo.photo_key(cid, photos[0]['file']), b'synthetic photo')
+        store.put_json(repo.capture_key(cid), {'photos': photos, 'created': at})
+        store.put_json(repo.run_key(cid, rid), {'created': at, 'version': 'binding-closeup', 'status': 'done'})
+        store.put_json(repo.results_key(cid, rid), {'photos': [{'file': photos[0]['file'], 'category': 'rare', 'readings': [scan]}]})
+        mark = {'run_id': rid, 'book': dict(scan, photo=1), 'verdict': 'not', 'at': at}
+        store.put_json(repo.marks_key(cid), {'fixture-book': mark})
+
+        def cli(module, *args):
+            finished = subprocess.run([sys.executable, '-m', module, '--azure', *args],
+                                      env=environment, timeout=90, text=True, capture_output=True)
+            self.assertEqual(finished.returncode, 0, finished.stdout + finished.stderr)
+
+        def activate():
+            cli('tools.replay', '--version', 'binding-closeup', '--verify-own')
+            cli('tools.replay', '--version', 'specialty-genres-always')
+            cli('tools.copy_tables', '--activate')
+
+        with tempfile.TemporaryDirectory(dir=Path('var').resolve()) as folder:
+            data = Path(folder, 'assets')
+            data.mkdir()
+            for name in ('rules.json', 'given-names.txt', 'frequent-authors.tsv', 'watchlist.txt'):
+                shutil.copyfile(Path(version.HERE, 'data', name), data / name)
+            environment = dict(os.environ, SHELFSCAN_DATA=str(data), SHELFSCAN_HOME=folder)
+            saved = str(Path(folder, 'inventory.json'))
+            cli('tools.copy_tables', '--create')
+            cli('tools.copy_tables', '--final-copy')
+            activate()
+            cli('tools.copy_tables', '--snapshot', saved)
+            store.put_json(repo.marks_key(cid), {'fixture-book': dict(mark, note='Recheck', at='2026-12-02T12:00:00+00:00')})
+            cli('tools.copy_tables', '--since', saved, '--final-copy')
+            activate()
+            self.assertEqual(store.tables.get('marks', 'mark', f'{cid}_fixture-book')['note'], 'Recheck')
+            for key in copy_tables.LAUNCH_VERSIONS:
+                self.assertEqual(set(replay.read(store, key)[1]), {f'{rid}_1-1'})
+
     def test_final_copy_activation_and_rollback_delta(self):
         base = Path('var')
         base.mkdir(exist_ok=True)
@@ -47,7 +108,13 @@ class CutoverChecks(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'final replay'):
                     copy_tables.activate(current)
                 for entry in version.entries()[-2:]:
-                    replay.publish(current, entry, {}, inputs=effective, cutover=token)
+                    replay.publish(current, entry, {f'{rid}_2-1': {'outcome': 'skipped'}}, inputs=effective, cutover=token)
+                paths_key = repo.paths_key(cid, rid)
+                original = current.get_json(paths_key)[0]
+                current.put_json(paths_key, dict(original, spine_scans={}))
+                with self.assertRaisesRegex(ValueError, 'saved paths that disagree'):
+                    copy_tables.activate(current)
+                current.put_json(paths_key, original)
                 copy_tables.activate(current)
                 copy_tables.activate(current)
 

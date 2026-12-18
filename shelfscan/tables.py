@@ -4,11 +4,28 @@ import json
 import os
 import tempfile
 from pathlib import Path
+import re
 
 from .store import Conflict, LocalStore, NotFound
 
 NAMES = ('captures', 'runs', 'books', 'marks', 'stars', 'refsets', 'compare')
 _OWNER = ('store', 'container')
+
+
+def _component(value):
+    if (not isinstance(value, str) or value in ('', '.', '..') or len(value.encode('utf-16-le')) > 1024
+            or re.search(r'[/\\#?\x00-\x1f\x7f-\x9f]', value)):
+        raise ValueError('Invalid table key')
+    return value
+
+
+def _keys(name, partition=None, row=None):
+    if name not in NAMES:
+        raise ValueError('Unknown storage table')
+    if partition is not None:
+        _component(partition)
+    if row is not None:
+        _component(row)
 
 
 class LocalTables:
@@ -24,6 +41,9 @@ class LocalTables:
         return None
 
     def create_partition(self, name, partition, rows):
+        _keys(name, partition)
+        for row in rows:
+            _component(row)
         with tempfile.TemporaryDirectory(dir=self.files.root) as scratch:
             staged = Path(scratch, 'partition')
             staged.mkdir()
@@ -39,22 +59,39 @@ class LocalTables:
                 raise
 
     def get(self, name, partition, row):
+        _keys(name, partition, row)
         return self.files.get_json(f'{name}/{partition}/{row}.json')[0]
 
     def read(self, name, partition, row):
+        _keys(name, partition, row)
         return self.files.get_json(f'{name}/{partition}/{row}.json')
 
     def put(self, name, partition, row, properties, *, create=False, match=None):
+        _keys(name, partition, row)
         self.files.put_json(f'{name}/{partition}/{row}.json', properties, if_none_match=create, if_match=match)
 
     def write_batch(self, name, partition, rows):
+        _keys(name, partition)
+        for key, _ in rows:
+            _component(key)
         for key, fields in rows:
             self.put(name, partition, key, fields)
 
     def delete(self, name, partition, row, *, match=None):
+        _keys(name, partition, row)
         self.files.delete(f'{name}/{partition}/{row}.json', if_match=match)
 
+    def delete_batch(self, name, partition, keys):
+        _keys(name, partition)
+        for key in keys:
+            _component(key)
+        for key in keys:
+            self.delete(name, partition, key)
+
     def rows(self, name, partition=None, *, prefix=None, row_key=None, field=None):
+        _keys(name, partition, row_key)
+        if prefix is not None:
+            _component(prefix)
         base = f'{name}/{partition}/' if partition is not None else f'{name}/'
         for key in self.files.list(base):
             _, part, file = key.split('/')
@@ -69,10 +106,13 @@ class LocalTables:
 
 
 class AzureTables:
-    def __init__(self, connection_string, owner):
+    def __init__(self, connection_string, owner, guard=lambda: None):
         from azure.data.tables import TableServiceClient
-        self.service = TableServiceClient.from_connection_string(connection_string)
+        self.service = TableServiceClient.from_connection_string(
+            connection_string, retry_total=0, connection_timeout=5, read_timeout=10
+        )
         self.owner = owner
+        self.guard = guard
         self._verified = False
 
     def verify(self):
@@ -108,6 +148,10 @@ class AzureTables:
         return self.service.get_table_client(name)
 
     def create_partition(self, name, partition, rows):
+        _keys(name, partition)
+        for row in rows:
+            _component(row)
+        self.guard()
         from azure.data.tables import TableTransactionError
         try:
             self._table(name).submit_transaction([
@@ -119,9 +163,11 @@ class AzureTables:
             raise
 
     def get(self, name, partition, row):
+        _keys(name, partition, row)
         return self.read(name, partition, row)[0]
 
     def read(self, name, partition, row):
+        _keys(name, partition, row)
         from azure.core.exceptions import ResourceNotFoundError
         try:
             entity = self._table(name).get_entity(partition, row)
@@ -130,6 +176,8 @@ class AzureTables:
             raise NotFound((name, partition, row)) from exc
 
     def put(self, name, partition, row, properties, *, create=False, match=None):
+        _keys(name, partition, row)
+        self.guard()
         from azure.core import MatchConditions
         from azure.core.exceptions import ResourceExistsError, ResourceModifiedError, ResourceNotFoundError
         from azure.data.tables import UpdateMode
@@ -146,22 +194,53 @@ class AzureTables:
             raise Conflict((name, partition, row)) from exc
 
     def write_batch(self, name, partition, rows):
+        _keys(name, partition)
+        for key, _ in rows:
+            _component(key)
+        self.guard()
         from azure.data.tables import UpdateMode
         table = self._table(name)
         for offset in range(0, len(rows), 100):
+            self.guard()
             table.submit_transaction([('upsert', dict(fields, PartitionKey=partition, RowKey=key), {'mode': UpdateMode.REPLACE})
                                       for key, fields in rows[offset:offset + 100]])
 
     def delete(self, name, partition, row, *, match=None):
+        _keys(name, partition, row)
+        self.guard()
         from azure.core import MatchConditions
         from azure.core.exceptions import ResourceModifiedError, ResourceNotFoundError
         options = {'etag': match, 'match_condition': MatchConditions.IfNotModified} if match is not None else {}
         try:
             self._table(name).delete_entity(partition, row, **options)
-        except (ResourceModifiedError, ResourceNotFoundError) as exc:
+        except ResourceNotFoundError as exc:
+            if match is not None:
+                raise Conflict((name, partition, row)) from exc
+        except ResourceModifiedError as exc:
             raise Conflict((name, partition, row)) from exc
 
+    def delete_batch(self, name, partition, keys):
+        _keys(name, partition)
+        for key in keys:
+            _component(key)
+        self.guard()
+        from azure.data.tables import TableTransactionError
+        table = self._table(name)
+        for offset in range(0, len(keys), 100):
+            self.guard()
+            batch = keys[offset:offset + 100]
+            try:
+                table.submit_transaction([('delete', dict(PartitionKey=partition, RowKey=key)) for key in batch])
+            except TableTransactionError as exc:
+                if exc.status_code != 404:
+                    raise
+                for key in batch:
+                    self.delete(name, partition, key)
+
     def rows(self, name, partition=None, *, prefix=None, row_key=None, field=None):
+        _keys(name, partition, row_key)
+        if prefix is not None:
+            _component(prefix)
         table = self._table(name)
         filters, params = [], {}
         if partition is not None:

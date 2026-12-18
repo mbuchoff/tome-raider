@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from shelfscan import books, flowchart, repo, version
 from shelfscan.store import LocalStore
@@ -11,6 +12,37 @@ from tests import emulator
 
 
 class TableChecks(unittest.TestCase):
+    def test_reference_sets_reject_names_with_path_separators_or_reserved_characters(self):
+        with tempfile.TemporaryDirectory(dir=Path('var').resolve()) as root:
+            store = emulator.store() if os.getenv('SHELFSCAN_TEST_AZURITE') == '1' else LocalStore(Path(root, 'store'))
+            store.tables.create()
+            for key in ('../runs', 'nested/set', '.', 'invalid?', 'invalid\\name'):
+                with self.subTest(key=key), self.assertRaises(ValueError):
+                    store.tables.create_partition('refsets', key, {'valid': {'order': 0}})
+
+    def test_a_note_reuses_the_book_when_a_saved_mark_loses_its_acknowledgement(self):
+        with tempfile.TemporaryDirectory(dir=Path('var').resolve()) as root:
+            store = LocalStore(Path(root, 'store'))
+            cap = repo.create_capture(store, [('sample.jpg', b'image')], {'category': 'rare'})
+            cid = cap['id']
+            run = repo.start_run(store, cid, 2)
+            run.update(status='done', finished=repo.now_iso())
+            repo.save_run(store, run)
+            scan = {'title': 'Fiction', 'shelf': 1, 'x0': 10, 'x1': 25, 'y0': 10, 'y1': 90}
+            store.put_json(repo.results_key(cid, run['id']), {'photos': [{'file': 'upload1.jpg', 'readings': [scan]}]})
+            put = store.tables.put
+
+            def lose_reply(table, partition, key, row, **options):
+                put(table, partition, key, row, **options)
+                if table == 'marks':
+                    raise OSError('response lost')
+
+            with patch.object(store.tables, 'put', side_effect=lose_reply), self.assertRaises(OSError):
+                books.update(store, run, '1-1', mark_fields={'should_pull': True})
+            (_, book), = books.feedback(store, cid)
+            self.assertEqual(books.update(store, run, '1-1', mark_fields={'note': 'Inspect the jacket'})['book'], book)
+            self.assertEqual(len(list(store.tables.rows('marks', 'mark'))), 1)
+
     def test_answer_note_and_star_share_a_book_across_runs(self):
         with tempfile.TemporaryDirectory(dir=Path('var').resolve()) as root:
             store = emulator.store() if os.getenv('SHELFSCAN_TEST_AZURITE') == '1' else LocalStore(Path(root, 'store'))

@@ -31,14 +31,18 @@ class PublicPolicy(unittest.TestCase):
             (root / 'azure.log').write_text('Account' + 'Key=' + fake)
             (root / 'catalogue.json').write_text(json.dumps({'photos': [{'file': 'synthetic', 'readings': [], 'pulls': []}]}))
             (root / 'thumbnail.bin').write_bytes(bytes.fromhex('ffd8ff') + b'made-up-image')
+            (root / 'output.log').write_text('Scan finished ' + json.dumps({
+                'capture': 'fixture', 'run': 'sample', 'version': 'fixture', 'pulls': [], 'leads': []
+            }))
+            (root / 'local.html').write_text('<h1>Scan report</h1><a href="store/captures/sample/photos/upload1.jpg">Open</a>')
             git('add', '.')
             git('commit', '-qm', 'Add disposable examples')
-            git('rm', 'generated-real.js', 'sheet.xlsx', 'render.js', 'render.html', 'azure.log', 'catalogue.json', 'thumbnail.bin')
+            git('rm', 'generated-real.js', 'sheet.xlsx', 'render.js', 'render.html', 'azure.log', 'catalogue.json', 'thumbnail.bin', 'output.log', 'local.html')
             git('commit', '-qm', 'Remove the examples')
             original = Path.cwd()
             try:
                 os.chdir(root)
-                expected = ['azure.log', 'catalogue.json', 'generated-real.js', 'render.html', 'render.js', 'sheet.xlsx', 'thumbnail.bin']
+                expected = ['azure.log', 'catalogue.json', 'generated-real.js', 'local.html', 'output.log', 'render.html', 'render.js', 'sheet.xlsx', 'thumbnail.bin']
                 self.assertEqual(public_check.check(base, 'HEAD'), expected)
                 self.assertEqual(public_check.check(None, 'HEAD'), expected)
             finally:

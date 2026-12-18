@@ -9,10 +9,12 @@ import os
 from shelfscan import books, flowchart, refsets, repo, replay, version
 from shelfscan.anthologies import Collections
 from shelfscan.refdata import DATA
-from shelfscan.store import BlobStore, Conflict, LocalStore, NotFound, open_store
+from shelfscan.store import BlobStore, Conflict, LocalStore, MIGRATING, NotFound, open_store
 
 CUTOVER = 'migration/table-switch.json'
 FINAL_COPY = 'migration/final-copy.json'
+FEEDBACK_DELTA = 'migration/feedback-delta.json'
+LAUNCH_VERSIONS = ('binding-closeup', 'specialty-genres-always')
 BASE_SALES = ('sales_report.xlsx', 'master_list_2022.xlsx')
 EXTRA_SALES = ('first_editions.xlsx', 'easton_franklin.xlsx', 'special_editions.csv',
                'specialty_genres.csv', 'paperback_bookclub.csv')
@@ -47,6 +49,10 @@ def _legacy_inventory(source):
             old = _json(source, repo.run_key(cid, rid))
             if not old:
                 continue
+            if not repo.valid_id(rid):
+                raise ValueError(f'Invalid legacy Run ID: {rid}')
+            if old.get('status') == 'done' and not source.exists(repo.results_key(cid, rid)):
+                raise ValueError(f'Finished legacy Run {rid} has no saved results')
             if rid in runs:
                 raise ValueError(f'Legacy Run {rid} belongs to two Captures')
             runs[rid] = dict(capture=cid, run=old)
@@ -56,6 +62,8 @@ def _legacy_inventory(source):
             if choice in ('worth', 'should', 'not') or note:
                 marks[f'{cid}_{book}'] = {k: mark[k] for k in ('run_id', 'book', 'at')} | dict(verdict=choice, note=note)
     stars = {rid: {'at': star['at']} for rid, star in _json(source, repo.STARS_KEY, {}).items()}
+    if not captures:
+        raise ValueError('Source contains no legacy Captures')
     return dict(captures=captures, runs=runs, marks=marks, stars=stars)
 
 
@@ -162,20 +170,26 @@ def _matches_snapshot(target, cid, book, previous):
                                                            for k in ('run_id', 'spine_scan')))
 
 
-def copy(source, target, cache, *, previous=None, references=True, final=False):
+def copy(source, target, cache, *, previous=None, references=True, final=False, source_inventory=None):
     rolling = previous is not None
     target.tables.verify()
     if rolling and (previous.get('source'), previous.get('target')) != (source.identity, target.identity):
         raise ValueError('The rollback inventory belongs to different storage')
     if not rolling and target.exists(CUTOVER):
         raise ValueError('The store has switched to tables. A full legacy copy would overwrite newer feedback.')
-    src = _legacy_inventory(source)
+    src = source_inventory if source_inventory is not None else _legacy_inventory(source)
+    state = _json(target, MIGRATING, {})
+    if state.get('source') and state['source'] != source.identity:
+        raise ValueError('The previous copy used a different legacy source')
+    prior = previous or state
+    if set(prior.get('captures', ())) - src['captures'].keys() or set(prior.get('runs', ())) - src['runs'].keys():
+        raise ValueError('The legacy source lost Captures or Runs since the last copy')
     entries = version.entries()
     versions = {entry['id']: entry for entry in entries}
     active = [rid for rid, fields in src['runs'].items() if fields['run'].get('status') in ('queued', 'running')]
     if final and active:
         raise ValueError(f'Legacy writers must be paused and drained. Active Runs: {", ".join(active)}')
-    catalogue = Collections(None, [], catalogue=_json(source, 'reference/collections.json', {}))
+    catalogue = Collections([], catalogue=_json(source, 'reference/collections.json', {}))
     by_capture = {cid: [] for cid in src['captures']}
     for rid, record in src['runs'].items():
         by_capture[record['capture']].append((rid, record['run']))
@@ -199,6 +213,7 @@ def copy(source, target, cache, *, previous=None, references=True, final=False):
         _references(target, cache)
     counts = Counter()
     want_marks = set()
+    changes = {}
     for cid, capture in src['captures'].items():
         cap_photos = capture['photos']
         dest = destination[cid]
@@ -255,20 +270,18 @@ def copy(source, target, cache, *, previous=None, references=True, final=False):
             sid = _legacy_book(mark or prior, cap_photos, converted[rid])
             if rolling:
                 book = _placed_id(target, target_cid, rid, sid, book)
-                if not _matches_snapshot(target, target_cid, book, previous):
-                    counts['marks preserved'] += 1
-                    continue
-            if not mark:
-                _delete_mark(target, target_cid, book)
-                counts['marks cleared'] += 1
+                change = dict(capture=target_cid, book=book, run=rid, spine=sid, legacy=mark)
+                destination_key = f'{target_cid}_{book}'
+                current = changes.get(destination_key)
+                if not current or _mark_rank(mark) > _mark_rank(current['legacy']):
+                    changes[destination_key] = change
                 continue
-            choice = mark['verdict']
-            row = {'note': mark['note'], 'at': mark['at']}
-            if choice in ('worth', 'should', 'not'):
-                row['should_pull'] = choice != 'not'
+            row = _mark_value(mark)
             _write_mark(target, target_cid, book, row, rid, sid)
             want_marks.add(f'{target_cid}_{book}')
             counts['marks copied'] += 1
+    if rolling:
+        _reconcile_marks(target, src, previous, changes, counts)
     if not rolling:
         for _, key, _ in list(target.tables.rows('marks', 'mark')):
             if key not in want_marks:
@@ -296,28 +309,100 @@ def copy(source, target, cache, *, previous=None, references=True, final=False):
     return counts
 
 
+def _mark_rank(mark):
+    return mark is not None, repo._when({'created': (mark or {}).get('at'), 'id': (mark or {}).get('run_id', '')})
+
+
+def _mark_value(mark):
+    row = {'note': mark['note'], 'at': mark['at']}
+    if mark['verdict'] in ('worth', 'should', 'not'):
+        row['should_pull'] = mark['verdict'] != 'not'
+    return row
+
+
+def _reconcile_marks(store, source, previous, changes, counts):
+    token = _digest([previous['at'], source['marks']])
+    journal = _json(store, FEEDBACK_DELTA)
+    if journal and journal['token'] != token:
+        raise Conflict('Finish the interrupted rollback feedback copy using the same source before changing it')
+    if journal is None:
+        plan = []
+        for key, change in sorted(changes.items()):
+            cid, book = change['capture'], change['book']
+            saved = _json_table(store, 'marks', 'mark', key)
+            legacy = change.pop('legacy')
+            if legacy:
+                row = _mark_value(legacy)
+                if saved and repo._when({'created': saved['at']}) >= repo._when({'created': row['at']}):
+                    counts['marks preserved'] += 1
+                    continue
+                change['value'] = row
+            elif not _matches_snapshot(store, cid, book, previous):
+                counts['marks preserved'] += 1
+                continue
+            plan.append(change)
+        journal = dict(token=token, changes=plan)
+        store.put_json(FEEDBACK_DELTA, journal, if_none_match=True)
+    for change in journal['changes']:
+        cid, book = change['capture'], change['book']
+        if 'value' in change:
+            _write_mark(store, cid, book, change['value'], change['run'], change['spine'])
+            counts['marks copied'] += 1
+        else:
+            _delete_mark(store, cid, book)
+            counts['marks cleared'] += 1
+    store.delete(FEEDBACK_DELTA)
+
+
 def inventory(target):
     data = dict(captures=repo.captures(target), runs=repo.all_runs(target),
                 marks=_table_mark_snapshot(target), stars=_table_star_snapshot(target))
     counts = {name: len(rows) for name, rows in data.items()}
     counts['books'] = len(books.feedback(target))
-    counts['paths'] = sum(key.endswith('/paths.json') for key in target.list('captures/'))
-    return dict(digest=_digest(data), counts=counts)
+    counts['paths'] = 0
+    marked_captures = {key.split('_', 1)[0] for key in data['marks']}
+    covered = []
+    artifacts = {}
+    photos = {capture['id']: capture['photos'] for capture in data['captures']}
+    for run in data['runs']:
+        cid, rid = run['capture_id'], run['id']
+        result = _json(target, repo.results_key(cid, rid))
+        paths = _json(target, repo.paths_key(cid, rid))
+        if (run['status'] == 'done' or result) and (result is None or paths is None):
+            raise ValueError(f'Run {rid} has incomplete result or path files')
+        if paths is not None:
+            ids = {scan['id']: scan['outcome'] for scan in flowchart.spine_scans(photos[cid], result)}
+            frozen = paths.get('spine_scans')
+            if frozen is None or frozen.keys() != ids.keys() or any(
+                    not path or path[-1] != ids[sid] for sid, path in frozen.items()):
+                raise ValueError(f'Run {rid} has saved paths that disagree with its results')
+            counts['paths'] += 1
+            if cid in marked_captures and repo.readable(run):
+                covered.extend(f'{rid}_{sid}' for sid in paths['spine_scans'])
+        artifacts[rid] = _digest([result, paths])
+    return dict(digest=_digest([data, artifacts]), counts=counts, coverage=replay.coverage(covered))
 
 
 def activate(target):
     receipt = _json(target, FINAL_COPY)
-    if not receipt or receipt['target'] != target.identity or receipt['inventory'] != inventory(target):
+    if not receipt or receipt['target'] != target.identity:
         raise ValueError('Run the drained final copy before activating tables')
-    for entry in version.entries()[-2:]:
-        about, rows = replay.read(target, entry['id'])
-        inputs = version.inputs(target, entry, verify_bytes=True)
-        if about.get('inputs') != inputs or about.get('cutover') != receipt['token'] or about.get('row_count') != len(rows):
-            raise ValueError(f"Publish and read back the final replay for {entry['id']} before activating")
     existing = _json(target, CUTOVER)
-    if existing and existing['token'] == receipt['token']:
+    if existing and existing['token'] == receipt['token'] and not target.exists(MIGRATING):
         return
+    if receipt['inventory'] != inventory(target):
+        raise ValueError('The drained inventory has changed. Repeat the final copy before activating')
+    entries = {entry['id']: entry for entry in version.entries()}
+    for key in LAUNCH_VERSIONS:
+        entry = entries[key]
+        about, rows = replay.read(target, key)
+        inputs = version.inputs(target, entry, verify_bytes=True)
+        if (about.get('inputs') != inputs or about.get('cutover') != receipt['token']
+                or about.get('row_count') != len(rows) or replay.coverage(rows) != receipt['inventory']['coverage']):
+            raise ValueError(f"Publish and read back the final replay for {key} before activating")
     target.put_json(CUTOVER, {'at': repo.now_iso(), 'token': receipt['token']})
+    target.delete(MIGRATING)
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -334,15 +419,22 @@ def main():
     args = parser.parse_args()
     if args.azure and not os.environ.get('AZURE_STORAGE_CONNECTION_STRING'):
         parser.error('--azure requires AZURE_STORAGE_CONNECTION_STRING')
+    if args.source and not args.source.is_dir():
+        parser.error('--source must be an existing legacy directory')
     destination = open_store(args.local)
     source = LocalStore(args.source) if args.source else destination
     if args.create:
         if isinstance(destination, BlobStore) and not destination.container.exists():
             raise ValueError('The destination blob container must already exist')
         destination.tables.create()
-    with destination.mutate():
+    with destination.mutate(maintenance=True) as own:
         if args.snapshot:
-            args.snapshot.write_text(json.dumps(snapshot(source, destination)))
+            if any(run['status'] in ('queued', 'running') for run in repo.all_runs(destination)):
+                raise ValueError('Pause and drain table Runs before taking the rollback inventory')
+            current = snapshot(source, destination)
+            own()
+            destination.put_json(MIGRATING, {'source': source.identity})
+            args.snapshot.write_text(json.dumps(current))
             return
         if args.activate:
             if args.final_copy or args.since:
@@ -351,11 +443,25 @@ def main():
             print('Tables activated')
             return
         previous = json.loads(args.since.read_text()) if args.since else None
-        counts = copy(source, destination, args.cache, previous=previous, final=args.final_copy)
+        before = _legacy_inventory(source)
+        state = _json(destination, MIGRATING)
+        if state and state.get('source') != source.identity:
+            raise ValueError('The previous copy used a different legacy source')
+        if previous and (previous.get('source'), previous.get('target')) != (source.identity, destination.identity):
+            raise ValueError('The rollback inventory belongs to different storage')
+        if previous is None and destination.exists(CUTOVER):
+            raise ValueError('The store has switched to tables. A full legacy copy would overwrite newer feedback.')
+        if state is None:
+            destination.put_json(MIGRATING, {'source': source.identity}, if_none_match=True)
+        counts = copy(source, destination, args.cache, previous=previous, final=args.final_copy, source_inventory=before)
+        own()
+        destination.put_json(MIGRATING, dict(source=source.identity, captures=sorted(before['captures']),
+                                            runs=sorted(before['runs'])))
         saved = inventory(destination) if args.final_copy else {'counts': {'captures': len(repo.captures(destination))}}
         if args.final_copy:
             destination.put_json(FINAL_COPY, dict(target=destination.identity, inventory=saved,
-                                                 token=repo.now_iso('microseconds')))
+                                                 token=repo.now_iso('microseconds'), coverage=saved['coverage'],
+                                                 source_signature=replay.source_signature(destination)))
         print(f'Copied: {dict(counts)}; destination: {saved["counts"]}')
 
 

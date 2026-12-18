@@ -78,7 +78,7 @@ EOF
     read -r answer
     case "$answer" in y|Y|yes|YES) ;; *) exit 1 ;; esac
   fi
-  "$PYTHON" -m tools.replay --prepare "$TMP/replay.json" --by deploy.sh
+  "$PYTHON" -m tools.replay --prepare "$TMP/replay.json" --by deploy.sh --azure
   git archive --format=zip -o "$TMP/app.zip" HEAD app.py requirements.txt shelfscan templates pages data tools
   REVISION=$(git rev-parse HEAD)
   "$PYTHON" - "$TMP/app.zip" "$REVISION" <<'EOF'
@@ -86,7 +86,7 @@ import json, sys, zipfile
 with zipfile.ZipFile(sys.argv[1], 'a', zipfile.ZIP_DEFLATED) as archive:
     archive.writestr('version.json', json.dumps({'sha': sys.argv[2]}))
 EOF
-  "$PYTHON" -m tools.replay --publish "$TMP/replay.json" --by deploy.sh
+  "$PYTHON" -m tools.replay --publish "$TMP/replay.json" --by deploy.sh --azure
 fi
 
 az webapp config appsettings set -g "$RG" -n "$APP" --settings "@$TMP/settings.json" -o none

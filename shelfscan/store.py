@@ -8,6 +8,12 @@ from urllib.parse import urlsplit
 
 
 CONSOLIDATION = 'migration/consolidation.json'
+MIGRATING = 'migration/in-progress.json'
+
+
+def _check_maintenance(store, maintenance):
+    if not maintenance and (store.exists(CONSOLIDATION) or store.exists(MIGRATING)):
+        raise Conflict('The store is undergoing maintenance')
 
 
 class NotFound(Exception):
@@ -36,13 +42,21 @@ class LocalStore:
         return self._tables
 
     @contextmanager
-    def mutate(self, *, maintenance=False):
+    def mutate(self, *, maintenance=False, scope='write', timeout=10):
         import fcntl
-        with open(self.root + '-write.lock', 'a') as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            if not maintenance and self.exists(CONSOLIDATION):
-                raise Conflict('Resume capture consolidation before changing this store')
-            yield
+        lock_path = self.root + '-' + hashlib.sha256(scope.encode()).hexdigest()[:16] + '.lock'
+        with open(lock_path, 'a') as lock:
+            deadline = time.monotonic() + timeout
+            while True:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError as exc:
+                    if time.monotonic() >= deadline:
+                        raise Conflict('The store is busy') from exc
+                    time.sleep(.1)
+            _check_maintenance(self, maintenance)
+            yield lambda: _check_maintenance(self, maintenance)
 
     def _p(self, key):
         p = os.path.abspath(os.path.join(self.root, *key.split('/')))
@@ -132,9 +146,12 @@ class BlobStore:
     """The same calls on an Azure Blob Storage container. prefix puts every key under a folder (used by the live test)."""
     def __init__(self, connection_string, container='shelfscan', prefix=''):
         from azure.storage.blob import BlobServiceClient
-        self.container = BlobServiceClient.from_connection_string(connection_string).get_container_client(container)
+        self.container = BlobServiceClient.from_connection_string(
+            connection_string, retry_total=0, connection_timeout=5, read_timeout=10
+        ).get_container_client(container)
         self.prefix = prefix
         self._connection_string = connection_string
+        self._active = threading.local()
 
     @property
     def identity(self):
@@ -147,52 +164,82 @@ class BlobStore:
         if self.prefix:
             raise ValueError('A blob prefix cannot isolate Azure tables. Use a dedicated storage account.')
         if not hasattr(self, '_tables'):
-            self._tables = AzureTables(self._connection_string, self.identity)
+            self._tables = AzureTables(self._connection_string, self.identity, self.check_write)
         return self._tables
 
+    def check_write(self):
+        for ownership in getattr(self._active, 'scopes', ()):
+            ownership()
+
     @contextmanager
-    def mutate(self, *, maintenance=False):
-        from azure.core.exceptions import HttpResponseError, ResourceExistsError
+    def mutate(self, *, maintenance=False, scope='write', timeout=10):
+        from azure.core.exceptions import AzureError, HttpResponseError, ResourceExistsError
         from azure.storage.blob import BlobLeaseClient
         self.tables.verify()
-        blob = self._b('migration/write-lock')
+        key = 'migration/write-lock' if scope == 'write' else 'migration/locks/' + hashlib.sha256(scope.encode()).hexdigest()
+        blob = self._b(key)
         try:
             if not blob.exists():
                 blob.upload_blob(b'')
         except ResourceExistsError:
             pass
         lease = BlobLeaseClient(blob)
+        deadline = time.monotonic() + timeout
         while True:
             try:
-                lease.acquire(lease_duration=60, timeout=15)
+                started = time.monotonic()
+                lease.acquire(lease_duration=60, timeout=5, retry_total=0, connection_timeout=5, read_timeout=5)
                 break
             except HttpResponseError as exc:
                 if exc.error_code != 'LeaseAlreadyPresent':
                     raise
-                time.sleep(1)
+                if time.monotonic() >= deadline:
+                    raise Conflict('The store is busy') from exc
+                time.sleep(.2)
         stop = threading.Event()
-        errors = []
+        renewal_lock = threading.Lock()
+        expires = started + 60
+        failure = None
+
+        def ownership():
+            with renewal_lock:
+                if failure or time.monotonic() >= expires - 15:
+                    raise Conflict('The store lease was lost') from failure
+
+        def check():
+            ownership()
+            _check_maintenance(self, maintenance)
 
         def renew():
+            nonlocal expires, failure
             while not stop.wait(15):
                 try:
-                    lease.renew(timeout=15)
-                except HttpResponseError as exc:
-                    errors.append(exc)
+                    started = time.monotonic()
+                    lease.renew(timeout=5, retry_total=0, connection_timeout=5, read_timeout=5)
+                except Exception as exc:
+                    with renewal_lock:
+                        failure = exc
                     return
+                with renewal_lock:
+                    expires = started + 60
 
         thread = threading.Thread(target=renew, daemon=True)
         thread.start()
+        active = getattr(self._active, 'scopes', ())
+        self._active.scopes = (*active, ownership)
         try:
-            if not maintenance and self.exists(CONSOLIDATION):
-                raise Conflict('Resume capture consolidation before changing this store')
-            yield
-            if errors:
-                raise Conflict('The store write lease expired') from errors[0]
+            check()
+            yield check
+            check()
         finally:
+            self._active.scopes = active
             stop.set()
             thread.join()
-            lease.release(timeout=15)
+            try:
+                lease.release(timeout=5, retry_total=0, connection_timeout=5, read_timeout=5)
+            except AzureError:
+                # A lost lease cannot release the new owner's lease ID.
+                pass
 
     def _b(self, key):
         if not key or key.startswith('/') or '..' in key.split('/'): raise ValueError(f'bad key: {key}')
@@ -205,6 +252,7 @@ class BlobStore:
 
     def put_bytes(self, key, data, content_type=None, if_match=None, if_none_match=False):
         """Returns the new etag."""
+        self.check_write()
         from azure.core import MatchConditions
         from azure.core.exceptions import ResourceExistsError, ResourceModifiedError, ResourceNotFoundError
         from azure.storage.blob import ContentSettings
@@ -237,6 +285,7 @@ class BlobStore:
         return sorted(item.name[len(p):].rstrip('/') for item in self.container.walk_blobs(name_starts_with=p, delimiter='/'))
 
     def delete(self, key):
+        self.check_write()
         from azure.core.exceptions import ResourceNotFoundError
         try: self._b(key).delete_blob()
         except ResourceNotFoundError: pass

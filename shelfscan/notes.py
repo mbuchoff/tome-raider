@@ -65,10 +65,10 @@ def add_notes(claude, items, budget, model=OPUS):
     if not todo: return 0
     for x in todo: x['book']['notes_tried'] = True        # from here the price-file list of collections may decide alone
     prompt = NOTES_PROMPT + '\n'.join(describe(i, x) for i, x in enumerate(todo, 1))
-    text = claude.ask(model, None, prompt, 20000, 12000, budget)       # Opus thinks first, so leave room
-    m = re.search(r'\{.*\}', text, re.S)
     for item in todo:
         item['book'].setdefault('attempted', []).append('notes')
+    text = claude.ask(model, None, prompt, 20000, 12000, budget)       # Opus thinks first, so leave room
+    m = re.search(r'\{.*\}', text, re.S)
     try: books = json.loads(m.group(0))['books'] if m else []
     except ValueError: books = []
     done = 0

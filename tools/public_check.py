@@ -14,6 +14,7 @@ SECRET = re.compile(
 PRIVATE_PAYLOADS = (
     {'file', 'readings', 'pulls'}, {'run_id', 'book', 'verdict'}, {'run_id', 'spine_scan', 'should_pull'},
     {'photos', 'price_version', 'cost'}, {'photos', 'photos_read', 'version', 'capture_id'},
+    {'capture', 'run', 'version', 'pulls', 'leads'}, {'capture_id', 'created', 'baseline', 'status'},
 )
 IMAGES = {'.png', '.jpg', '.jpeg', '.heic', '.webp', '.gif', '.avif', '.tif', '.tiff', '.bmp'}
 REPORT_TEMPLATES = {'templates/image.html', 'templates/report.html'}
@@ -39,6 +40,18 @@ def private_blob(filename, data):
             return private_payload(json.loads(data))
         except (UnicodeDecodeError, ValueError):
             return False
+    if suffix in ('.log', '.jsonl', '.ndjson', '.txt'):
+        decoder = json.JSONDecoder()
+        text = data.decode(errors='replace')
+        for match in re.finditer(r'(?m)^[^{}\[\]\r\n]*([\[{])', text):
+            try:
+                payload, _ = decoder.raw_decode(text, match.start(1))
+            except ValueError:
+                continue
+            if private_payload(payload):
+                return True
+    if suffix == '.html' and b'<h1>Scan report</h1>' in data and b'store/captures/' in data:
+        return True
     if suffix in ('.js', '.html'):
         keys = set(re.findall(rb'["\']([a-z_]+)["\']\s*:', data))
         return any({key.encode() for key in group} <= keys for group in PRIVATE_PAYLOADS) or (

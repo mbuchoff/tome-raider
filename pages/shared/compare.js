@@ -1,4 +1,4 @@
-import {decision, json, runURL, versionLink, wireFeedback} from './common.js';
+import {agreement, decision, json, replayWarnings, runURL, versionLink, wireFeedback} from './common.js';
 import {escape, renderFlowchart, wireFlowchart} from './flowchart.js';
 
 const choices = (sides, selected) => sides.map(side =>
@@ -40,7 +40,7 @@ export async function renderCompare(view, versions, drawing) {
 
   const gapNames = {awaiting: 'Awaiting replay', missing: 'Not found', ambiguous: 'Ambiguous'};
   const sideDecision = (row, gap) => decision(gapNames[gap] || row?.outcome, row?.value);
-  async function half(name, side, row, gap) {
+  async function half(name, side, row, gap, shouldPull) {
     if (!row || gap) return `<section><h3>${name}</h3><p>${sideDecision(row, gap)}</p></section>`;
     const selectedSide = known.get(side);
     const chart = row.drawing ? drawings[side]
@@ -48,7 +48,7 @@ export async function renderCompare(view, versions, drawing) {
         : await drawing(row.version, versions);
     return `<section>
       <h3>${name} · ${escape(selectedSide.label)}</h3>
-      <p>${decision(row.outcome, row.value)}</p>
+      <p>${decision(row.outcome, row.value)} ${escape(agreement(shouldPull, row.outcome))}</p>
       ${row.why ? `<p>${escape(row.why)}</p>` : ''}
       ${row.run_id && row.spine_scan ? `<a href="${runURL(row.run_id, row.spine_scan)}">Open spine scan</a>` : ''}
       ${renderFlowchart(chart, {path: row.path, answers: row.answers, omitted: row.omitted, workedOut: row.worked_out})}
@@ -56,7 +56,7 @@ export async function renderCompare(view, versions, drawing) {
   }
   const extra = selected ? `<section class="panel">
     <h2>${escape(title(selected))}</h2>${selected.read_again ? '<p>Read again on a different run</p>' : ''}
-    <div class="pair">${await half('Before', before, selected.before, selected.before_gap)}${await half('After', after, selected.after, selected.after_gap)}</div>
+    <div class="pair">${await half('Before', before, selected.before, selected.before_gap, selected.should_pull)}${await half('After', after, selected.after, selected.after_gap, selected.should_pull)}</div>
   </section>` : anySelected ? '<p>This spine scan is unavailable for the selected sides.</p>' : '';
   const breakdown = [['fixed', 'Fixed'], ['broken', 'Broken'], ['still_wrong', 'Still wrong'], ['still_right', 'Still right'],
     ['unscored', 'Unscored']];
@@ -68,7 +68,8 @@ export async function renderCompare(view, versions, drawing) {
       <label>After<select name="after">${choices(sides, after)}</select></label>
     </form>
     ${context.map(side => `<p><strong>${escape(side.label)}</strong> · Rules on saved spine scans
-      ${side.untested.length ? ` · Not tested: ${side.untested.map(escape).join(', ')}` : ''}</p>`).join('')}
+      ${side.untested.length ? ` · Not tested: ${replayWarnings(side.changes, side.untested).map(escape).join(', ')}` : ''}</p>
+      ${side.changes?.length ? `<ul>${side.changes.map(change => `<li>${escape(change.text)}</li>`).join('')}</ul>` : ''}`).join('')}
     ${rerun ? `<section class="panel" aria-label="Paid rerun">
       <h2>Reread marked captures</h2><p id="rerun-progress" aria-live="polite">Reread so far: ${rerun.done} of ${rerun.to_read} captures · ${escape(rerun.state)}</p>
       <p id="rerun-reads" hidden></p>
@@ -124,7 +125,7 @@ export async function renderCompare(view, versions, drawing) {
     rereadButton.hidden = !job.deployable;
     rereadButton.disabled = ['running', 'done', 'paused: version', 'paused: ledger'].includes(job.state);
     clearTimeout(timer);
-    if (job.state === 'running') timer = setTimeout(refresh, 1800);
+    if (['running', 'paused: ledger'].includes(job.state)) timer = setTimeout(refresh, 1800);
     const next = `${job.state}/${job.done}/${job.to_read}`;
     if (progress && progress !== next) {
       json('/compare.json').then(({sides}) => {

@@ -1,6 +1,7 @@
 """Build and publish a free replay over stored spine scans."""
 import argparse
 import fcntl
+import os
 import json
 import subprocess
 from pathlib import Path
@@ -13,7 +14,9 @@ from tools.copy_tables import FINAL_COPY
 
 def main():
     args = argparse.ArgumentParser(description=__doc__)
-    args.add_argument('--local')
+    target = args.add_mutually_exclusive_group()
+    target.add_argument('--local')
+    target.add_argument('--azure', action='store_true', help='Use the explicitly configured Azure store')
     args.add_argument('--version')
     args.add_argument('--candidate')
     args.add_argument('--verify-own', action='store_true')
@@ -26,6 +29,8 @@ def main():
     args.add_argument('--publish', type=Path)
     args.add_argument('--by', default='replay tool')
     options = args.parse_args()
+    if options.azure and not os.environ.get('AZURE_STORAGE_CONNECTION_STRING'):
+        args.error('--azure requires AZURE_STORAGE_CONNECTION_STRING')
     store = open_store(options.local)
     entries = {row['id']: row for row in version.entries()}
     entry = entries[options.version] if options.version else version.current()
@@ -49,36 +54,41 @@ def main():
                     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError:
                     args.error('A paid worker is already using this ledger')
-                with store.mutate():
-                    state = reread.status(store, partition, home, options.daily_limit, options.photo_cap)
-                    if state['state'] != 'running':
-                        reread.start(store, partition, home, options.daily_limit, options.photo_cap, branch=branch)
-                    client = Claude(str(home / 'cache'), ledger=str(home / 'spend.jsonl'))
-                    reread.work(store, partition, home, options.daily_limit, options.photo_cap, client, home / 'work')
+                state = reread.status(store, partition, home, options.daily_limit, options.photo_cap)
+                if state['state'] != 'running':
+                    reread.start(store, partition, home, options.daily_limit, options.photo_cap, branch=branch)
+                client = Claude(str(home / 'cache'), ledger=str(home / 'spend.jsonl'))
+                reread.work(store, partition, home, options.daily_limit, options.photo_cap, client, home / 'work')
                 print(json.dumps(reread.status(store, partition, home, options.daily_limit, options.photo_cap)))
         return
-    with store.mutate():
-        partition = replay.candidate_key(options.candidate) if options.candidate else entry['id']
-        _, etag = replay.publication(store, partition)
-        inputs = version.inputs(store, entry, verify_bytes=True)
-        try:
-            cutover = store.get_json(FINAL_COPY)[0]['token']
-        except NotFound:
-            cutover = None
-        receipt = dict(store=store.identity, partition=partition, expected=etag, version=entry['id'], inputs=inputs, cutover=cutover)
-        if options.publish:
-            document = json.loads(options.publish.read_text())
-            rows = document.pop('rows')
-            if document != receipt:
-                args.error('Prepared replay has stale publication metadata or different storage or effective inputs')
-        else:
-            rows, checked = replay.build(store, entry, verify_own=options.verify_own or 'replay_evaluator' in entry)
-            print(f"{entry['id']}: {len(rows)} replayed spine scans, own comparisons {dict(checked)}")
-        if options.prepare:
-            options.prepare.write_text(json.dumps(dict(receipt, rows=rows)))
-        else:
-            fields = replay.publish(store, entry, rows, branch=options.candidate, by=options.by, inputs=inputs, expected=etag, cutover=cutover)
-            print(f"Published {fields.get('label') or fields['candidate']}")
+    replay.verify_published_drawings(store)
+    partition = replay.candidate_key(options.candidate) if options.candidate else entry['id']
+    _, etag = replay.publication(store, partition)
+    inputs = version.inputs(store, entry, verify_bytes=True)
+    try:
+        final = store.get_json(FINAL_COPY)[0]
+    except NotFound:
+        final = {}
+    cutover = final.get('token')
+    source = replay.source_signature(store)
+    receipt = dict(store=store.identity, partition=partition, expected=etag, version=entry['id'], inputs=inputs, cutover=cutover, source=source)
+    if options.publish:
+        document = json.loads(options.publish.read_text())
+        rows = document.pop('rows')
+        if document.pop('rows_digest', None) != replay.digest(rows):
+            args.error('Prepared replay rows do not match their receipt')
+        if document != receipt:
+            args.error('Prepared replay has stale publication metadata or different storage or effective inputs')
+    else:
+        rows, checked = replay.build(store, entry, verify_own=options.verify_own or 'replay_evaluator' in entry)
+        print(f"{entry['id']}: {len(rows)} replayed spine scans, own comparisons {dict(checked)}")
+    if options.prepare:
+        options.prepare.write_text(json.dumps(dict(receipt, rows=rows, rows_digest=replay.digest(rows))))
+    else:
+        if final.get('source_signature') == source and not options.candidate and final.get('coverage') != replay.coverage(rows):
+            args.error('Replay is missing spine coverage from the drained cutover')
+        fields = replay.publish(store, entry, rows, branch=options.candidate, by=options.by, inputs=inputs, expected=etag, cutover=cutover, source=source)
+        print(f"Published {fields.get('label') or fields['candidate']}")
 
 
 if __name__ == '__main__':

@@ -8,12 +8,19 @@ from . import version
 from .store import Conflict, NotFound
 from .tables import decode, encode
 
+WAITING = ('queued', 'running', 'deferred')
+
+
+def readable(run):
+    return run['status'] not in (*WAITING, 'paused')
+
+
 SETTINGS = ('category', 'overrides', 'publishers', 'minimum', 'note', 'second_read')
 RUN_FIELDS = ('capture_id', 'version', 'commit', 'created', 'started', 'finished', 'status', 'progress', 'error',
-              'reread', 'settings', 'cap', 'cost', 'photos_read', 'spines', 'pulls', 'leads', 'unreadable', 'read_on_mac')
+              'reread', 'settings', 'cap', 'cost', 'photos_read', 'spines', 'pulls', 'leads', 'unreadable', 'read_on_mac', 'inputs')
 CAPTURE_FIELDS = ('created', 'photos', 'settings', 'merged_into')
 CAPTURE_JSON = ('photos', 'settings')
-RUN_JSON = ('settings', 'cost')
+RUN_JSON = ('settings', 'cost', 'inputs')
 
 
 # The old keys are read by the first-switch and rollback tools.
@@ -106,11 +113,9 @@ def update_settings(store, cid, settings):
     return load_capture(store, cid)
 
 
-def matching_run(store, cid, logic_version, capture=None, settings=None):
-    capture = capture or load_capture(store, cid)
-    want = settings if settings is not None else capture['settings']
-    return next((r for r in list_runs(store, cid)
-                 if r.get('version') == logic_version and r['status'] == 'done' and r.get('settings') == want), None)
+def reusable_run(runs, entry, settings):
+    return next((run for run in runs if run['version'] == entry and run['settings'] == settings
+                 and run['status'] in ('done', *WAITING)), None)
 
 
 def run_photos(capture, run):
@@ -133,10 +138,10 @@ def get_photo(store, cid, name):
     return store.get_bytes(photo_key(cid, name))
 
 
-def start_run(store, cid, photo_cap, reread=False, settings=None, rid=None):
+def start_run(store, cid, photo_cap, reread=False, settings=None, rid=None, created=None):
     capture = load_capture(store, cid)
     cap = round(photo_cap * len(capture['photos']), 2)
-    run = dict(id=rid or new_run_id(), capture_id=cid, created=now_iso('microseconds'), status='queued',
+    run = dict(id=rid or new_run_id(), capture_id=cid, created=created or now_iso('microseconds'), status='queued',
                progress='waiting to start', cap=cap, commit=(version.baseline() or {}).get('sha'), version=version.current()['id'],
                reread=reread, settings=settings if settings is not None else capture['settings'])
     save_run(store, run, create=True)

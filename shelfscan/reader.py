@@ -272,9 +272,9 @@ def date_copies(claude, im, books, budget):
             imprint = shown(b.get('imprint')) or shown((b.get('foot') or {}).get('imprint'))
             if imprint: bits.append(f'publisher on spine: {imprint}')
             lines.append(f'{n}. ' + '; '.join(x for x in bits if x))
-        text = claude.ask(SONNET, sheet, DATE_PROMPT.format(books='\n'.join(lines)), 3000, 3000, budget)
         for index in idx:
             _attempt(todo[index], 'printed')
+        text = claude.ask(SONNET, sheet, DATE_PROMPT.format(books='\n'.join(lines)), 3000, 3000, budget)
         for ln in text.replace('```tsv', '').replace('```', '').strip().splitlines():
             f = [x.strip().strip('"').strip() for x in ln.split('\t')]
             if len(f) < 3 or f[0].lower() == 'n': continue

@@ -22,7 +22,7 @@ def main():
     else:
         rows = refsets.read(store, args.set)
         for row in rows:
-            refsets.fetch(store, row, cache, DATA)
+            refsets.fetch(store, row, cache, DATA, check_store=True)
     print(f'{args.set}: {len(rows)} verified reference files')
 
 

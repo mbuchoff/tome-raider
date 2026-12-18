@@ -1,6 +1,8 @@
 """Re-evaluate saved spine scans with a pinned version and publish a complete replay."""
 from collections import Counter
 from functools import lru_cache
+import hashlib
+import json
 import re
 import secrets
 
@@ -9,7 +11,7 @@ from .reference import open_reference
 from .store import Conflict, NotFound
 from .tables import decode, encode
 
-REPLAY_JSON = ('path', 'answers', 'untested')
+REPLAY_JSON = ('path', 'answers', 'untested', 'omitted')
 ABOUT_JSON = ('changes', 'untested', 'inputs', 'generations')
 _CURRENT = object()
 
@@ -30,6 +32,15 @@ def about(store, partition):
 
 def paid_changes(entry, chart):
     by_id = {n['id']: n for n in chart['nodes'] if n['kind'] == 'pay'}
+    current_nodes = {node['id'] for node in chart['nodes']}
+    removed = {change['step'] for change in entry['changes'] if change['step'] not in current_nodes}
+    if removed:
+        for peer in version.entries():
+            if peer['id'] == entry['id']:
+                break
+            for node in flowchart.read(peer['flowchart'])['nodes']:
+                if node['kind'] == 'pay' and node['id'] in removed:
+                    by_id.setdefault(node['id'], node)
     return list(dict.fromkeys(change['step'] for change in entry['changes']
                               if change['step'] in by_id and change['type'] != 'card'))
 
@@ -63,7 +74,7 @@ def _reach(readings, category, minimum, reference, chart):
     reached = {step: {id(book) for book in members} for step, members in eligible.items() if step in available}
     records = {node['id']: node['record'] for node in chart['nodes']}
     return [[step for step, members in reached.items() if id(book) in members
-             and records[step] not in book.get('attempted', [])
+             and not flowchart.attempted(book, records[step])
              and not (step == 'notes' and book.get('notes_tried'))] for book in prepared]
 
 
@@ -88,7 +99,7 @@ def replay_run(store, run, entry, ref, chart):
             if trace[-1] != outcome:
                 raise ValueError('Replay path does not reach its recorded outcome')
             yield scan, dict(outcome=outcome, value=assessment.get('value'), why=assessment.get('reason') or assessment.get('why'),
-                             path=trace, answers=dict(choices), untested=missing)
+                             path=trace, answers=flowchart.record_answers(choices), untested=missing)
 
 
 def build(store, entry, *, verify_own=False):
@@ -118,6 +129,32 @@ def build(store, entry, *, verify_own=False):
     return rows, checked
 
 
+def digest(data):
+    return hashlib.sha256(json.dumps(data, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+
+
+def source_signature(store):
+    marked = {key.split('_', 1)[0] for _, key, _ in store.tables.rows('marks', 'mark')}
+    eligible = [(run['id'], run['capture_id'], run['finished'], run['status'])
+                for run in repo.all_runs(store) if run['capture_id'] in marked and repo.readable(run)]
+    return digest([sorted(marked), sorted(eligible)])
+
+
+def coverage(rows):
+    return dict(count=len(rows), digest=digest(sorted(rows)))
+
+
+def verify_published_drawings(store):
+    entries = {entry['id']: entry for entry in version.entries()}
+    for partition, _, raw in store.tables.rows('compare', row_key='about'):
+        if raw.get('candidate') or partition.startswith('rerun:') or partition not in entries:
+            continue
+        entry = entries[partition]
+        pinned = decode(raw, ABOUT_JSON).get('inputs')
+        if pinned and (entry['flowchart'] != raw.get('flowchart') or pinned.get('chart') != version.chart_digest(entry)):
+            raise Conflict(f'Published flowchart for {partition} has changed')
+
+
 def publication(store, partition):
     try:
         return store.tables.read('compare', partition, 'about')
@@ -125,36 +162,69 @@ def publication(store, partition):
         return {}, None
 
 
-def publish(store, entry, rows, *, branch=None, by='replay tool', inputs=None, expected=_CURRENT, cutover=None):
+def publish(store, entry, rows, *, branch=None, by='replay tool', inputs=None, expected=_CURRENT,
+            cutover=None, source=None):
+    if not version.valid_id(entry['id']):
+        raise ValueError('Unsupported or reserved Version ID')
     partition = candidate_key(branch) if branch else entry['id']
-    chart = flowchart.read(entry['flowchart'])
-    previous, etag = publication(store, partition)
-    if expected is not _CURRENT and expected != etag:
-        raise Conflict('The replay changed after this publication was prepared')
-    if not branch and previous.get('inputs') and decode(previous, ABOUT_JSON)['inputs'] != inputs:
-        raise Conflict(f'Published version {partition} has different effective inputs')
-    for name in ('flowchart', 'reference'):
-        if not branch and previous.get(name, entry[name]) != entry[name]:
-            raise Conflict(f'Published version {partition} has a different {name}')
-    made = repo.now_iso('microseconds').replace(':', '') + '-' + secrets.token_hex(4)
-    # Azure keys allow UTC offsets and underscores; generation prefixes never include underscores.
-    fields = dict(version=entry['id'], candidate=branch, commit=((version.baseline() or {}).get('sha') or '')[:7],
-                  made=made, by=by, flowchart=entry['flowchart'], reference=entry['reference'],
-                  fingerprint=entry['fingerprint'], inputs=inputs, cutover=cutover, row_count=len(rows), changes=entry['changes'], untested=paid_changes(entry, chart))
-    if branch:
-        fields['drawing'] = f'compare/{partition}/{made}/flowchart.json'
-        store.put_json(fields['drawing'], chart, if_none_match=True)
-    if not branch:
-        fields['label'] = previous.get('label') or reserve_label(store, entry)
-    store.tables.write_batch('compare', partition, [(f'{made}_{key}', encode(row, REPLAY_JSON)) for key, row in rows.items()])
-    store.tables.put('compare', partition, 'about', encode(fields, ABOUT_JSON), create=etag is None, match=etag)
-    old = previous.get('made')
-    if old:
-        for _, key, _ in list(store.tables.rows('compare', partition, prefix=f'{old}_')):
-            store.tables.delete('compare', partition, key)
-        if previous.get('drawing'):
-            store.delete(previous['drawing'])
-    return fields
+    with store.mutate(scope='publish:' + partition, maintenance=True) as publisher:
+        _clean_retired(store, partition, publisher)
+        chart = flowchart.read(entry['flowchart'])
+        previous, etag = publication(store, partition)
+        if expected is not _CURRENT and expected != etag:
+            raise Conflict('The replay changed after this publication was prepared')
+        if not branch and previous.get('inputs') and decode(previous, ABOUT_JSON)['inputs'] != inputs:
+            raise Conflict(f'Published version {partition} has different effective inputs')
+        for name in ('flowchart', 'reference'):
+            if not branch and previous.get(name, entry[name]) != entry[name]:
+                raise Conflict(f'Published version {partition} has a different {name}')
+        made = repo.now_iso('microseconds').replace(':', '') + '-' + secrets.token_hex(4)
+        fields = dict(version=entry['id'], candidate=branch, commit=(version.baseline() or {}).get('sha'),
+                      made=made, by=by, flowchart=entry['flowchart'], reference=entry['reference'],
+                      fingerprint=entry['fingerprint'], inputs=inputs, cutover=cutover, row_count=len(rows),
+                      changes=entry['changes'], untested=paid_changes(entry, chart))
+        if branch:
+            fields['drawing'] = f'compare/{partition}/{made}/flowchart.json'
+        schedule_cleanup(store, partition, made, (f'{made}_',), drawing=fields.get('drawing'))
+        if branch:
+            store.put_json(fields['drawing'], chart, if_none_match=True)
+        if not branch:
+            fields['label'] = previous.get('label') or reserve_label(store, entry)
+        store.tables.write_batch('compare', partition, [(f'{made}_{key}', encode(row, REPLAY_JSON)) for key, row in rows.items()])
+        with store.mutate(maintenance=True) as writer:
+            if source is not None and source != source_signature(store):
+                raise Conflict('The marked Captures or their eligible Runs changed during replay')
+            if previous.get('made'):
+                schedule_cleanup(store, partition, previous['made'], (f"{previous['made']}_",),
+                                 drawing=previous.get('drawing'))
+            publisher()
+            writer()
+            store.tables.put('compare', partition, 'about', encode(fields, ABOUT_JSON), create=etag is None, match=etag)
+        _clean_retired(store, partition, publisher)
+        return fields
+
+
+def schedule_cleanup(store, partition, made, prefixes, *, drawing=None, artifacts=()):
+    key = digest([partition, made])
+    cleanup = dict(partition=partition, made=made, prefixes=json.dumps(prefixes), drawing=drawing,
+                   artifacts=json.dumps(artifacts))
+    store.tables.put('compare', 'reclamation', key, encode(cleanup))
+
+
+def _clean_retired(store, partition, guard):
+    for _, key, cleanup in list(store.tables.rows('compare', 'reclamation', field=('partition', partition))):
+        current, _ = publication(store, partition)
+        if current.get('made') == cleanup['made']:
+            continue
+        guard()
+        for prefix in json.loads(cleanup['prefixes']):
+            keys = [row for _, row, _ in store.tables.rows('compare', partition, prefix=prefix)]
+            store.tables.delete_batch('compare', partition, keys)
+        if cleanup.get('drawing'):
+            store.delete(cleanup['drawing'])
+        for prefix in json.loads(cleanup['artifacts']):
+            store.delete_prefix(prefix)
+        store.tables.delete('compare', 'reclamation', key)
 
 
 def reserve_label(store, entry):

@@ -20,8 +20,9 @@ def store():
 def versions(storage, runs=None):
     known = version.entries()
     labels = compare.label_map(storage, repo.all_runs(storage) if runs is None else runs)
+    entries = sorted(known, key=lambda entry: version.label_order(labels[entry['id']]) if entry['id'] in labels else (0, 0))
     return [{k: entry[k] for k in ('id', 'at', 'what', 'changes', 'flowchart')} | {'label': labels[entry['id']]}
-            for entry in known if entry['id'] in labels]
+            for entry in entries if entry['id'] in labels]
 
 
 @bp.get('/runs')
@@ -75,13 +76,9 @@ def _run_stars(storage):
 def run_rows():
     storage = store()
     runs = repo.all_runs(storage)
-    captures = {capture['id']: capture for capture in repo.captures(storage)}
-    records = books.feedback(storage)
-    by_capture = defaultdict(dict)
-    for (cid, book), record in records.items():
-        by_capture[cid][(cid, book)] = record
-    by_run = {r['id']: r for r in runs}
-    reference = {cid: books.sources(storage, cid, records_, by_run) for cid, records_ in by_capture.items()}
+    scope = compare.Scope(storage, include_stars=True, runs=runs)
+    captures = scope.captures
+    records = scope.records
     starred = _run_stars(storage)
     out = []
     for run in runs:
@@ -91,8 +88,8 @@ def run_rows():
         fields = ('id', 'created', 'status', 'version', 'spines', 'pulls', 'leads', 'commit')
         photos = repo.run_photos(captures[cid], run)
         cats = {p.get('category') for p in photos} | {cat for p in photos for cat in (p.get('overrides') or {}).values()}
-        placed, _ = books.placed(storage, run, by_capture[cid], reference[cid]) if cid in reference else ({}, set())
-        scans = {s['id']: s for s in books.scans(storage, run)} if placed else {}
+        placed, _ = scope.placements.get(run['id'], ({}, set()))
+        scans = scope.scans(run) if placed else {}
         marks = {book: records[(cid, book)]['mark'] for book in placed if records[(cid, book)]['mark']}
         disagrees = sum(mark['should_pull'] != (scans[placed[book]]['outcome'] in ('pull', 'lead'))
                         for book, mark in marks.items() if 'should_pull' in mark)
@@ -123,7 +120,7 @@ def run_view(rid):
     for scan in books.scans(storage, run):
         book = scan_books.get(scan['id'])
         scans.append(_public_scan(scan, book, bool(book and records[(cid, book)]['star'])))
-    results = repo.load_results(storage, cid, rid) if run['status'] not in ('queued', 'running') else None
+    results = repo.load_results(storage, cid, rid) if repo.readable(run) else None
     names_read = {p['file'] for p in (results or {}).get('photos', [])}
     photos = []
     for i, photo in enumerate(capture['photos'], 1):
@@ -133,7 +130,7 @@ def run_view(rid):
                            image=url_for('image_page', cid=cid, n=i, run=rid),
                            read=photo['file'] in names_read))
     paths = None
-    if run['status'] not in ('queued', 'running'):
+    if repo.readable(run):
         try:
             paths = storage.get_json(repo.paths_key(cid, rid))[0]
         except NotFound:
@@ -244,6 +241,7 @@ def marked_books():
     for cid in {capture for capture, _ in records}:
         reference = scope.source[cid]
         seen = defaultdict(dict)
+        finished = {}
         for run in scope.by_capture[cid]:
             mapped, _ = scope.placements[run['id']]
             if not mapped:
@@ -252,6 +250,8 @@ def marked_books():
             for book, sid in mapped.items():
                 seen[book].setdefault(run['version'], (run, scans[sid]))
                 seen[book].setdefault(None, (run, scans[sid]))
+                if run['version'] == current and run['status'] == 'done':
+                    finished.setdefault(book, (run, scans[sid]))
         for book, (source, source_rid) in reference.items():
             record = records[(cid, book)]
             for vid in seen[book]:
@@ -262,8 +262,7 @@ def marked_books():
             if not run_scan or (only_marked and not record['mark']):
                 continue
             run, scan = run_scan
-            newest_run, newest_scan = seen[book][None]
-            current_run, current_scan = seen[book].get(current, (None, None))
+            current_run, current_scan = finished.get(book, (None, None))
             actual = compare._observed(storage, current_run, current_scan) if current_run else None
             paid, paid_gap = reread.book(cid, book) if reread.metadata else (None, None)
             paid_run = scope.by_run.get((paid or {}).get('new_run'), {})
@@ -330,11 +329,10 @@ def reread_start():
     partition = f'rerun:{key}'
     try:
         storage = store()
-        with storage.mutate():
-            queued = reread.start(storage, partition, config['SCAN_HOME'], config['DAILY_CAP'], config['PHOTO_CAP'])
+        queued = reread.start(storage, partition, config['SCAN_HOME'], config['DAILY_CAP'], config['PHOTO_CAP'])
     except OverflowError as exc:
         return {'error': str(exc)}, 429
-    except (Conflict, ValueError) as exc:
+    except (Conflict, NotFound, ValueError) as exc:
         return {'error': str(exc)}, 409
     if queued:
         config['QUEUE_REREAD'](partition)

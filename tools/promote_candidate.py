@@ -6,19 +6,20 @@ from shelfscan.store import Conflict, NotFound
 
 
 def promote(store, branch):
-    with store.mutate():
-        _promote(store, branch)
+    free = replay.candidate_key(branch)
+    paid = 'rerun:' + free
+    with store.mutate(scope=paid), store.mutate(scope='publish:' + free) as publisher:
+        _promote(store, paid, free, publisher)
 
 
-def _promote(store, branch):
+def _promote(store, paid, free, publisher):
     entry = version.current()
     published = replay.about(store, entry['id'])
     inputs = version.inputs(store, entry, verify_bytes=True)
     if not published or published.get('inputs') != inputs:
         raise Conflict('The deployed version has no equivalent published replay')
-    free = replay.candidate_key(branch)
-    paid = 'rerun:' + free
     for partition in (paid, free):
+        replay._clean_retired(store, partition, publisher)
         raw, etag = replay.publication(store, partition)
         if not raw or raw['version'] != entry['id']:
             continue
@@ -27,22 +28,20 @@ def _promote(store, branch):
             continue
         if partition == paid and metadata.get('inputs') == inputs:
             _promote_reads(store, partition, entry, metadata)
-        # Retire the exact pointer before deleting immutable rows from that publication.
-        prefixes = (f"{raw['made']}_",)
+        prefixes, artifacts = (f"{raw['made']}_",), []
         if partition == paid:
             jobs = reread.rows(store, partition, metadata)
             prefixes = tuple(f'job_{generation}_' for generation in metadata['generations'])
             prefixes += tuple(f"result_{group['result']}_" for group in jobs.values() if group.get('result'))
-        store.tables.delete('compare', partition, 'about', match=etag)
-        if metadata.get('drawing'):
-            store.delete(metadata['drawing'])
-        if partition == paid:
-            for group in jobs.values():
-                if group.get('new_run'):
-                    store.delete_prefix(reread._candidate_prefix(partition, group, group['new_run']) + '/')
-        for prefix in prefixes:
-            for _, key, _ in list(store.tables.rows('compare', partition, prefix=prefix)):
-                store.tables.delete('compare', partition, key)
+            artifacts = [reread._candidate_prefix(partition, group, group['new_run']) + '/'
+                         for group in jobs.values() if group.get('new_run')]
+        with store.mutate() as write:
+            replay.schedule_cleanup(store, partition, raw['made'], prefixes,
+                                    drawing=metadata.get('drawing'), artifacts=artifacts)
+            publisher()
+            write()
+            store.tables.delete('compare', partition, 'about', match=etag)
+        replay._clean_retired(store, partition, publisher)
 
 
 def _promote_reads(store, partition, entry, metadata):
@@ -68,7 +67,7 @@ def _promote_reads(store, partition, entry, metadata):
                     continue
                 store.put_bytes(dest + name[len(prefix):], store.get_bytes(name))
             run = dict(group['run'], id=rid, capture_id=cid, version=entry['id'],
-                       commit=metadata.get('source_commit'), read_on_mac=True)
+                       commit=group['run'].get('commit') or metadata.get('source_commit'), read_on_mac=True)
             repo.save_run(store, run, create=True)
         elif not run['read_on_mac'] or run['version'] != entry['id']:
             continue

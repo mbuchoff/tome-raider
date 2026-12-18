@@ -23,7 +23,7 @@ def _finished_scans(store, cid, rid, finished):
 
 
 def scans(store, run):
-    if run['status'] in ('queued', 'running'):
+    if not repo.readable(run):
         return ()
     return _finished_scans(store, run['capture_id'], run['id'], run.get('finished'))
 
@@ -182,7 +182,13 @@ def _update(store, run, spine_id, mark_fields, starred):
                     store.tables.delete('stars', 'book', key)
         except Exception:
             if not record:
-                store.tables.delete('books', cid, book)
+                try:
+                    saved = feedback(store, cid).get((cid, book))
+                except Exception:
+                    # Keep the anchor when we cannot confirm the child's write failed.
+                    saved = True
+                if not saved:
+                    store.tables.delete('books', cid, book)
             raise
         if anchor and record:
             store.tables.put('books', cid, book, anchor)

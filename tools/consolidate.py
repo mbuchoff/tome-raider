@@ -31,13 +31,13 @@ def groups(store, write=True, log=print):
     for cid, prints in backfill(store, write, log).items():
         if prints:
             by_print[tuple(prints)].append(cid)
-    return [sorted(ids, key=lambda cid: (captures[cid].get('created') or '',
+    return [sorted(ids, key=lambda cid: (repo._when({'created': captures[cid].get('created'), 'id': cid}),
                                          repo._when(runs[cid][0] if runs[cid] else {}), cid))
             for ids in by_print.values() if len(ids) > 1]
 
 
 def _date(record):
-    return max((row or {}).get('at', '') for row in (record.get('mark'), record.get('star')))
+    return max(repo._when({'created': (row or {}).get('at')}) for row in (record.get('mark'), record.get('star')))
 
 
 def _plan(store, keep, dup):
@@ -47,6 +47,8 @@ def _plan(store, keep, dup):
             raise ValueError('Finish pending rereads for both Captures before consolidation')
     kept, gone = books.feedback(store, keep), books.feedback(store, dup)
     runs = {run['id']: run for run in repo.all_runs(store)}
+    if any(not repo.readable(run) and run['capture_id'] in (keep, dup) for run in runs.values()):
+        raise ValueError('Finish pending Runs for both Captures before consolidation')
     old = books.sources(store, keep, kept, runs)
     new = books.sources(store, dup, gone, runs)
     targets = [dict(scan, id=book) for book, (scan, _) in old.items()]
@@ -73,6 +75,8 @@ def _complete(store, plan, log):
         destination = f'captures/{keep}/runs/{rid}/'
         # Keep legacy copies available for rollback, including their original upload names.
         for name in store.list(prefix):
+            if name == repo.run_key(dup, rid):
+                continue
             key = destination + name[len(prefix):]
             if not store.exists(key):
                 store.put_bytes(key, store.get_bytes(name))

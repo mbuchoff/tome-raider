@@ -1,5 +1,5 @@
 """The baseline a run used: the code's git commit, from version.json (written by deploy.sh) or from git in a checkout."""
-import ast, functools, hashlib, json, os, subprocess
+import ast, functools, hashlib, json, os, re, subprocess
 from pathlib import Path
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -36,19 +36,30 @@ def historical_evaluator():
     return _digest(files, semantic=True)
 
 
-def inputs(store, entry, *, verify_bytes=False):
-    """Effective identifiers shared by rereads, prepared replays and publication."""
-    from . import flowchart, refsets
+def validate_logic():
     from .refdata import DATA
-    from .reference import reference_cache
-
     for filename in LOGIC_FILES:
         if filename.startswith('data/') and Path(DATA, Path(filename).name).read_bytes() != Path(HERE, filename).read_bytes():
             raise ValueError(f'The configured data directory has different logic: {filename}')
+    if current()['fingerprint'] != fingerprint():
+        raise ValueError('Logic files differ from the current version fingerprint')
+
+
+def chart_digest(entry):
+    from . import flowchart
+    chart = flowchart.DATA / f"{flowchart.read(entry['flowchart'])['id']}.json"
+    return hashlib.sha256(chart.read_bytes()).hexdigest()
+
+
+def inputs(store, entry, *, verify_bytes=False):
+    """Effective identifiers shared by rereads, prepared replays and publication."""
+    from . import refsets
+    from .refdata import DATA
+    from .reference import reference_cache
+
+    validate_logic()
     current_entry = current()
     if entry['id'] == current_entry['id']:
-        if current_entry['fingerprint'] != fingerprint():
-            raise ValueError('Logic files differ from the current version fingerprint')
         logic = _digest(LOGIC_FILES, semantic=True)
     elif entry.get('replay_evaluator') == historical_evaluator():
         logic = entry['replay_evaluator']
@@ -58,8 +69,7 @@ def inputs(store, entry, *, verify_bytes=False):
     if verify_bytes:
         for row in rows:
             refsets.fetch(store, row, reference_cache(), DATA, check_store=True)
-    chart = flowchart.DATA / f"{flowchart.read(entry['flowchart'])['id']}.json"
-    return dict(logic=logic, chart=hashlib.sha256(chart.read_bytes()).hexdigest(),
+    return dict(logic=logic, chart=chart_digest(entry),
                 references=refsets.digest(rows), supplementary=entry.get('title_supplementary', True))
 
 
@@ -89,6 +99,11 @@ def commit_time(b):
     try: t = datetime.datetime.fromisoformat(b['committed_at']).astimezone(datetime.timezone.utc)
     except (KeyError, TypeError, ValueError): return b['sha'][:7]
     return t.strftime('%Y-%m-%d %H:%M')
+
+
+def valid_id(value):
+    return bool(isinstance(value, str) and re.fullmatch(r'[a-z0-9][a-z0-9-]{0,79}', value)
+                and value not in ('asran', 'labels', 'reclamation'))
 
 
 def entries():

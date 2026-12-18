@@ -26,6 +26,15 @@ class FlowchartTests(unittest.TestCase):
         self.assertIn(('binding', 'no answer'), choices)
         self.assertEqual(path[-1], 'skipped')
 
+    def test_path_shows_both_binding_branches_after_the_closeup_finds_a_hardcover(self):
+        photos = [{'file': 'upload1.jpg'}]
+        book = {'binding': {'binding': 'hardcover'}}
+        photo = {'file': 'upload1.jpg', 'readings': [book], 'pulls': [{'book': book}]}
+        paths = flowchart.freeze(photos, {'photos': [photo]}, 'binding-closeup')
+        self.assertEqual(paths['answers']['1-1']['binding?'], ['yes', 'no'])
+        self.assertEqual(paths['answers']['1-1']['binding'], 'hardcover')
+        self.assertEqual(paths['spine_scans']['1-1'][-1], 'pull')
+
     def test_early_version_four_and_opus_source(self):
         photos = [{'file': 'upload1.jpg'}]
         book = {'source': 'second read, close-up', 'first_photos': {'compared': []}}

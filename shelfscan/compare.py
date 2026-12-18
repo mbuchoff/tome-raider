@@ -23,7 +23,7 @@ def _observed(store, run, scan):
     return dict(run_id=run['id'], spine_scan=scan['id'], outcome=scan['outcome'], value=scan['value'],
                 why=scan['reason'], path=paths.get('spine_scans', {}).get(scan['id'], []),
                 answers=paths.get('answers', {}).get(scan['id']), worked_out=paths.get('worked_out', False), omitted=paths.get('omitted', []),
-                version=run['version'], title=scan['title'])
+                version=run['version'], title=scan['title'], basis='As it ran')
 
 
 class Scope:
@@ -45,7 +45,7 @@ class Scope:
                 by_capture_record[key[0]][key] = row
         for run in self.runs:
             cid = run['capture_id']
-            if cid in by_capture_record and run['status'] not in ('queued', 'running', 'paused', 'deferred'):
+            if cid in by_capture_record and repo.readable(run):
                 self.by_capture[cid].append(run)
         for cid, records in by_capture_record.items():
             source = books.sources(store, cid, records, self.by_run)
@@ -71,6 +71,14 @@ def label_map(store, runs, published=None):
     return {key: label for key, label in version.labels(version.entries(), recorded, used).items() if key in used}
 
 
+def _publication_order(item):
+    key, row = item
+    made = row.get('made') or ''
+    if repo.stamp(made) is None:
+        made = made.rsplit('-', 1)[0]
+    return repo._when({'created': made, 'id': key})
+
+
 def sides(store, runs, pinned=None):
     published = _published(store)
     if pinned:
@@ -78,7 +86,7 @@ def sides(store, runs, pinned=None):
     labels = label_map(store, runs, published)
     known = {entry['id'] for entry in version.entries()}
     out = [{'id': AS_RAN, 'label': 'As it ran', 'kind': 'as it ran', 'untested': []}]
-    for key, row in sorted(published.items(), key=lambda pair: pair[1].get('made') or '', reverse=True):
+    for key, row in sorted(published.items(), key=_publication_order, reverse=True):
         if key.startswith('rerun:'):
             target = key.removeprefix('rerun:')
             if target in known or target.startswith('candidate:'):
@@ -91,7 +99,7 @@ def sides(store, runs, pinned=None):
             name = f"candidate: {row['candidate']}" if row.get('candidate') else labels.get(key)
             if name and row.get('made'):
                 out.append(dict(id=key, label=f'{name} · saved spine scans', kind='replay', made=row['made'],
-                                untested=row.get('untested', []), flowchart=row.get('flowchart'),
+                                untested=row.get('untested', []), changes=row.get('changes', []), flowchart=row.get('flowchart'),
                                 drawing=row.get('drawing'), version=row.get('version', key)))
     return out
 
@@ -102,6 +110,7 @@ class Side:
         self.data = {}
         self.is_rerun = side.startswith('rerun:')
         self.assignments = {}
+        self.new_spines = []
         if self.is_rerun:
             from . import reread
             while True:
@@ -119,9 +128,13 @@ class Side:
                 if replay.about(scope.store, side) == metadata:
                     self.metadata = dict(metadata, chart=chart) if chart else metadata
                     break
-            for key, values in results.items():
-                self.data.update(values)
-                group = groups[key]
+            ordered = sorted(results, key=lambda key: repo._when({
+                'created': groups[key].get('finished'), 'id': groups[key].get('new_run', '')
+            }))
+            for key in ordered:
+                values, group = results[key], groups[key]
+                self.data.update({row: value for row, value in values.items() if not row.startswith('book_')})
+                self.new_spines.extend(value for value in values.values() if value.get('match_state') == 'new')
                 for book, rid in group['sources'].items():
                     self.assignments[(group['capture'], book)] = (rid, group['new_run'], values)
         elif side != AS_RAN:
@@ -143,12 +156,19 @@ class Side:
         spine_scan = row.get('new_spine') if self.is_rerun else sid
         return dict(row, run_id=run_id if run_id in self.scope.by_run and spine_scan and not _gap(row) else None,
                     spine_scan=spine_scan, source_run=rid, version=self.metadata.get('version') or self.side,
-                    drawing=self.metadata.get('drawing'), flowchart=self.metadata.get('flowchart'))
+                    drawing=self.metadata.get('drawing'), flowchart=self.metadata.get('flowchart'),
+                    basis='Reread' if self.is_rerun else 'Saved spine scan',
+                    untested_changes=[item for item in self.metadata.get('changes', [])
+                                      if item['step'] in self.metadata.get('untested', [])])
 
     def book(self, cid, book):
         assignment = self.assignments.get((cid, book))
         if assignment:
             rid, new_run, outcomes = assignment
+            saved = outcomes.get(f'book_{book}')
+            if saved:
+                row = self._result(saved, rid, saved.get('new_spine'))
+                return row, _gap(row)
             mapped, ambiguous = self.scope.placements.get(rid, ({}, set()))
             if book in ambiguous:
                 return dict(outcome='ambiguous', new_run=new_run, run_id=None), 'ambiguous'
@@ -240,7 +260,7 @@ def compare(scope, before, after):
                 score['of'] += 1
                 score[{(True, False): 'broken', (False, True): 'fixed',
                        (True, True): 'still_right', (False, False): 'still_wrong'}[x, y]] += 1
-        if first and second:
+        if first and second and not first_gap and not second_gap:
             steps = sorted(set(second.get('untested', [])) - set(first.get('untested', [])))
             if steps:
                 reached.append(dict(capture=cid, book=book, title=row['title'], steps=steps))
@@ -257,11 +277,12 @@ def compare(scope, before, after):
                 first, second = left.outcome(run, scan), right.outcome(run, scan)
                 if not first or not second:
                     continue
-                common.add(scan['photo'])
+                if not _gap(first) and not _gap(second):
+                    common.add(scan['photo'])
                 if sid in marked_ids:
                     continue
                 row = dict(capture=cid, run_id=rid, spine_scan=sid, title=scan['title'], before=first, after=second)
-                steps = sorted(set(second.get('untested', [])) - set(first.get('untested', [])))
+                steps = [] if _gap(first) or _gap(second) else sorted(set(second.get('untested', [])) - set(first.get('untested', [])))
                 if steps:
                     reached.append(dict(capture=cid, run_id=rid, spine_scan=sid, title=scan['title'], steps=steps))
                 gap = _gap(first) or _gap(second)
@@ -274,9 +295,10 @@ def compare(scope, before, after):
         for side, other, label in ((left, right, 'before'), (right, left, 'after')):
             if not side.is_rerun:
                 continue
-            for row in side.data.values():
+            for row in side.new_spines:
                 rid, sid = row.get('new_run'), row.get('new_spine')
-                if row.get('match_state') != 'new' or f'{rid}_{sid}' in other.data:
+                if row.get('capture') not in scope.source or f'{rid}_{sid}' in other.data or (
+                        other.side == AS_RAN and rid in scope.by_run and sid in scope.scans(scope.by_run[rid])):
                     continue
                 mapped, _ = scope.placements.get(rid, ({}, set()))
                 run = scope.by_run.get(rid)

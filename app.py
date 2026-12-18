@@ -21,7 +21,7 @@ from shelfscan import anthologies_web, books, credit, images, pipeline, repo, re
 from shelfscan import index as capture_index
 from shelfscan.claude import Claude
 from shelfscan.rules import CATEGORIES
-from shelfscan.store import NotFound, open_store
+from shelfscan.store import Conflict, MIGRATING, NotFound, open_store
 
 HOME = os.environ.get('SHELFSCAN_HOME') or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'var')
 JOBS, CACHE, WORK = os.path.join(HOME, 'jobs'), os.path.join(HOME, 'cache'), os.path.join(HOME, 'work')
@@ -52,16 +52,11 @@ def ordinal(n):
 app.jinja_env.globals.update(ordinal=ordinal, categories=CATEGORIES, photos_read=repo.photos_read, run_photos=repo.run_photos)
 
 
-def queue_run(cid, again=False, settings=None):
-    """Start a run with the submitting settings, or reuse matching work."""
-    if not again:
-        rows = repo.list_runs(store, cid)
-        same = next((r for r in rows if r['version'] == version.current()['id']
-                     and r['settings'] == settings and r['status'] in ('done', 'queued', 'running', 'deferred')), None)
-        if same:
-            return same['id']
-    run = repo.start_run(store, cid, PHOTO_CAP, settings=settings,
-                         reread=any(r['status'] == 'done' for r in repo.list_runs(store, cid)))
+def queue_run(cid, settings=None, runs=None):
+    """Queue work with the settings captured by the submitting request."""
+    if runs is None:
+        runs = repo.list_runs(store, cid)
+    run = repo.start_run(store, cid, PHOTO_CAP, settings=settings, reread=any(r['status'] == 'done' for r in runs))
     work.put((cid, run['id']))
     return run['id']
 
@@ -84,72 +79,78 @@ def spent_today():
 
 
 def run_shop_work(cid, rid, claude):
-    run = repo.load_run(store, cid, rid)
-    if run['status'] not in ('queued', 'running', 'deferred'):
-        return
-    if not run.get('started'):
-        try:
-            exhausted = credit.strict_daily_spend(HOME) >= DAILY_CAP
-        except ValueError:
-            repo.save_run(store, dict(run, status='deferred', progress='Waiting for the spending ledger'))
+    guard = claude.before_charge or (lambda: None)
+    with store.mutate() as write:
+        guard()
+        run = repo.load_run(store, cid, rid)
+        if run['status'] not in repo.WAITING:
             return
-        if exhausted:
-            repo.save_run(store, dict(run, status='deferred', progress='Waiting for the next UTC daily budget'))
-            return
-        repo.save_run(store, dict(run, status='running', started=repo.now_iso('microseconds')))
+        if not run.get('started'):
+            try:
+                exhausted = credit.strict_daily_spend(HOME) >= DAILY_CAP
+            except ValueError:
+                write()
+                repo.save_run(store, dict(run, status='deferred', progress='Waiting for the spending ledger'))
+                return
+            if exhausted:
+                write()
+                repo.save_run(store, dict(run, status='deferred', progress='Waiting for the next UTC daily budget'))
+                return
+            write()
+            repo.save_run(store, dict(run, status='running', started=repo.now_iso('microseconds')))
     pipeline.run_stored(store, cid, rid, claude, WORK)
 
 
-def worker():
-    claude = Claude(CACHE, ledger=os.path.join(HOME, 'spend.jsonl'))
-    ready.set()
-    while True:
-        try:
-            cid, rid = work.get(timeout=60)
-        except queue.Empty:
-            try:
-                can_start = credit.strict_daily_spend(HOME) < DAILY_CAP
-            except ValueError:
-                can_start = False
-            if can_start:
-                for run in reversed(repo.all_runs(store)):
-                    if run['status'] == 'deferred':
-                        work.put((run['capture_id'], run['id']))
-            continue
-        try:
-            with store.mutate():
-                if cid is None:
-                    reread.work(store, rid, HOME, DAILY_CAP, PHOTO_CAP, claude, WORK)
-                else:
-                    run_shop_work(cid, rid, claude)
-        except Exception as e:
-            print('run', cid, rid, 'failed:', e, flush=True)
-        finally:
-            work.task_done()
-
-
-def boot():
-    """Requeue interrupted runs and process queued work in the background."""
-    # Interrupted runs retain their settings and start again on the deployed version.
+def recover_work():
+    """Read durable work when the queue is empty, including after a lost queue item."""
+    if store.exists(MIGRATING):
+        raise Conflict('The staged store is awaiting activation')
     reserved = reread.reservation_ids(store)
+    try:
+        budget_available = credit.strict_daily_spend(HOME) < DAILY_CAP
+    except ValueError:
+        budget_available = False
     for run in reversed(repo.all_runs(store)):
-        if run['status'] in ('queued', 'running') and run['id'] not in reserved:
+        if run['id'] not in reserved and run['status'] in repo.WAITING and (
+                run['status'] != 'deferred' or budget_available):
             work.put((run['capture_id'], run['id']))
     for partition, job in reread.partitions(store).items():
         if not partition.startswith('rerun:candidate:') and job.get('state') == 'running':
             work.put((None, partition))
-    worker()
+
+
+def worker():
+    while True:
+        try:
+            recover_work()
+            ready.set()
+        except Exception as exc:
+            ready.clear()
+            print('work recovery failed:', exc, flush=True)
+            time.sleep(5)
+            continue
+        while True:
+            try:
+                cid, rid = work.get(timeout=10)
+            except queue.Empty:
+                break
+            try:
+                with store.mutate(scope='shop-worker') as ownership:
+                    claude = Claude(CACHE, ledger=os.path.join(HOME, 'spend.jsonl'), before_charge=ownership)
+                    if cid is None:
+                        reread.work(store, rid, HOME, DAILY_CAP, PHOTO_CAP, claude, WORK)
+                    else:
+                        run_shop_work(cid, rid, claude)
+            except Exception as exc:
+                ready.clear()
+                print('run', cid, rid, 'failed:', exc, flush=True)
+            finally:
+                work.task_done()
 
 
 def start():
-    shutil.rmtree(WORK, ignore_errors=True)            # working folders left by a restart; their runs start again in boot()
-    def serve_work():
-        try:
-            boot()
-        finally:
-            ready.clear()
-
-    threading.Thread(target=serve_work, daemon=True).start()
+    os.makedirs(WORK, exist_ok=True)
+    threading.Thread(target=worker, daemon=True).start()
 
 
 def capture_or_404(cid):
@@ -186,6 +187,11 @@ def login():
             with failures_lock: failures.setdefault(ip, []).append(time.time())
             error = 'That passcode is not right.'
     return render_template('login.html', error=error)
+
+
+@app.errorhandler(Conflict)
+def storage_conflict(exc):
+    return {'error': str(exc)}, 409
 
 
 @app.route('/healthz')
@@ -242,14 +248,24 @@ def create_capture():
         repo.encode({'settings': settings}, ('settings',))
     except ValueError as exc:
         return index(error=str(exc)), 400
+    try:
+        version.validate_logic()
+    except ValueError as exc:
+        return index(error=str(exc)), 503
     photos = [(secure_filename(f.filename), f.read()) for f in files]
     prints = repo.fingerprint([data for _, data in photos])
     with store.mutate():
         cid = repo.find_capture(store, prints)
+        runs = repo.list_runs(store, cid) if cid else []
         if cid:
             current = version.current()['id']
-            same = next((r for r in repo.list_runs(store, cid) if r['version'] == current and r['settings'] == settings
-                         and r['status'] in ('done', 'queued', 'running', 'deferred')), None)
+            same = repo.reusable_run(runs, current, settings)
+            if same and same.get('inputs'):
+                try:
+                    if version.inputs(store, version.current()) != same['inputs']:
+                        same = None
+                except (NotFound, ValueError):
+                    same = None
             if same:
                 repo.update_settings(store, cid, settings)
                 return redirect(url_for('capture_page', cid=cid, run=same['id']))
@@ -259,7 +275,7 @@ def create_capture():
             repo.update_settings(store, cid, settings)
         else:
             cid = repo.create_capture(store, photos, settings)['id']
-        rid = queue_run(cid, settings=settings)
+        rid = queue_run(cid, settings=settings, runs=runs)
     return redirect(url_for('capture_page', cid=cid, run=rid))
 
 
@@ -335,7 +351,7 @@ def new_run(cid):
     capture_or_404(cid)
     if spent_today() >= DAILY_CAP: abort(429)
     with store.mutate():
-        rid = queue_run(cid, again=True)
+        rid = queue_run(cid)
     return redirect(url_for('capture_page', cid=cid, run=rid))
 
 

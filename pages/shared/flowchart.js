@@ -32,7 +32,7 @@ export function renderFlowchart(chart, {path = [], answers = {}, counts = {}, ch
           const follows = ids.some((id, i) => id === node.id && ids[i + 1] === next);
           const known = answers?.[node.id];
           const unique = Object.values(node.next).filter(raw => targetForRun(raw) === next).length === 1;
-          return target(next, label, follows && (known ? known === answer : unique));
+          return target(next, label, follows && (known ? (Array.isArray(known) ? known.includes(answer) : known === answer) : unique));
         }).join('');
     const total = counts[node.id]?.total ?? counts[node.id]?.kept;
     const help = node.record === 'count' ? `${total == null ? '' : total + ' · '}Not recorded per book` : node.who;

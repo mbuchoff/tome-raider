@@ -12,6 +12,15 @@ export const versionLink = (id, versions) => versions.has(id)
 export const pulled = outcome => outcome === 'pull' || outcome === 'lead';
 export const decision = (outcome, value) => `${escape(outcome || 'Awaiting replay')}${value == null ? '' : ` · $${escape(value)}`}`;
 
+export function agreement(shouldPull, outcome) {
+  if (shouldPull == null || !['pull', 'lead', 'not pulled', 'skipped'].includes(outcome)) return '';
+  return pulled(outcome) === shouldPull ? 'Agrees with mark' : 'Disagrees with mark';
+}
+
+export function replayWarnings(changes = [], steps = []) {
+  return steps.map(step => changes.find(change => change.step === step)?.text || step);
+}
+
 export async function json(url, payload) {
   const response = await fetch(url, payload === undefined ? {} : {
     method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload),
@@ -44,7 +53,15 @@ export function wireFeedback(root, onChange = () => {}) {
     const star = form.querySelector('[data-star]');
     const identity = {run_id: form.dataset.run, spine_scan: form.dataset.scan};
     let pending = Promise.resolve();
-    const enqueue = (path, payload) => { pending = pending.then(() => save(path, payload())); };
+    let queued = 0;
+    const enqueue = (path, payload) => {
+      form.dataset.saving = 'true';
+      queued += 1;
+      pending = pending.then(() => save(path, payload())).finally(() => {
+        queued -= 1;
+        if (queued === 0) delete form.dataset.saving;
+      });
+    };
     text.addEventListener('input', () => { text.dataset.dirty = 'true'; });
     async function save(path, payload) {
       status.textContent = 'Saving…';
@@ -81,7 +98,7 @@ export function wireFeedback(root, onChange = () => {}) {
 
 export function maybeRefresh() {
   setInterval(() => {
-    if (!document.activeElement.matches('textarea') && !document.querySelector('textarea[data-dirty]')) location.reload();
+    if (!document.activeElement.matches('textarea') && !document.querySelector('textarea[data-dirty], form[data-saving]')) location.reload();
   }, 4000);
 }
 

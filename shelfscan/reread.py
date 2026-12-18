@@ -4,6 +4,7 @@ import hashlib
 import json
 import secrets
 import threading
+from contextlib import contextmanager
 
 from . import books, compare, credit, flowchart, pipeline, repo, replay, version
 from .store import Conflict, NotFound
@@ -77,7 +78,7 @@ def completed_results(store, partition, about):
 
 
 def partitions(store):
-    return {key: row for key, _, row in store.tables.rows('compare', row_key='about') if key.startswith('rerun:')}
+    return {key: decode(row, JOB_JSON) for key, _, row in store.tables.rows('compare', row_key='about') if key.startswith('rerun:')}
 
 
 def reservation_ids(store):
@@ -143,6 +144,8 @@ def status(store, partition, home, limit, photo_cap):
             pending.append(group)
     try:
         spent = credit.strict_daily_spend(home)
+        if state == 'paused: ledger':
+            state = 'ready' if spent < limit else 'paused: limit'
     except ValueError:
         spent = limit
         if state not in ('paused: version', 'done'):
@@ -154,6 +157,12 @@ def status(store, partition, home, limit, photo_cap):
                 failed=sum(group['state'] == 'failed' for group in groups.values()), credited=credited,
                 estimate=round(sum(_estimate(leases.get(g['capture'], ()), g, photo_cap) for g in pending), 2),
                 spent_today=spent, limit=limit, deployable=deployable, error=(about or {}).get('error'))
+
+
+def _pricing_basis(store):
+    anchors = sorted((key, row['run_id'], row['spine_scan'], bool(row['mark']))
+                     for key, row in books.feedback(store).items())
+    return replay.digest([anchors, replay.source_signature(store)])
 
 
 def start(store, partition, home, limit, photo_cap, *, branch=None):
@@ -181,7 +190,9 @@ def start(store, partition, home, limit, photo_cap, *, branch=None):
                                  fingerprint=entry['fingerprint'], flowchart=entry['flowchart'],
                                  reference=entry['reference'], inputs=inputs,
                                  source_commit=(version.baseline() or {}).get('sha'))
-        if not existing or existing['state'] == 'done':
+        new_scope = not existing or existing['state'] == 'done'
+        if new_scope:
+            basis = _pricing_basis(store)
             additions = _new_groups(store, groups)
             if not additions:
                 return False
@@ -196,33 +207,52 @@ def start(store, partition, home, limit, photo_cap, *, branch=None):
             store.put_json(path, flowchart.read(entry['flowchart']))
             about['drawing'] = path
         about.update(_totals(groups), state='running', error=None)
-        _set(store, partition, 'about', about, create=etag is None, match=etag)
+        with store.mutate() as write:
+            if new_scope and basis != _pricing_basis(store):
+                raise Conflict('Marked Books or their source Runs changed during pricing')
+            write()
+            _set(store, partition, 'about', about, create=etag is None, match=etag)
         return True
 
 
 def _outcomes(store, group, new_run, new_scans, paths, job_key):
     """Save outcomes for the source spine scans, plus independently found new spines."""
+    cid = group['capture']
     by_new = {s['id']: s for s in new_scans}
-    out = {}
-    used = set()
+    reference = books.sources(store, cid, books.feedback(store, cid))
+    placed, ambiguous_books = books.match(
+        {book: (scan, rid == new_run['id']) for book, (scan, rid) in reference.items()}, new_scans)
+    out, used = {}, set(placed.values())
+
+    def outcome(new):
+        sid = new['id']
+        return dict(outcome=new['outcome'], why=new['reason'], value=new['value'], new_spine=sid,
+                    path=paths.get('spine_scans', {}).get(sid, []), answers=paths.get('answers', {}).get(sid),
+                    worked_out=paths.get('worked_out', False), omitted=paths.get('omitted', []), match_state='matched')
+
+    def gap(ambiguous):
+        state = 'ambiguous' if ambiguous else 'not found'
+        return dict(outcome=state, match_state=state, path=[])
+
+    for book, rid in group['sources'].items():
+        row = outcome(by_new[placed[book]]) if book in placed else gap(book in ambiguous_books)
+        out[f'book_{book}'] = dict(row, new_run=new_run['id'], source_run=rid, job=job_key, capture=cid)
     for rid in group['source_runs']:
-        source = repo.load_run(store, group['capture'], rid)
+        source = repo.load_run(store, cid, rid)
         scans = {s['id']: s for s in books.scans(store, source)}
-        mapped, ambiguous = books.match({sid: (scan, rid == new_run['id']) for sid, scan in scans.items()}, new_scans)
+        old_books, old_ambiguity = books.placed(store, source, reference=reference)
+        old_by_scan = {sid: book for book, sid in old_books.items()}
+        free = {sid: (scan, rid == new_run['id']) for sid, scan in scans.items() if sid not in old_by_scan}
+        mapped, ambiguous = books.match(free, [scan for sid, scan in by_new.items() if sid not in placed.values()])
         for sid in scans:
-            new = by_new.get(mapped.get(sid))
+            book = old_by_scan.get(sid)
+            new = by_new.get(placed.get(book) if book else mapped.get(sid))
             if new:
                 used.add(new['id'])
-                fields = dict(outcome=new['outcome'], why=new['reason'], value=new['value'], new_spine=new['id'],
-                              path=paths.get('spine_scans', {}).get(new['id'], []), match_state='matched')
-            else:
-                state = 'ambiguous' if sid in ambiguous else 'not found'
-                fields = dict(outcome=state, match_state=state, path=[])
-            out[f'{rid}_{sid}'] = dict(fields, new_run=new_run['id'], source_run=rid, job=job_key)
+            fields = outcome(new) if new else gap(sid in ambiguous or book in ambiguous_books or book in old_ambiguity)
+            out[f'{rid}_{sid}'] = dict(fields, new_run=new_run['id'], source_run=rid, job=job_key, capture=cid)
     for sid, scan in by_new.items():
-        out[f"{new_run['id']}_{sid}"] = dict(outcome=scan['outcome'], why=scan['reason'], value=scan['value'],
-                                           path=paths.get('spine_scans', {}).get(sid, []), new_spine=sid,
-                                           new_run=new_run['id'], title=scan['title'],
+        out[f"{new_run['id']}_{sid}"] = dict(outcome(scan), new_run=new_run['id'], title=scan['title'], capture=cid,
                                            match_state='matched' if sid in used else 'new', job=job_key)
     return [(key, encode(fields, replay.REPLAY_JSON)) for key, fields in out.items()]
 
@@ -249,25 +279,44 @@ def _candidate_run(store, partition, group, run, claude, work_root):
     return completed
 
 
-def _save_progress(store, partition, about, groups, state):
-    _set(store, partition, 'about', dict(about, **_totals(groups), state=state))
+def _save_progress(store, partition, about, groups, state, write):
+    with write():
+        raw, etag = replay.publication(store, partition)
+        if raw.get('made') != about['made'] or raw.get('state') != 'running':
+            raise Conflict('The paid job changed during this read')
+        _set(store, partition, 'about', dict(about, **_totals(groups), state=state), match=etag)
 
 
 def work(store, partition, home, limit, photo_cap, claude, work_root):
-    about = _get(store, partition, 'about')
-    if not about or about['state'] != 'running':
-        return
-    groups = rows(store, partition, about)
-    try:
-        _work(store, partition, home, limit, photo_cap, claude, work_root, about, groups)
-    except Exception as exc:
-        groups = rows(store, partition, about)
-        state = 'done' if all(group['state'] == 'done' for group in groups.values()) else 'ready'
-        _save_progress(store, partition, dict(about, error=str(exc)), groups, state)
-        raise
+    with store.mutate(scope=partition) as job_guard:
+        original = getattr(claude, 'before_charge', None)
+
+        def guard():
+            job_guard()
+            if original:
+                original()
+
+        @contextmanager
+        def write():
+            with store.mutate() as mutation:
+                guard()
+                mutation()
+                yield
+
+        if claude is not None:
+            claude.before_charge = guard
+        try:
+            about = _get(store, partition, 'about')
+            if not about or about['state'] != 'running':
+                return
+            groups = rows(store, partition, about)
+            _work(store, partition, home, limit, photo_cap, claude, work_root, about, groups, write, guard)
+        finally:
+            if claude is not None:
+                claude.before_charge = original
 
 
-def _work(store, partition, home, limit, photo_cap, claude, work_root, about, groups):
+def _work(store, partition, home, limit, photo_cap, claude, work_root, about, groups, write, guard):
     entry = version.current()
     candidate = partition.startswith('rerun:candidate:')
     runs = {run['id']: run for run in repo.all_runs(store)}
@@ -276,8 +325,9 @@ def _work(store, partition, home, limit, photo_cap, claude, work_root, about, gr
             for group in groups.values():
                 reserved = runs.get(group.get('new_run'))
                 if reserved and reserved['status'] in ('queued', 'running'):
-                    repo.save_run(store, dict(reserved, status='paused', progress='Awaiting the reserved version'))
-        _save_progress(store, partition, about, groups, 'paused: version')
+                    with write():
+                        repo.save_run(store, dict(reserved, status='paused', progress='Awaiting the reserved version'))
+        _save_progress(store, partition, about, groups, 'paused: version', write)
         return
     by_capture = _runs_by_capture(runs.values())
     capture_rows = {row['id']: row for row in repo.captures(store)}
@@ -290,7 +340,8 @@ def _work(store, partition, home, limit, photo_cap, claude, work_root, about, gr
         if not capture or group['photos'] != [p['sha256'] for p in capture['photos']] or any(
                 (runs.get(rid) or {}).get('capture_id') != cid for rid in group['source_runs']):
             groups[key] = dict(group, state='failed', error='The priced capture or source runs changed')
-            _set(store, partition, key, groups[key])
+            with write():
+                _set(store, partition, key, groups[key])
             continue
         run = runs.get(group.get('new_run'))
         if not run or run['status'] != 'done':
@@ -300,26 +351,34 @@ def _work(store, partition, home, limit, photo_cap, claude, work_root, about, gr
             try:
                 spent = credit.strict_daily_spend(home)
             except ValueError:
-                _save_progress(store, partition, about, groups, 'paused: ledger')
+                _save_progress(store, partition, about, groups, 'paused: ledger', write)
                 return
             terminal = (runs.get(group.get('new_run')) or {}).get('status') in ('failed', 'stopped')
             if spent >= limit and (group['state'] != 'running' or terminal):
-                _save_progress(store, partition, about, groups, 'paused: limit')
+                _save_progress(store, partition, about, groups, 'paused: limit', write)
                 return
             if group['state'] != 'running' or not group.get('new_run') or terminal:
-                group.update(new_run=repo.new_run_id(), created=repo.now_iso('microseconds'), state='running')
-                _set(store, partition, key, group)
+                created = group.get('created') or repo.now_iso('microseconds')
+                group.update(new_run=repo.new_run_id(), created=created, state='running')
+                with write():
+                    _set(store, partition, key, group)
             rid = group['new_run']
             if candidate:
                 cap = round(photo_cap * len(group['photos']), 2)
                 run = _candidate_run(store, partition, group, dict(id=rid, created=group['created'],
-                    cap=cap, settings=group['settings'], reread=True, commit=about.get('source_commit')), claude, work_root)
+                    cap=cap, settings=group['settings'], reread=True, commit=(version.baseline() or {}).get('sha')), claude, work_root)
             else:
-                run = runs.get(rid) or repo.start_run(store, cid, photo_cap, reread=True, settings=group['settings'], rid=rid)
+                with write():
+                    try:
+                        run = repo.load_run(store, cid, rid)
+                    except NotFound:
+                        run = repo.start_run(store, cid, photo_cap, reread=True, settings=group['settings'], rid=rid,
+                                             created=group['created'])
                 run = pipeline.run_stored(store, cid, rid, claude, work_root)
         if run['status'] != 'done':
             groups[key] = dict(group, state='failed', error=run.get('error'))
-            _set(store, partition, key, groups[key])
+            with write():
+                _set(store, partition, key, groups[key])
             continue
         if candidate:
             prefix = _candidate_prefix(partition, group, run['id'])
@@ -331,11 +390,13 @@ def _work(store, partition, home, limit, photo_cap, claude, work_root, about, gr
             paths = compare._path_file(store, cid, run['id'], run.get('finished'))
         result = secrets.token_hex(8)
         outcomes = _outcomes(store, group, run, scans, paths, key)
+        guard()
         store.tables.write_batch('compare', partition, [(f'result_{result}_{row}', value) for row, value in outcomes])
         groups[key] = dict(group, state='done', new_run=run['id'], credited=credited, result=result,
                            completion=1 + sum(row['state'] == 'done' for row in groups.values()),
                            outcome_count=len(outcomes), finished=run.get('finished'), run=run if candidate else None)
-        _set(store, partition, key, groups[key])
-        _save_progress(store, partition, about, groups, 'running')
+        with write():
+            _set(store, partition, key, groups[key])
+        _save_progress(store, partition, about, groups, 'running', write)
     done = all(group['state'] == 'done' for group in groups.values())
-    _save_progress(store, partition, about, groups, 'done' if done else 'ready')
+    _save_progress(store, partition, about, groups, 'done' if done else 'ready', write)

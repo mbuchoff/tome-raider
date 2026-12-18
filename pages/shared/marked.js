@@ -1,4 +1,4 @@
-import {date, decision, json, markEditor, navigation, pulled, runURL, versionLink, versionText, versionURL, wireFeedback} from './common.js';
+import {agreement, date, decision, json, markEditor, navigation, pulled, runURL, versionLink, versionText, versionURL, wireFeedback} from './common.js';
 import {escape, renderFlowchart, wireFlowchart} from './flowchart.js';
 
 const view = document.querySelector('#view');
@@ -63,15 +63,18 @@ async function marked(versions) {
     const book = selectedBook;
     const {paths} = await json('/runs/' + encodeURIComponent(book.run_id) + '.json');
     const chart = await drawing(book.version, versions);
+    const nowNotes = book.now?.untested_changes || [];
     detail = `<section class="panel">
       <h2>${escape(book.title || 'Unreadable spine')}</h2><p>${escape(book.author)}</p>
       ${markEditor(book.run_id, book.spine_scan, book.mark || {}, book.starred)}
       <div class="pair">
-        <section><h3>As it ran · ${versionLink(book.version, versions)}</h3><p>${decision(book.outcome, book.value)}</p>
+        <section><h3>As it ran · ${versionLink(book.version, versions)}</h3><p>${decision(book.outcome, book.value)} ${escape(agreement(book.mark?.should_pull, book.outcome))}</p>
         <a href="${runURL(book.run_id, book.spine_scan)}">Open spine scan</a>
         ${renderFlowchart(chart, {path: paths?.spine_scans?.[book.spine_scan], answers: paths?.answers?.[book.spine_scan], workedOut: paths?.worked_out, omitted: paths?.omitted})}</section>
-        <section><h3>Now</h3><p>${decision(book.now?.outcome || book.now?.gap, book.now?.value)}</p>
-        ${book.now?.version ? renderFlowchart(await drawing(book.now.version, versions), {path: book.now.path, answers: book.now.answers}) : ''}</section>
+        <section><h3>Now</h3><p>${decision(book.now?.outcome || book.now?.gap, book.now?.value)} ${escape(agreement(book.mark?.should_pull, book.now?.outcome))}</p>
+        ${book.now?.version ? `<p>${escape(book.now.basis)} · ${versionLink(book.now.version, versions)}</p>` : ''}
+        ${nowNotes.length ? `<p>Not tested: ${nowNotes.map(change => escape(change.text)).join(', ')}</p>` : ''}
+        ${book.now?.version ? renderFlowchart(await drawing(book.now.version, versions), {path: book.now.path, answers: book.now.answers, workedOut: book.now.worked_out, omitted: book.now.omitted}) : ''}</section>
       </div></section>`;
   }
   view.innerHTML = `<h1>Marked books</h1>

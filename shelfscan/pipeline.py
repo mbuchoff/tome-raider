@@ -3,6 +3,7 @@
 A job is a folder holding job.json (the request and its status), the uploaded photos, and after a run results.json plus images.
 run_stored() runs a stored capture this way in a temporary folder and saves the run's results and images to the store."""
 import concurrent.futures as cf, datetime, json, os, re, tempfile, threading, time, traceback
+from functools import partial
 from . import anthologies, catalogs, edition_check, flowchart, images, notes, reader, repo, rules, scan_note, version
 from .claude import Budget, CapReached, Claude
 from .reference import open_reference
@@ -57,7 +58,7 @@ def publisher_hints(p, bands, books):
         elif b['shelf'] in sign: b['publisher_hint'] = {'publisher': rules.special_house(sign[b['shelf']]), 'from': f"the shelf's sign (\"{sign[b['shelf']]}\")"}
 
 
-def run(job_dir, claude, now=time.time, on_progress=None, *, ref):
+def run(job_dir, claude, now=time.time, on_progress=None, *, ref, sale_photo=lambda sale: None):
     """on_progress(job): called after each change of status or progress, as job.json is saved."""
     def save(job):
         save_job(job_dir, job)
@@ -125,7 +126,7 @@ def run(job_dir, claude, now=time.time, on_progress=None, *, ref):
         # which edition each of those is, from the sale photos: it's valued only from the sales that match
         if wants:
             progress(k, 'comparing leather spines with sale photos')
-            if edition_check.run(claude, im, wants, budget): pulls, leads, not_pulled, skipped = rules.evaluate(books, shelf_category, ref, minimum_for)
+            if edition_check.run(claude, im, wants, budget, sale_photo): pulls, leads, not_pulled, skipped = rules.evaluate(books, shelf_category, ref, minimum_for)
         # when each candidate copy was printed, from its whole spine, so it's valued from sales of its own years
         progress(k, 'dating the candidate copies')
         try: dated = reader.date_copies(claude, im, [c['book'] for x in pulls + leads for c in [x] + x['copies']], budget)
@@ -147,7 +148,7 @@ def run(job_dir, claude, now=time.time, on_progress=None, *, ref):
             firsts = []
             pulls, leads, not_pulled, skipped = rules.evaluate(books, shelf_category, ref, minimum_for, firsts=firsts)
             progress(k, 'comparing spines with first-edition photos')
-            if firsts and edition_check.run(claude, im, firsts, budget, how=edition_check.compare_first):
+            if firsts and edition_check.run(claude, im, firsts, budget, sale_photo, how=edition_check.compare_first):
                 pulls, leads, not_pulled, skipped = rules.evaluate(books, shelf_category, ref, minimum_for)
         stem = f'photo{k}'
         # spines nothing could be read from get a '?' box, drawn first so the numbered boxes sit on top
@@ -218,7 +219,7 @@ def run(job_dir, claude, now=time.time, on_progress=None, *, ref):
     return job, results
 
 
-def read_capture(store, capture, run_, claude, work_root, write_file, write_json, on_progress=None):
+def read_capture(store, capture, run_, claude, work_root, write_file, write_json, on_progress=None, *, archive_store=None):
     """Read every photo with one settings snapshot and publish the results and images together."""
     entry = version.current()
     os.makedirs(work_root, exist_ok=True)
@@ -230,7 +231,8 @@ def read_capture(store, capture, run_, claude, work_root, write_file, write_json
         save_job(directory, dict(id=capture['id'], created=capture['created'], status='queued',
                                  cap=run_.get('cap') or 2.0, photos=repo.run_photos(capture, run_), fresh_since=fresh))
         reference_set = open_reference(store, entry)
-        job, results = run(directory, claude, on_progress=on_progress, ref=reference_set)
+        job, results = run(directory, claude, on_progress=on_progress, ref=reference_set,
+                           sale_photo=partial(edition_check.sale_photo, archive_store or store))
         uploads = {p['file'] for p in capture['photos']} | {'job.json', 'results.json'}
         for name in sorted(os.listdir(directory)):
             if name not in uploads and not name.endswith('.tmp'):
@@ -243,12 +245,21 @@ def read_capture(store, capture, run_, claude, work_root, write_file, write_json
                     started=job.get('started'), finished=job.get('finished'), **repo.run_counts(results))
 
 
-def run_stored(store, cid, rid, claude, work_root):
+def run_stored(store, cid, rid, claude, work_root, *, archive_store=None):
     """Mirror progress to the Run row and update its final status after all artifacts are present."""
     capture, run_ = repo.load_capture(store, cid), repo.load_run(store, cid, rid)
     entry = version.current()
-    run_.update(version=entry['id'], commit=(version.baseline() or {}).get('sha'))
-    repo.save_run(store, run_)
+    guard = getattr(claude, 'before_charge', None) or (lambda: None)
+
+    def save_run():
+        with store.mutate() as write:
+            guard()
+            write()
+            repo.save_run(store, run_)
+
+    effective = version.inputs(store, entry, verify_bytes=True)
+    run_.update(version=entry['id'], inputs=effective, commit=(version.baseline() or {}).get('sha'))
+    save_run()
     last = 0.0
 
     def mirror(job):
@@ -256,15 +267,22 @@ def run_stored(store, cid, rid, claude, work_root):
         if job['status'] == 'running' and time.time() - last >= 2:
             last = time.time()
             run_.update({k: job.get(k) for k in ('status', 'started', 'progress', 'cost', 'error')})
-            repo.save_run(store, run_)
+            save_run()
+
+    def save_artifact(name, data):
+        guard()
+        store.put_json(f'{prefix}/{name}', data)
+
+    def save_file(name, data):
+        guard()
+        repo.put_run_file(store, cid, rid, name, data)
 
     try:
         prefix = f'captures/{cid}/runs/{rid}'
         run_.update(read_capture(store, capture, run_, claude, work_root,
-                                 lambda name, data: repo.put_run_file(store, cid, rid, name, data),
-                                 lambda name, data: store.put_json(f'{prefix}/{name}', data), mirror))
+                                 save_file, save_artifact, mirror, archive_store=archive_store))
     except Exception as e:
         run_.update(status='failed', error=f'{type(e).__name__}: {e}', progress='', finished=repo.now_iso())
         traceback.print_exception(e)
-    repo.save_run(store, run_)
+    save_run()
     return run_

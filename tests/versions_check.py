@@ -43,6 +43,8 @@ def errors(main=None):
     files = {f.stem: f for f in flowchart.DATA.glob('*.json')}
     if len({entry['id'] for entry in entries}) != len(entries):
         yield 'Version ids must be unique'
+    if any(not version.valid_id(entry['id']) for entry in entries):
+        yield 'Version ids must be supported and must not use reserved names'
     expected = fingerprint()
     if entries[-1]['fingerprint'] != expected:
         yield f'Logic files changed. Fingerprint: {expected}. Add a version for changed logic or update the newest fingerprint for a tidy-up.'

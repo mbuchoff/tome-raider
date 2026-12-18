@@ -15,17 +15,21 @@ CAPTURE_FIELDS = ('file', 'name', 'category', 'overrides', 'minimum', 'note', 's
 RUN_FIELDS = ('status', 'progress', 'error', 'cap', 'cost', 'started', 'finished')
 
 
-def migrate(jobs_dir, store, log=print, *, unresolved_version=None):
+def migrate(jobs_dir, store, log=print, *, unresolved_version=None, skipped=None):
     """Migrates every job folder not yet in the store. Returns the ids migrated."""
     done = []
     for jid in sorted(os.listdir(jobs_dir)) if os.path.isdir(jobs_dir) else []:
         d = os.path.join(jobs_dir, jid)
         if not os.path.isfile(os.path.join(d, 'job.json')) or os.path.exists(os.path.join(d, '.migrated')): continue
         try:
+            if not repo.valid_id(jid):
+                raise ValueError('Unsupported legacy Capture ID')
             if not store.exists(repo.capture_key(jid)): migrate_one(d, jid, store, log, unresolved_version=unresolved_version)
             open(os.path.join(d, '.migrated'), 'w').write(datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'))
             done.append(jid)
         except Exception as e:
+            if skipped is not None:
+                skipped.append(jid)
             log(f'job {jid}: not migrated ({type(e).__name__}: {e})')
     return done
 
@@ -89,6 +93,10 @@ def migrate_one(d, jid, store, log=print, *, unresolved_version=None):
             raise ValueError('No recorded historical rules. Supply the verified version with --version.')
         run['version'] = unresolved_version
     for p in photos:
+        if p['file'] != os.path.basename(p['file']) or p['file'] in ('.', '..'):
+            raise ValueError('Unsupported legacy photo filename')
+    store.delete_prefix(f'captures/{jid}/')
+    for p in photos:
         store.put_bytes(repo.photo_key(jid, p['file']), open(os.path.join(d, p['file']), 'rb').read())
 
     if results is not None: store.put_json(repo.results_key(jid, rid), results)
@@ -113,5 +121,10 @@ if __name__ == '__main__':
     ap.add_argument('--local', required=True, help='Legacy staging folder for subsequent table copy')
     ap.add_argument('--version', help='Explicit version for jobs with no recorded rules')
     a = ap.parse_args()
-    ids = migrate(a.jobs_dir, LocalStore(a.local), unresolved_version=a.version)
+    if not os.path.isdir(a.jobs_dir):
+        ap.error('JOBS_DIR must be an existing directory')
+    skipped = []
+    ids = migrate(a.jobs_dir, LocalStore(a.local), unresolved_version=a.version, skipped=skipped)
     print(f'{len(ids)} job{"s" if len(ids) != 1 else ""} migrated')
+    if skipped:
+        raise SystemExit(1)

@@ -42,9 +42,16 @@ def spine_scans(photos, results):
     return scans
 
 
-def _edition_attempted(reading, record):
-    attempt = reading.get('edition_attempts', {}).get(record)
-    return attempt['attempted'] if attempt is not None else record in reading
+def attempted(reading, record):
+    if record in EDITION_COMPARISONS:
+        attempt = reading.get('edition_attempts', {}).get(record)
+        return attempt['attempted'] if attempt is not None else record in reading
+    if 'attempted' in reading and record in ('second', 'closeup', 'foot', 'printed', 'notes'):
+        return record in reading['attempted']
+    if record in ('second', 'closeup'):
+        token = 'second read' if record == 'second' else 'close-up'
+        return token in (reading.get('source') or '').lower()
+    return record in reading
 
 
 def _answer(node, scan, trace):
@@ -59,17 +66,17 @@ def _answer(node, scan, trace):
     if record == 'candidate':
         candidate = scan['outcome'] in ('pull', 'lead') or any(
             reading.get(field) or field in reading.get('attempted', []) for field in ('foot', 'printed', 'notes')
-        ) or any(_edition_attempted(reading, field) for field in EDITION_COMPARISONS
+        ) or any(attempted(reading, field) for field in EDITION_COMPARISONS
                  if field in reading.get('edition_attempts', {}) or reading.get(field))
         return 'yes' if candidate else 'no'
-    if record in EDITION_COMPARISONS:
-        return 'yes' if _edition_attempted(reading, record) else 'no'
-    if 'attempted' in reading and record in ('second', 'closeup', 'foot', 'printed', 'notes'):
-        return 'yes' if record in reading['attempted'] else 'no'
-    if record in ('second', 'closeup'):
-        token = 'second read' if record == 'second' else 'close-up'
-        return 'yes' if token in (reading.get('source') or '').lower() else 'no'
-    return 'yes' if record in reading else 'no'
+    return 'yes' if attempted(reading, record) else 'no'
+
+
+def record_answers(choices):
+    answers = defaultdict(list)
+    for step, answer in choices:
+        answers[step].append(answer)
+    return {step: visits[0] if len(visits) == 1 else visits for step, visits in answers.items()}
 
 
 def trace(scan, chart, start=None):
@@ -119,7 +126,7 @@ def freeze(photos, results, chart_id, *, worked_out=False, omitted=(), collectio
         path, choices = trace(scan, chart)
         paths[scan['id']] = path
         if not worked_out:
-            answers[scan['id']] = dict(choices)
+            answers[scan['id']] = record_answers(choices)
         for node, answer in choices:
             counts[node][answer] += 1
         outcomes[scan['outcome']] += 1

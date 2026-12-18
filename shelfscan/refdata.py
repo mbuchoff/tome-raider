@@ -297,7 +297,7 @@ class Reference:
         for i, r in enumerate(self.prices):
             for t in set(tokens(r['text'])): self._index[t].append(i)
         from .anthologies import Collections
-        self.collections = Collections(None, self.rules.get('collection_whitelist'), catalogue=catalogue or {})
+        self.collections = Collections(self.rules.get('collection_whitelist'), catalogue=catalogue or {})
         self._author_names = None          # built on first use, by is_author_name
         names = open(os.path.join(data_dir, 'given-names.txt')).read()
         self.given_names = set(re.sub(r'#.*', ' ', names).split())
