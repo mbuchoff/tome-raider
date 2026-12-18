@@ -77,12 +77,15 @@ def _table_mark_snapshot(target):
 
 
 def snapshot(source, target=None):
+    """Snapshot the drained store while holding the destination's write lease."""
     target = target or source
     target.tables.verify()
     inventory = _legacy_inventory(source)
     for rid, record in inventory['runs'].items():
         result = _json(source, repo.results_key(record['capture'], rid), {})
         record['results'] = _digest(result)
+    for key in target.list('feedback/changes/'):
+        books.recover_feedback(target, Path(key).stem)
     return dict(inventory, source=source.identity, target=target.identity, at=repo.now_iso('microseconds'),
                 table_marks=_table_mark_snapshot(target), table_stars=_table_star_snapshot(target))
 

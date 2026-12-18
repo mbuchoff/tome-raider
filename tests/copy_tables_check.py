@@ -10,13 +10,63 @@ import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from shelfscan import replay, repo, version
+from shelfscan import books, replay, repo, version
 from shelfscan.store import LocalStore
 from tools import copy_tables
 from tests import emulator
 
 
 class CutoverChecks(unittest.TestCase):
+    def test_a_note_saved_during_rollback_survives_an_interrupted_pre_rollback_mark_save(self):
+        Path('var').mkdir(exist_ok=True)
+        for failure_point in ('mark', 'journal removal'):
+            with self.subTest(failure_point=failure_point), tempfile.TemporaryDirectory(dir='var') as folder:
+                root = Path(folder)
+                legacy, current = LocalStore(root / 'legacy'), LocalStore(root / 'current')
+                cid, first, second = 'sample', 'first', 'second'
+                at = '2026-12-01T12:00:00+00:00'
+                spine = dict(shelf=1, x0=5, x1=10, y0=2, y1=30, title='Sample Title')
+                other = dict(spine, x0=20, x1=30, title='Another Title')
+                legacy.put_bytes(repo.photo_key(cid, 'upload1.jpg'), b'sample')
+                legacy.put_json(repo.capture_key(cid), {'photos': [{'file': 'upload1.jpg'}], 'created': at})
+                for rid in (first, second):
+                    legacy.put_json(repo.run_key(cid, rid), {'created': at, 'version': version.current()['id'], 'status': 'done'})
+                    legacy.put_json(repo.results_key(cid, rid), {'photos': [{'file': 'upload1.jpg', 'readings': [spine, other]}]})
+                mark = {'run_id': first, 'book': dict(spine, photo=1), 'verdict': 'worth', 'at': at, 'note': 'Original'}
+                legacy.put_json(repo.marks_key(cid), {'sample-book': mark})
+                copy_tables.copy(legacy, current, root / 'cache', references=False)
+                later = repo.load_run(current, cid, second)
+                put, remove = current.tables.put, current.delete
+
+                def put_mark(table, partition, key, row, **options):
+                    if table == 'marks':
+                        raise InterruptedError('Mark write interrupted')
+                    put(table, partition, key, row, **options)
+
+                def remove_intent(key):
+                    if key.startswith('feedback/changes/'):
+                        raise InterruptedError('Journal removal interrupted')
+                    remove(key)
+
+                fault = (patch.object(current.tables, 'put', side_effect=put_mark) if failure_point == 'mark'
+                         else patch.object(current, 'delete', side_effect=remove_intent))
+                with fault, patch.object(repo, 'now_iso', return_value='2026-12-02T12:00:00+00:00'):
+                    with self.assertRaises(InterruptedError):
+                        books.update(current, later, '1-1', mark_fields={'should_pull': False})
+                with current.mutate(maintenance=True):
+                    snapshot = copy_tables.snapshot(legacy, current)
+                saved = snapshot['table_marks'][f'{cid}_sample-book']
+                self.assertEqual((saved['run_id'], saved['mark']['should_pull']), (second, False))
+
+                legacy.put_json(repo.marks_key(cid), {'sample-book': dict(mark, note='New legacy note',
+                                at='2026-12-03T12:00:00+00:00')})
+                copy_tables.copy(legacy, current, root / 'cache', previous=snapshot, references=False)
+                other_book = books.update(current, later, '1-2', starred=True)['book']
+                self.assertNotEqual(other_book, 'sample-book')
+                saved = books.feedback(current, cid)[(cid, 'sample-book')]
+                self.assertEqual((saved['run_id'], saved['spine_scan'], saved['mark']['should_pull'], saved['mark']['note']),
+                                 (first, '1-1', True, 'New legacy note'))
+
     @unittest.skipUnless(os.getenv('SHELFSCAN_CUTOVER_AZURITE') == '1', 'requires a disposable cutover account')
     def test_v5_and_v5_1_replays_cover_the_marked_book_after_azure_switch_and_rollback(self):
         store = emulator.store()

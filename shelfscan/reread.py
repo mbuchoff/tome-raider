@@ -1,7 +1,6 @@
 """Resumable rereads for marked captures, with a per-day spending limit."""
 from collections import defaultdict
 import hashlib
-import hashlib
 import json
 import math
 import secrets
@@ -12,7 +11,7 @@ from . import books, compare, credit, flowchart, pipeline, repo, replay, version
 from .store import Conflict, NotFound
 from .tables import decode, encode
 
-JOB_JSON = ('settings', 'source_runs', 'photos', 'run', 'sources', 'inputs', 'generations', 'artifacts')
+JOB_JSON = ('settings', 'source_runs', 'photos', 'run', 'sources', 'inputs', 'generations')
 _job_lock = threading.RLock()
 
 
@@ -84,12 +83,6 @@ def partitions(store, *, state=None):
         'compare', row_key='about', field=field, partition_prefix='rerun:')}
 
 
-def reservation_ids(store):
-    return {row['new_run'] for partition, job in partitions(store).items()
-            if not partition.startswith('rerun:candidate:') and job['state'] != 'done'
-            for row in rows(store, partition, job).values() if row.get('new_run')}
-
-
 def _runs_by_capture(runs):
     grouped = defaultdict(list)
     for run in runs:
@@ -130,6 +123,21 @@ def _quote(groups, credited, inputs, limit, photo_cap, estimates, spent):
     return replay.digest([active, sorted(credited, key=lambda row: row['run_id']), inputs, limit, photo_cap, estimates, spent])
 
 
+def _pricing(groups, runs, entry, photo_cap, *, credit_runs):
+    by_capture = _runs_by_capture(runs)
+    credited, estimates = [], []
+    for group in groups.values():
+        candidates = by_capture.get(group['capture'], ())
+        if group['state'] == 'done':
+            if group.get('credited'):
+                credited.append(dict(run_id=group['new_run'], finished=group.get('finished')))
+        elif credit_runs and (run := _credit(candidates, entry, group)):
+            credited.append(dict(run_id=run['id'], finished=run['finished']))
+        else:
+            estimates.append((group['target'], _estimate(candidates, group, photo_cap)))
+    return credited, sorted(estimates)
+
+
 def status(store, partition, home, limit, photo_cap):
     _validate_caps(limit, photo_cap)
     about = _get(store, partition, 'about')
@@ -147,17 +155,9 @@ def status(store, partition, home, limit, photo_cap):
             groups.update(new)
             state = 'not started'
 
-    credited, pending = [], []
-    leases = _runs_by_capture(runs) if groups else {}
-    for group in groups.values():
-        runs = leases.get(group['capture'], ())
-        if group['state'] == 'done':
-            if group.get('credited'):
-                credited.append(dict(run_id=group['new_run'], finished=group.get('finished')))
-        elif not candidate and deployable and (run := _credit(runs, entry, group)):
-            credited.append(dict(run_id=run['id'], finished=run['finished']))
-        elif deployable:
-            pending.append(group)
+    credited, estimates = _pricing(groups, runs, entry, photo_cap, credit_runs=not candidate and deployable)
+    if not deployable:
+        estimates = []
     try:
         spent = credit.strict_daily_spend(home)
         if state == 'paused: ledger':
@@ -167,7 +167,6 @@ def status(store, partition, home, limit, photo_cap):
         if state not in ('paused: version', 'done'):
             state = 'paused: ledger'
     total = _totals(groups)
-    estimates = sorted((group['target'], _estimate(leases.get(group['capture'], ()), group, photo_cap)) for group in pending)
     quote = None
     if state == 'not started' and groups:
         try:
@@ -207,7 +206,8 @@ def start(store, partition, home, limit, photo_cap, *, branch=None, quote=None):
         prior = existing if revised else None
         if revised:
             existing = None
-        if existing and (existing.get('photo_cap', photo_cap), existing.get('limit', limit)) != (photo_cap, limit):
+        new_scope = not existing or existing['state'] == 'done'
+        if not new_scope and (existing.get('photo_cap', photo_cap), existing.get('limit', limit)) != (photo_cap, limit):
             raise Conflict('Resume with the originally approved spending caps')
         groups = rows(store, partition, existing) if existing else {}
         if existing and existing.get('inputs') != inputs:
@@ -217,24 +217,15 @@ def start(store, partition, home, limit, photo_cap, *, branch=None, quote=None):
                                  fingerprint=entry['fingerprint'], flowchart=entry['flowchart'],
                                  reference=entry['reference'], inputs=inputs,
                                  source_commit=(version.baseline() or {}).get('sha'), photo_cap=photo_cap, limit=limit)
-        new_scope = not existing or existing['state'] == 'done'
         if new_scope:
             basis = _pricing_basis(store)
             runs = repo.all_runs(store)
             additions = _new_groups(store, groups, runs=runs)
             if not additions:
                 return False
-            by_capture = _runs_by_capture(runs)
-            credits = []
-            estimates = []
-            for group in [*groups.values(), *additions.values()]:
-                if group.get('credited'):
-                    credits.append(dict(run_id=group['new_run'], finished=group.get('finished')))
-                elif not branch and group['state'] != 'done' and (run := _credit(by_capture[group['capture']], entry, group)):
-                    credits.append(dict(run_id=run['id'], finished=run['finished']))
-                elif group['state'] != 'done':
-                    estimates.append((group['target'], _estimate(by_capture[group['capture']], group, photo_cap)))
-            if quote != _quote(groups | additions, credits, inputs, limit, photo_cap, sorted(estimates), spent):
+            priced = groups | additions
+            credits, estimates = _pricing(priced, runs, entry, photo_cap, credit_runs=not branch)
+            if quote != _quote(priced, credits, inputs, limit, photo_cap, estimates, spent):
                 raise Conflict('The paid quotation changed. Review the refreshed estimate before starting')
             generation = secrets.token_hex(8)
             for key, group in additions.items():
@@ -242,6 +233,7 @@ def start(store, partition, home, limit, photo_cap, *, branch=None, quote=None):
                 _set(store, partition, member, group, create=True)
                 groups[member] = group
             about['generations'].append(generation)
+            about.update(limit=limit, photo_cap=photo_cap)
         if branch and not about.get('drawing'):
             path = f'candidates/{replay.candidate_key(branch)}/{secrets.token_hex(8)}/flowchart.json'
             store.put_json(path, flowchart.read(entry['flowchart']))
@@ -275,7 +267,7 @@ def _outcomes(store, group, new_run, new_scans, paths, job_key):
 
     def gap(ambiguous):
         state = 'ambiguous' if ambiguous else 'not found'
-        return dict(outcome=state, match_state=state, path=[])
+        return dict(outcome=state, match_state=state, path=[], observed_at=new_run.get('created'))
 
     for book, rid in group['sources'].items():
         row = outcome(by_new[placed[book]]) if book in placed else gap(book in ambiguous_books)
@@ -465,7 +457,8 @@ def _work(store, partition, home, limit, photo_cap, claude, work_root, about, gr
         store.tables.write_batch('compare', partition, [(f'result_{result}_{row}', value) for row, value in outcomes])
         groups[key] = dict(group, state='done', new_run=run['id'], credited=credited, result=result,
                            completion=1 + sum(row['state'] == 'done' for row in groups.values()),
-                           outcome_count=len(outcomes), finished=run.get('finished'), run=run if candidate else None)
+                           outcome_count=len(outcomes), finished=run.get('finished'), observed_at=run.get('created'),
+                           receipt=replay.digest(run) if candidate else None)
         with write():
             _set(store, partition, key, groups[key])
         _save_progress(store, partition, about, groups, 'running', write)

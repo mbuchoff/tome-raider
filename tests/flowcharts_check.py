@@ -52,6 +52,7 @@ class FlowchartTests(unittest.TestCase):
         self.assertIn('second', frozen['spine_scans']['1-1'])
         self.assertIn('closeup', frozen['spine_scans']['1-1'])
         self.assertNotIn('firsts?', frozen['spine_scans']['1-1'])
+        self.assertNotIn('firsts', frozen['spine_scans']['1-1'])
         self.assertEqual(frozen['omitted'], ['firsts?', 'firsts'])
 
     def test_skipped_reasons_are_saved_only_when_photo_totals_match(self):

@@ -1,14 +1,16 @@
 """Check normal Flask entry points with made-up images and pre-seeded completed runs."""
 from io import BytesIO
+from importlib.util import module_from_spec, spec_from_file_location
 import os
 from pathlib import Path
 import tempfile
+from threading import Thread
 import unittest
 from unittest.mock import patch
 
 from PIL import Image
 
-from shelfscan import flowchart, repo, version
+from shelfscan import flowchart, repo, reread, version
 
 
 class CaptureRoutes(unittest.TestCase):
@@ -23,7 +25,10 @@ class CaptureRoutes(unittest.TestCase):
         os.environ.pop('AZURE_STORAGE_CONNECTION_STRING', None)
         os.environ.pop('ANTHROPIC_API_KEY', None)
         os.environ.pop('ANTHROPIC_ADMIN_KEY', None)
-        import app
+        spec = spec_from_file_location('app', Path(__file__).resolve().parents[1] / 'app.py')
+        app = module_from_spec(spec)
+        with patch.object(Thread, 'start'):
+            spec.loader.exec_module(app)
         self.web = app
         self.client = app.app.test_client()
         self.client.post('/login', data={'passcode': 'fixture'})
@@ -48,7 +53,9 @@ class CaptureRoutes(unittest.TestCase):
 
     def test_runs_require_sign_in_walkthrough_redirects_to_runs_and_eval_returns_not_found(self):
         browser = self.web.app.test_client()
-        self.assertEqual(browser.get('/runs.json').status_code, 302)
+        anonymous = browser.get('/runs.json')
+        self.assertEqual(anonymous.status_code, 302)
+        self.assertEqual(anonymous.headers['Location'], '/login')
         self.assertEqual(self.client.get('/walkthrough').headers['Location'], '/runs')
         self.assertEqual(self.client.get('/eval').status_code, 404)
 
@@ -80,6 +87,16 @@ class CaptureRoutes(unittest.TestCase):
         saved = self.client.post('/marks', json={'run_id': rid, 'spine_scan': '2-1', 'should_pull': False})
         self.assertIs(saved.json['should_pull'], False)
         self.assertEqual(self.client.get(f'/captures/{self.cid}/thumbs/md/upload2.jpg').mimetype, 'image/jpeg')
+
+    def test_restart_queues_an_ordinary_rerun_on_its_own_and_a_reserved_paid_rerun_through_its_batch(self):
+        store = self.web.store
+        partition = 'rerun:' + version.current()['id']
+        ordinary = repo.start_run(store, self.cid, 2, reread=True)
+        paid = repo.start_run(store, self.cid, 2, reread=True, paid_job=partition)
+        reread._set(store, partition, 'about', {'state': 'running'})
+        self.web.recover_work()
+        self.assertEqual(list(self.web.work.queue), [(self.cid, ordinary['id']), (None, partition)])
+        self.assertEqual(repo.load_run(store, self.cid, paid['id'])['status'], 'queued')
 
 
 if __name__ == '__main__':

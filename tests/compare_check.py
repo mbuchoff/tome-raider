@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from shelfscan import books, compare, repo, replay, version
+from shelfscan import books, compare, flowchart, repo, replay, reread, version
 from shelfscan.store import LocalStore
 
 
@@ -59,6 +59,49 @@ class CompareChecks(unittest.TestCase):
             self.assertEqual(active['made'], published['made'])
             self.assertEqual(active['label'], published['label'])
             self.assertEqual(rows, first)
+
+    def test_compare_reports_the_paid_read_id_and_date_for_missing_or_ambiguous_books(self):
+        Path('var').mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir='var') as root:
+            store = LocalStore(Path(root) / 'store')
+            capture = repo.create_capture(store, [('fixture.jpg', b'made-up image')], {'category': 'rare'})
+            cid = capture['id']
+            tied = dict(title='Winter Window', shelf=1, x0=40, x1=60, y0=10, y1=140)
+            absent = dict(tied, title='Summer Gate', x0=140, x1=160)
+            source = self.save_run(store, cid, [tied, absent])
+            source_at = '2026-01-01T12:00:00+00:00'
+            source.update(created=source_at)
+            repo.save_run(store, source)
+            for sid in ('1-1', '1-2'):
+                books.update(store, source, sid, mark_fields={'should_pull': False})
+            group, = reread.targets(compare.Scope(store)).values()
+            readings = [dict(tied, pos=1), dict(tied, pos=2)]
+            scans = flowchart.spine_scans(capture['photos'], {'photos': [{'file': 'upload1.jpg', 'readings': readings}]})
+            entry = version.current()
+            for origin, partition, observed_at in (
+                ('run', f"rerun:{entry['id']}", '2026-01-02T12:00:00+00:00'),
+                ('mac', 'rerun:candidate:fixture', '2026-01-03T12:00:00+00:00'),
+            ):
+                with self.subTest(origin=origin):
+                    if origin == 'run':
+                        observed = self.save_run(store, cid, readings)
+                        observed.update(created=observed_at)
+                        repo.save_run(store, observed)
+                    else:
+                        observed = dict(id='candidate-observation', created=observed_at)
+                    outcomes = reread._outcomes(store, group, observed, scans, {}, 'job_fixture_group')
+                    store.tables.write_batch('compare', partition, [('result_fixture_' + key, row) for key, row in outcomes])
+                    reread._set(store, partition, 'job_fixture_group', dict(group, state='done', result='fixture',
+                                 outcome_count=len(outcomes), new_run=observed['id'], finished=observed_at))
+                    reread._set(store, partition, 'about', dict(generations=['fixture'], version=entry['id'], reads_done=1))
+                    report = compare.compare(compare.Scope(store), 'asran', partition)
+                    gaps = {record['after_gap']: record['after'] for record in report['marked']}
+                    self.assertEqual(set(gaps), {'ambiguous', 'missing'})
+                    for row in gaps.values():
+                        self.assertEqual((row['observation_origin'], row['observation_id'], row['observed_at']),
+                                         (origin, observed['id'], observed_at))
+                        self.assertEqual((row['source_run'], row['source_at']), (source['id'], source_at))
+                        self.assertIsNone(row['run_id'])
 
     @staticmethod
     def save_run(store, cid, readings):

@@ -36,6 +36,7 @@ label { display: grid; gap: .18rem; font-weight: 550; }
 .list { display: grid; min-width: 0; align-content: start; }
 .list .row { border-bottom: 1px solid var(--edge); padding: .5rem .1rem; display: flex; flex-wrap: wrap; gap: .25rem .85rem; align-items: baseline; }
 .list .row:last-child { border-bottom: 0; }
+.list .row[hidden] { display: none; }
 .list .row a:first-child { font-weight: 650; }
 .list .row .muted { font-size: .9rem; }
 .list.scrollable { max-height: 45rem; overflow: auto; padding: .35rem; }

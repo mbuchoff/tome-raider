@@ -31,16 +31,10 @@ def _promote(store, paid, free, publisher):
             if not _promote_reads(store, partition, entry, metadata):
                 continue
             _retire_superseded(store, partition, publisher)
-        prefixes, artifacts = (f"{raw['made']}_",), []
-        if partition == paid:
-            jobs = reread.rows(store, partition, metadata)
-            prefixes = tuple(f'job_{generation}_' for generation in metadata['generations'])
-            prefixes += tuple(f"result_{group['result']}_" for group in jobs.values() if group.get('result'))
-            artifacts = [reread._candidate_prefix(partition, group, group['new_run']) + '/'
-                         for group in jobs.values() if group.get('new_run')]
+        cleanup = (_paid_cleanup(store, partition, metadata) if partition == paid
+                   else dict(prefixes=(f"{raw['made']}_",), drawing=metadata.get('drawing')))
         with store.mutate() as write:
-            replay.schedule_cleanup(store, partition, raw['made'], prefixes,
-                                    drawing=metadata.get('drawing'), artifacts=artifacts)
+            replay.schedule_cleanup(store, partition, raw['made'], **cleanup)
             publisher()
             write()
             store.tables.delete('compare', partition, 'about', match=etag)
@@ -53,19 +47,19 @@ def _paid_cleanup(store, partition, metadata):
     prefixes += tuple(f"result_{group['result']}_" for group in jobs.values() if group.get('result'))
     artifacts = [reread._candidate_prefix(partition, group, group['new_run']) + '/'
                  for group in jobs.values() if group.get('new_run')]
-    replay.schedule_cleanup(store, partition, metadata['made'], prefixes,
-                            drawing=metadata.get('drawing'), artifacts=artifacts)
+    return dict(prefixes=prefixes, drawing=metadata.get('drawing'), artifacts=artifacts)
 
 
 def _retire_superseded(store, partition, publisher):
     _, active_etag = replay.publication(store, partition)
     for _, key, _ in list(store.tables.rows('compare', partition, prefix='previous_')):
         metadata = reread._get(store, partition, key)
+        cleanup = _paid_cleanup(store, partition, metadata)
         with store.mutate() as write:
             if replay.publication(store, partition)[1] != active_etag:
                 raise Conflict('Selected candidate changed before its retired revisions were recorded')
             write()
-            _paid_cleanup(store, partition, metadata)
+            replay.schedule_cleanup(store, partition, metadata['made'], **cleanup)
             store.tables.delete('compare', partition, key)
     replay._clean_retired(store, partition, publisher)
 
@@ -79,12 +73,18 @@ def _promote_reads(store, partition, entry, metadata):
         if group['state'] != 'done' or group.get('promoted'):
             continue
         target = current.get(group['target'])
-        if not target or any(target.get(field) != group.get(field) for field in ('source_runs', 'settings', 'photos', 'sources')):
+        if not _same_target(target, group):
             continue
         cid, rid = group['capture'], group['new_run']
         prefix = reread._candidate_prefix(partition, group, rid)
-        receipt = group['run'].get('artifacts') or {}
         try:
+            if group.get('receipt'):
+                completed = store.get_json(f'{prefix}/completion.json')[0]
+                if replay.digest(completed) != group['receipt']:
+                    raise Conflict('A candidate Run completion receipt has changed')
+            else:
+                completed = group['run']
+            receipt = completed.get('artifacts') or {}
             result = store.get_json(f'{prefix}/results.json')[0]
             paths = store.get_json(f'{prefix}/paths.json')[0]
             required = {'results.json', 'paths.json'}
@@ -108,11 +108,11 @@ def _promote_reads(store, partition, entry, metadata):
             continue
         with store.mutate() as write:
             fresh = reread.targets(compare.Scope(store), exclude=reserved).get(group['target'])
-            if not fresh or any(fresh.get(field) != group.get(field)
-                                for field in ('source_runs', 'settings', 'photos', 'sources')):
+            if not _same_target(fresh, group):
                 continue
-            run = dict(group['run'], id=rid, capture_id=cid, version=entry['id'],
-                       commit=group['run'].get('commit') or metadata.get('source_commit'), read_on_mac=True)
+            run = dict(completed, id=rid, capture_id=cid, version=entry['id'],
+                       commit=completed.get('commit') or metadata.get('source_commit'), read_on_mac=True)
+            run.pop('artifacts', None)
             write()
             try:
                 existing = repo.load_run(store, cid, rid)
@@ -124,6 +124,11 @@ def _promote_reads(store, partition, entry, metadata):
                     continue
             reread._set(store, partition, key, dict(group, promoted=True))
     return complete
+
+
+def _same_target(target, group):
+    return target and all(target.get(field) == group.get(field)
+                          for field in ('source_runs', 'settings', 'photos', 'sources'))
 
 
 if __name__ == '__main__':

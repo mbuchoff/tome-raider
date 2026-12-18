@@ -102,21 +102,23 @@ async function marked(versions) {
       agreement(selectedBook.mark?.should_pull, selectedBook.outcome);
     view.querySelector('[data-agreement="now"]').textContent =
       agreement(selectedBook.mark?.should_pull, selectedBook.now?.outcome);
-    if (saved.book !== selectedBook.book) {
-      const selection = new URLSearchParams(location.search);
-      if (saved.book) {
+    const selection = new URLSearchParams(location.search);
+    if (saved.book) {
+      selection.set('capture', selectedBook.capture);
+      selection.set('book', saved.book);
+      if (saved.book !== selectedBook.book) {
         selectedBook.book = saved.book;
-        selection.set('book', saved.book);
         if (row) {
           row.dataset.book = saved.book;
           row.querySelector('a').href = bookURL(selectedBook);
         }
-      } else {
-        selection.delete('book');
-        selection.delete('capture');
       }
-      history.replaceState(null, '', '/marked' + (selection.size ? '?' + selection : ''));
+    } else {
+      selection.delete('book');
+      selection.delete('capture');
     }
+    const next = selection.size ? '?' + selection : '';
+    if (next !== location.search) history.replaceState(null, '', '/marked' + next);
     if (row) row.hidden = filter === 'starred' ? !selectedBook.starred : !selectedBook.mark?.note &&
       selectedBook.mark?.should_pull == null || filter === 'disagree' &&
       agreement(selectedBook.mark?.should_pull, selectedBook.now?.outcome) !== 'Disagrees with mark';

@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 import secrets
 import tempfile
-from urllib.parse import urlencode
+from urllib.parse import parse_qs, urlencode, urlparse
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -82,6 +82,20 @@ def feedback_journey(page, store, axe):
     expect(page.get_by_role('textbox', name='Note')).to_have_value('Check the first printing')
     expect(page.get_by_text('Awaiting replay', exact=True)).to_have_count(0)
     check_accessibility(page, axe)
+    page.get_by_role('textbox', name='Note').fill('')
+    page.get_by_role('button', name='Save note').click()
+    expect(page.get_by_role('status')).to_have_text('Saved')
+    page.get_by_role('button', name='Clear', exact=True).click()
+    expect(page).to_have_url(re.compile(r'/marked\?version=[^&]+$'))
+    expect(page.locator(f'.row[data-capture="{cid}"]')).to_be_hidden()
+    page.get_by_role('button', name='Should not pull', exact=True).click()
+    expect(page).to_have_url(re.compile(rf'/marked\?.*capture={cid}.*&book=[^&]+$'))
+    expect(page.locator(f'.row[data-capture="{cid}"]')).to_be_visible()
+    selection = parse_qs(urlparse(page.url).query)
+    saved_book = selection['book'][0]
+    page.reload()
+    expect(page.get_by_role('button', name='Should not pull', exact=True)).to_have_attribute('aria-pressed', 'true')
+    expect(page.locator(f'.row[data-book="{saved_book}"][data-capture="{cid}"]')).to_be_visible()
     books.update(store, run, '1-1', mark_fields={'should_pull': None, 'note': ''})
 
 

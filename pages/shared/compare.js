@@ -46,8 +46,9 @@ export async function renderCompare(view, versions, drawing) {
   const gapNames = {awaiting: 'Awaiting replay', missing: 'Not found', ambiguous: 'Ambiguous'};
   const sideDecision = (row, gap) => decision(gapNames[gap] || row?.outcome, row?.value);
   async function half(name, side, row, gap, shouldPull) {
-    const shownRun = row?.run_id || row?.new_run || row?.source_run;
-    const provenance = shownRun ? `<p>${row.run_id ? 'Run' : row.new_run ? 'Mac read' : 'Source Run'} ${escape(shownRun)}
+    const shownRun = row?.observation_id || row?.run_id || row?.source_run;
+    const origin = row?.observation_origin === 'mac' ? 'Mac read' : (row?.observation_id || row?.run_id ? 'Run' : 'Source Run');
+    const provenance = shownRun ? `<p>${origin} ${escape(shownRun)}
       ${row.observed_at ? ` · ${escape(date(row.observed_at))}` : ''}</p>
       ${row.new_run && row.source_run && row.new_run !== row.source_run ? `<p>Source Run ${escape(row.source_run)}
         ${row.source_at ? ` · ${escape(date(row.source_at))}` : ''}</p>` : ''}` : '';
@@ -88,9 +89,11 @@ export async function renderCompare(view, versions, drawing) {
       const selection = new URLSearchParams(location.search);
       for (const [key, value] of new FormData(form)) selection.set(key, value);
       history.replaceState(null, '', '/compare?' + selection);
+      const outgoing = view.querySelector('#reread');
+      if (outgoing) outgoing.disabled = true;
       view.querySelector('#compare-status').textContent = 'Updating comparison…';
       renderCompare(view, versions, drawing).catch(error => {
-        view.querySelector('#compare-status').textContent = error.message;
+        if (location.search === '?' + selection) view.querySelector('#compare-status').textContent = error.message;
       });
     }
     form.addEventListener('change', choose);
@@ -184,6 +187,8 @@ export async function renderCompare(view, versions, drawing) {
     }
   }
   rereadButton?.addEventListener('click', async () => {
+    const selection = new FormData(view.querySelector('form'));
+    if (!isCurrent() || selection.get('before') !== before || selection.get('after') !== after) return;
     rereadButton.disabled = true;
     statusMessage.textContent = '';
     try {

@@ -24,8 +24,8 @@ ARTIFACTS = {'capture.json', 'marks.json', 'stars.json', 'results.json', 'run.js
 
 def private_payload(value):
     if isinstance(value, dict):
-        if 'marks' in value and 'stars' in value and any(
-                isinstance(row, dict) and {'capture', 'book', 'at'} <= row.keys() for row in value.get('stars', [])):
+        if 'marks' in value and isinstance(value.get('stars'), list) and any(
+                isinstance(row, dict) and {'capture', 'book', 'at'} <= row.keys() for row in value['stars']):
             return True
         return any(keys <= value.keys() for keys in PRIVATE_PAYLOADS) or any(map(private_payload, value.values()))
     if isinstance(value, list):
@@ -58,6 +58,16 @@ def private_blob(filename, data):
         return True
     if suffix in ('.js', '.html'):
         keys = set(re.findall(rb'["\']([a-z_]+)["\']\s*:', data))
+        if {b'marks', b'stars', b'capture', b'book', b'at'} <= keys:
+            decoder = json.JSONDecoder()
+            text = data.decode(errors='replace')
+            for start in re.finditer(r'\{(?=\s*")', text):
+                try:
+                    payload, _ = decoder.raw_decode(text, start.start())
+                except ValueError:
+                    continue
+                if private_payload(payload):
+                    return True
         return any({key.encode() for key in group} <= keys for group in PRIVATE_PAYLOADS) or (
             b'class="card pull"' in data and b'class="photo"' in data
             and (filename not in REPORT_TEMPLATES or b'{% block body %}' not in data))

@@ -94,7 +94,12 @@ class RereadTests(unittest.TestCase):
             self.assertEqual((paused['state'], paused['done'], read.call_count), ('paused: limit', 1, 1))
 
             self.ledger.write_text('')
-            pending = next(row['capture'] for row in reread.rows(self.store, self.partition).values() if row['state'] != 'done')
+            with self.assertRaisesRegex(Conflict, 'originally approved spending caps'):
+                reread.start(self.store, self.partition, self.home, 8, 1.25)
+            key, waiting = next((key, row) for key, row in reread.rows(self.store, self.partition).items() if row['state'] != 'done')
+            pending = waiting['capture']
+            reservation = repo.start_run(self.store, pending, 2, reread=True, paid_job=self.partition)
+            reread._set(self.store, self.partition, key, dict(waiting, state='running', new_run=reservation['id']))
             matching = self.finish(self.store, pending, repo.start_run(self.store, pending, 2)['id'])
             newer = repo.start_run(self.store, pending, 2, settings={'category': 'signed'})
             other_spine = dict(self.readings[0], title='Different title', x0=100, x1=120)
@@ -108,7 +113,32 @@ class RereadTests(unittest.TestCase):
             finished = self.status()
             self.assertEqual((finished['state'], finished['done'], read.call_count), ('done', 2, 1))
             self.assertEqual([row['run_id'] for row in finished['credited']], [matching['id']])
+            self.assertEqual(repo.load_run(self.store, pending, reservation['id'])['status'], 'stopped')
             self.assertEqual(self.ledger.read_text(), '')
+
+    def test_newly_marked_captures_can_be_reread_under_new_caps_after_a_completed_batch(self):
+        self.record_spend(0)
+
+        def read(storage, cid, rid, *_):
+            return self.finish(storage, cid, rid)
+
+        with patch.object(pipeline, 'run_stored', side_effect=read) as reader:
+            self.assertTrue(self.start(self.status()['quote']))
+            reread.work(self.store, self.partition, self.home, 10, 2, None, self.home / 'work')
+            self.assertEqual(self.status()['state'], 'done')
+            cid = self.add_marked_capture(b'newly marked shelf')
+            quoted = reread.status(self.store, self.partition, self.home, 8, 1.25)
+            self.assertEqual((quoted['to_read'], quoted['done'], quoted['estimate']), (3, 2, 1.25))
+            self.assertTrue(reread.start(self.store, self.partition, self.home, 8, 1.25, quote=quoted['quote']))
+            self.record_spend(8)
+            reread.work(self.store, self.partition, self.home, 10, 2, None, self.home / 'work')
+            self.assertEqual(self.status()['state'], 'paused: limit')
+            self.assertEqual(reader.call_count, 2)
+            self.record_spend(0)
+            self.assertTrue(reread.start(self.store, self.partition, self.home, 8, 1.25))
+            reread.work(self.store, self.partition, self.home, 10, 2, None, self.home / 'work')
+            self.assertEqual((self.status()['state'], reader.call_count), ('done', 3))
+            self.assertEqual(repo.list_runs(self.store, cid)[0]['cap'], 1.25)
 
 
 if __name__ == '__main__':

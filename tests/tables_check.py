@@ -47,7 +47,7 @@ class TableChecks(unittest.TestCase):
             self.assertEqual(saved['note'], 'Inspect the jacket')
             self.assertEqual(len(list(store.tables.rows('marks', 'mark'))), 1)
 
-    def test_retrying_a_failed_feedback_save_keeps_the_book_star_on_the_new_spine_scan(self):
+    def test_starring_a_different_book_finishes_saving_the_interrupted_mark(self):
         with tempfile.TemporaryDirectory(dir=Path('var').resolve()) as root:
             store = LocalStore(Path(root, 'store'))
             cap = repo.create_capture(store, [('sample.jpg', b'image')], {'category': 'rare'})
@@ -74,10 +74,13 @@ class TableChecks(unittest.TestCase):
 
             with patch.object(store.tables, 'put', side_effect=fail_anchor), self.assertRaises(OSError):
                 books.update(store, later, '1-2', mark_fields={'should_pull': False})
-            saved = books.update(store, later, '1-2', mark_fields={'should_pull': False})
-            self.assertEqual((saved['book'], saved['should_pull'], saved['note'], saved['starred']),
-                             (book, False, 'Check jacket', True))
-            self.assertEqual(store.tables.get('books', cid, book)['spine_scan'], '1-2')
+            other = books.update(store, later, '1-1', starred=True)['book']
+            self.assertNotEqual(other, book)
+            saved = books.feedback(store, cid)[(cid, book)]
+            self.assertEqual(saved['run_id'], later['id'])
+            self.assertEqual((saved['mark']['should_pull'], saved['mark']['note'], saved['spine_scan']),
+                             (False, 'Check jacket', '1-2'))
+            self.assertIsNotNone(saved['star'])
 
     @unittest.skipUnless(os.getenv('SHELFSCAN_TEST_AZURITE') == '1', 'requires Azurite')
     def test_concurrent_registrations_under_the_same_reference_set_name_keep_only_one_submissions_files(self):

@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 import json
 from pathlib import Path
+import re
 import secrets
 import subprocess
 import sys
@@ -12,7 +13,7 @@ from urllib.request import urlopen
 
 from playwright.sync_api import expect
 
-from shelfscan import books, claude, reader, replay, repo, reread, version
+from shelfscan import books, claude, pipeline, reader, replay, repo, reread, version
 from shelfscan.store import Conflict
 from tools.promote_candidate import promote
 from tests.browser_fixture import read_shelf, refuse_provider, seed_run
@@ -75,6 +76,29 @@ def paid_panel(browser, store, home, passcode):
         page = sign_in(browser, root, passcode)
         page.goto(path)
         card = page.get_by_role('region', name='Paid rerun')
+        start = card.get_by_role('button', name='Start paid rerun')
+        comparisons, posts = [], []
+        changed = re.compile(r'/compare\.json\?before=asran&after=asran$')
+        page.route(changed, lambda route: comparisons.append(route))
+
+        def refuse_old_quote(route):
+            posts.append(route.request.post_data)
+            route.fulfill(status=409, json={'error': 'The old quote must not be sent'})
+
+        page.route('**/compare/rerun', refuse_old_quote)
+        expect(start).to_be_enabled()
+        with page.expect_request(changed):
+            page.get_by_role('combobox', name='After').select_option('asran')
+        expect(start).to_be_disabled()
+        start.dispatch_event('click')
+        comparisons[0].fulfill(status=503, json={'error': 'Comparison unavailable'})
+        expect(page.locator('#compare-status')).to_have_text('Comparison unavailable')
+        expect(start).to_be_disabled()
+        start.dispatch_event('click')
+        page.get_by_role('combobox', name='After').select_option(entry['id'])
+        expect(start).to_be_enabled()
+        assert not posts
+        page.unroute('**/compare/rerun', refuse_old_quote)
         card.get_by_role('button', name='Start paid rerun').click()
         expect(card.get_by_text('Reread so far: 1 of 2 captures · paused: limit')).to_be_visible(timeout=10000)
         expect(card.get_by_role('button', name='Resume paid rerun')).to_be_enabled()
@@ -107,11 +131,28 @@ def candidate_promotion(page, store, home):
     partition = 'rerun:' + replay.candidate_key(branch)
     mac = home / 'mac'
     mac.mkdir()
-    with patch.object(reader, 'read_photo', read_shelf), patch.object(claude.Claude, 'ask', refuse_provider):
+    read_capture = pipeline.read_capture
+    first_file = 'fixture-photo-thumbnail-000.jpg'
+
+    def read_with_large_manifest(store, capture, run, client, directory, write_file, write_json):
+        for index in range(400):
+            write_file(f'fixture-photo-thumbnail-{index:03d}.jpg', str(index).encode())
+        return read_capture(store, capture, run, client, directory, write_file, write_json)
+
+    with (patch.object(reader, 'read_photo', read_shelf), patch.object(claude.Claude, 'ask', refuse_provider),
+          patch.object(pipeline, 'read_capture', side_effect=read_with_large_manifest) as read):
         client = claude.Claude(str(mac / 'cache'), ledger=str(mac / 'spend.jsonl'))
         assert reread.start(store, partition, mac, 10, 2, branch=branch,
                             quote=reread.status(store, partition, mac, 10, 2)['quote'])
+        with patch.object(store.tables, 'write_batch', side_effect=InterruptedError('Fixture stopped after reading')):
+            try:
+                reread.work(store, partition, mac, 10, 2, client, mac / 'work')
+            except InterruptedError:
+                pass
+            else:
+                raise AssertionError('Expected the result publication to stop')
         reread.work(store, partition, mac, 10, 2, client, mac / 'work')
+        assert read.call_count == 1
     key, job = next(iter(reread.rows(store, partition).items()))
     assert job['state'] == 'done'
     assert ledger_costs(mac) == [.25, .25]
@@ -128,12 +169,29 @@ def candidate_promotion(page, store, home):
         raise AssertionError('Candidate promotion requires a corresponding release replay')
     assert reread.rows(store, partition)[key] == job
     replay.publish(store, entry, {}, inputs=inputs)
+    rid = job['new_run']
+    prefix = reread._candidate_prefix(partition, job, rid)
+    completion_key = f'{prefix}/completion.json'
+    receipt = store.get_json(completion_key)[0]
+    store.put_json(completion_key, dict(receipt, cap=0))
+    promote(store, branch)
+    assert len(repo.list_runs(store, cid)) == 1
+    store.put_json(completion_key, receipt)
+    artifact = f'{prefix}/files/{first_file}'
+    payload = store.get_bytes(artifact)
+    store.delete(artifact)
+    promote(store, branch)
+    assert len(repo.list_runs(store, cid)) == 1
+    store.put_bytes(artifact, b'changed')
+    promote(store, branch)
+    assert len(repo.list_runs(store, cid)) == 1
+    store.put_bytes(artifact, payload)
     promote(store, branch)
     promote(store, branch)
     assert replay.about(store, replay.candidate_key(sibling))
-    rid = job['new_run']
     promoted = repo.load_run(store, cid, rid)
     assert promoted['read_on_mac'] and promoted['version'] == version.current()['id']
+    assert repo.get_run_file(store, cid, rid, first_file) == payload
     assert len(repo.list_runs(store, cid)) == 2
     assert ledger_costs(mac) == [.25, .25]
     assert replay.about(store, partition) is None

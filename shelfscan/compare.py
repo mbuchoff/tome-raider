@@ -146,10 +146,14 @@ class Side:
             }))
             for key in ordered:
                 values, group = results[key], groups[key]
+                observed_at = group.get('observed_at') or (group.get('run') or {}).get('created') or group.get('created')
+                for row in values.values():
+                    if not row.get('observed_at'):
+                        row['observed_at'] = observed_at
                 self.data.update({row: value for row, value in values.items() if not row.startswith('book_')})
                 self.new_spines.extend(value for value in values.values() if value.get('match_state') == 'new')
                 for book, rid in group['sources'].items():
-                    self.assignments[(group['capture'], book)] = (rid, group['new_run'], values)
+                    self.assignments[(group['capture'], book)] = (rid, group['new_run'], observed_at, values)
         elif side != AS_RAN:
             self.metadata, self.data = replay.read(scope.store, side, draw=draw)
         else:
@@ -169,7 +173,9 @@ class Side:
         spine_scan = row.get('new_spine') if self.is_rerun else sid
         ordinary = self.scope.by_run.get(run_id, {})
         source = self.scope.by_run.get(rid, {})
-        return dict(row, observed_at=ordinary.get('created') or row.get('observed_at') or source.get('created'),
+        observed_at = ordinary.get('created') or row.get('observed_at') or (None if self.is_rerun else source.get('created'))
+        origin = ('mac' if self.side.startswith('rerun:candidate:') else 'run') if self.is_rerun else None
+        return dict(row, observed_at=observed_at, observation_id=run_id if self.is_rerun else None, observation_origin=origin,
                     source_at=source.get('created'), run_id=run_id if run_id in self.scope.by_run and spine_scan and not _gap(row) else None,
                     spine_scan=spine_scan, source_run=rid, version=self.metadata.get('version') or self.side,
                     drawing=self.metadata.get('drawing'), flowchart=self.metadata.get('flowchart'),
@@ -180,19 +186,17 @@ class Side:
     def book(self, cid, book):
         assignment = self.assignments.get((cid, book))
         if assignment:
-            rid, new_run, outcomes = assignment
+            rid, new_run, observed_at, outcomes = assignment
             saved = outcomes.get(f'book_{book}')
             if saved:
                 row = self._result(saved, rid, saved.get('new_spine'))
                 return row, _gap(row)
             mapped, ambiguous = self.scope.placements.get(rid, ({}, set()))
-            if book in ambiguous:
-                return dict(outcome='ambiguous', new_run=new_run, run_id=None), 'ambiguous'
             sid = mapped.get(book)
-            row = self._result(outcomes.get(f'{rid}_{sid}'), rid, sid)
-            if row:
-                return row, _gap(row)
-            return dict(outcome='not found', new_run=new_run, run_id=None), 'missing'
+            outcome = 'ambiguous' if book in ambiguous else 'not found'
+            saved = outcomes.get(f'{rid}_{sid}') if sid else None
+            row = self._result(saved or dict(outcome=outcome, new_run=new_run, observed_at=observed_at), rid, sid)
+            return row, _gap(row)
         covered = None if self.side == AS_RAN else self.covered_runs
         has_spine = None if covered is None else lambda rid, sid: f'{rid}_{sid}' in self.data
         run, scan, gap = self.scope.placed_book(cid, book, covered=covered, has_spine=has_spine)

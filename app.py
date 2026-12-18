@@ -107,7 +107,6 @@ def recover_work():
     if store.exists(MIGRATING):
         raise Conflict('The staged store is awaiting activation')
     waiting = [run for run in reversed(repo.all_runs(store)) if run['status'] in (*repo.WAITING, 'blocked') and not run.get('paid_job')]
-    legacy_reserved = reread.reservation_ids(store) if any(run.get('reread') and run['status'] == 'running' for run in waiting) else set()
     try:
         budget_available = credit.strict_daily_spend(HOME) < DAILY_CAP
         ledger_readable = True
@@ -124,8 +123,7 @@ def recover_work():
     for run in waiting:
         if run['status'] == 'blocked' and not repaired_inputs:
             continue
-        if run['id'] not in legacy_reserved and (
-                run['status'] != 'deferred' or budget_available or (ledger_readable and run.get('started'))):
+        if run['status'] != 'deferred' or budget_available or (ledger_readable and run.get('started')):
             work.put((run['capture_id'], run['id']))
     for partition in reread.partitions(store, state='running'):
         if not partition.startswith('rerun:candidate:'):

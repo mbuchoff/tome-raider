@@ -42,14 +42,17 @@ class PublicPolicy(unittest.TestCase):
             (root / 'public-view.json').write_text(json.dumps(comparison))
             (root / 'public-view.js').write_text('window.fixture = ' + json.dumps(feedback))
             (root / 'view.log').write_text('Run output ' + json.dumps(comparison))
+            star_export = json.dumps({'marks': [], 'stars': [{'capture': 'demo', 'book': 'made-up', 'at': '2026-12-01'}]})
+            (root / 'star-view.js').write_text('window.demo = ' + star_export)
+            (root / 'star-view.html').write_text('<script type="application/json">' + star_export + '</script>')
             git('add', '.')
             git('commit', '-qm', 'Add disposable examples')
-            git('rm', 'generated-real.js', 'sheet.xlsx', 'render.js', 'render.html', 'azure.log', 'catalogue.json', 'thumbnail.bin', 'output.log', 'local.html', 'public-view.json', 'public-view.js', 'view.log')
+            git('rm', 'generated-real.js', 'sheet.xlsx', 'render.js', 'render.html', 'azure.log', 'catalogue.json', 'thumbnail.bin', 'output.log', 'local.html', 'public-view.json', 'public-view.js', 'view.log', 'star-view.js', 'star-view.html')
             git('commit', '-qm', 'Remove the examples')
             original = Path.cwd()
             try:
                 os.chdir(root)
-                expected = ['azure.log', 'catalogue.json', 'generated-real.js', 'local.html', 'output.log', 'public-view.js', 'public-view.json', 'render.html', 'render.js', 'sheet.xlsx', 'thumbnail.bin', 'view.log']
+                expected = ['azure.log', 'catalogue.json', 'generated-real.js', 'local.html', 'output.log', 'public-view.js', 'public-view.json', 'render.html', 'render.js', 'sheet.xlsx', 'star-view.html', 'star-view.js', 'thumbnail.bin', 'view.log']
                 self.assertEqual(public_check.check(base, 'HEAD'), expected)
                 self.assertEqual(public_check.check(None, 'HEAD'), expected)
             finally:
