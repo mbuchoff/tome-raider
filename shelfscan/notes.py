@@ -53,15 +53,22 @@ def describe(n, item):
     return f'{n}. ' + '; '.join(bits)
 
 
+def candidates(items):
+    return [x for x in items if clean(x['book'].get('title')) and 'notes' not in x['assessment']
+            and 'notes' not in x['book']][:MAX_BOOKS]
+
+
 def add_notes(claude, items, budget, model=OPUS):
     """Writes item['assessment']['notes'] = {first, points, watch, form, author, publisher, about, confidence} for each item it
     can, also kept on the book so the rules can use it (who wrote it, whose book it's about, the copy's publisher). Returns how many."""
-    todo = [x for x in items if clean(x['book'].get('title')) and 'notes' not in x['assessment'] and 'notes' not in x['book']][:MAX_BOOKS]
+    todo = candidates(items)
     if not todo: return 0
     for x in todo: x['book']['notes_tried'] = True        # from here the price-file list of collections may decide alone
     prompt = NOTES_PROMPT + '\n'.join(describe(i, x) for i, x in enumerate(todo, 1))
     text = claude.ask(model, None, prompt, 20000, 12000, budget)       # Opus thinks first, so leave room
     m = re.search(r'\{.*\}', text, re.S)
+    for item in todo:
+        item['book'].setdefault('attempted', []).append('notes')
     try: books = json.loads(m.group(0))['books'] if m else []
     except ValueError: books = []
     done = 0

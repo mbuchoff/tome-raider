@@ -1,7 +1,66 @@
 """The baseline a run used: the code's git commit, from version.json (written by deploy.sh) or from git in a checkout."""
-import functools, json, os, subprocess
+import ast, functools, hashlib, json, os, subprocess
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+LOGIC_FILES = sorted([
+    'data/rules.json', 'data/given-names.txt', 'data/frequent-authors.tsv', 'data/watchlist.txt',
+    'shelfscan/anthologies.py', 'shelfscan/catalogs.py', 'shelfscan/claude.py', 'shelfscan/edition_check.py',
+    'shelfscan/images.py', 'shelfscan/notes.py', 'shelfscan/pipeline.py', 'shelfscan/reader.py',
+    'shelfscan/reference.py', 'shelfscan/refsets.py', 'shelfscan/refdata.py', 'shelfscan/rules.py', 'shelfscan/scan_note.py', 'shelfscan/xlsx_read.py',
+])
+
+
+def _digest(files, semantic=False):
+    digest = hashlib.sha256()
+    for name in files:
+        data = Path(HERE, name).read_bytes()
+        if semantic and name.endswith('.py'):
+            data = ast.dump(ast.parse(data)).encode()
+        elif semantic and name.endswith('.json'):
+            data = json.dumps(json.loads(data), sort_keys=True, separators=(',', ':')).encode()
+        digest.update(name.encode() + b'\0' + data + b'\0')
+    return 'sha256:' + digest.hexdigest()
+
+
+def fingerprint():
+    return _digest(LOGIC_FILES)
+
+
+def historical_evaluator():
+    files = [name for name in LOGIC_FILES if name.startswith('data/') or
+             name in ('shelfscan/rules.py', 'shelfscan/refdata.py', 'shelfscan/reference.py',
+                      'shelfscan/refsets.py', 'shelfscan/anthologies.py', 'shelfscan/xlsx_read.py')]
+    return _digest(files, semantic=True)
+
+
+def inputs(store, entry, *, verify_bytes=False):
+    """Effective identifiers shared by rereads, prepared replays and publication."""
+    from . import flowchart, refsets
+    from .refdata import DATA
+    from .reference import reference_cache
+
+    for filename in LOGIC_FILES:
+        if filename.startswith('data/') and Path(DATA, Path(filename).name).read_bytes() != Path(HERE, filename).read_bytes():
+            raise ValueError(f'The configured data directory has different logic: {filename}')
+    current_entry = current()
+    if entry['id'] == current_entry['id']:
+        if current_entry['fingerprint'] != fingerprint():
+            raise ValueError('Logic files differ from the current version fingerprint')
+        logic = _digest(LOGIC_FILES, semantic=True)
+    elif entry.get('replay_evaluator') == historical_evaluator():
+        logic = entry['replay_evaluator']
+    else:
+        raise ValueError(f"No verified evaluator for historical version {entry['id']}")
+    rows = refsets.read(store, entry['reference'])
+    if verify_bytes:
+        for row in rows:
+            refsets.fetch(store, row, reference_cache(), DATA, check_store=True)
+    chart = flowchart.DATA / f"{flowchart.read(entry['flowchart'])['id']}.json"
+    return dict(logic=logic, chart=hashlib.sha256(chart.read_bytes()).hexdigest(),
+                references=refsets.digest(rows), supplementary=entry.get('title_supplementary', True))
 
 
 @functools.lru_cache(maxsize=1)

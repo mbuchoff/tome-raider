@@ -5,13 +5,13 @@ import re
 from pathlib import Path
 import secrets
 import tempfile
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import urlencode
 
 from playwright.sync_api import expect, sync_playwright
 
 from shelfscan import books, refsets, repo, version
 from shelfscan.refdata import DATA
-from shelfscan.store import open_store
+from tests import emulator
 from tests.browser_fixture import seed_run
 from tests.browser_regressions import candidate_promotion, paid_panel, replay_publication, running_app, sign_in
 
@@ -89,11 +89,10 @@ def main():
     args = argparse.ArgumentParser(description=__doc__)
     args.add_argument('--axe', type=Path, required=True)
     options = args.parse_args()
-    connection = dict(part.split('=', 1) for part in os.environ.get('AZURE_STORAGE_CONNECTION_STRING', '').split(';')
-                      if '=' in part)
-    if os.environ.get('SHELFSCAN_TEST_AZURITE') != '1' or any(
-            urlsplit(connection.get(key, '')).hostname != '127.0.0.1' for key in ('BlobEndpoint', 'TableEndpoint')):
-        args.error('The browser check requires an isolated loopback Azurite account')
+    try:
+        store = emulator.store()
+    except ValueError as exc:
+        args.error(str(exc))
 
     Path('var').mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir='var') as directory:
@@ -103,7 +102,6 @@ def main():
                           SHELFSCAN_SECRET=secrets.token_hex(16), SHELFSCAN_INSECURE_COOKIE='1',
                           ANTHROPIC_API_KEY='browser-fixture')
         os.environ.pop('ANTHROPIC_ADMIN_KEY', None)
-        store = open_store()
         if not store.container.exists():
             store.container.create_container()
         store.tables.create()

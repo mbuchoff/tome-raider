@@ -54,7 +54,11 @@ if [ "$1" = -m ]; then
     tools.promote_candidate) printf 'promote\n' >>"$TRACE"; exit 0 ;;
   esac
 else
-  if [ "$1" = "-" ] && [ "$#" -eq 1 ]; then exit 1; fi
+  if [ "$1" = "-" ] && [ "$#" -eq 1 ]; then
+    if [ "${FAIL_STAGE:-}" = probe ]; then exit 1; fi
+    echo idle
+    exit 0
+  fi
 fi
 exec "$CHECK_PYTHON" "$@"
 ''')
@@ -71,7 +75,7 @@ exec "$CHECK_PYTHON" "$@"
             env = dict(os.environ, PATH=str(commands) + os.pathsep + os.environ['PATH'],
                        TRACE=str(trace), SAVED_ZIP=str(scratch / 'archive.zip'),
                        AZURE_CONFIG_DIR=str(scratch), SHELFSCAN_PYTHON=str(commands / 'python-check'),
-                       CHECK_PYTHON=sys.executable)
+                       CHECK_PYTHON=sys.executable, SHELFSCAN_CANDIDATE='fixture')
             def deploy(stage='', container='shelfscan'):
                 trace.write_text('')
                 return subprocess.run(['bash', 'deploy.sh'], cwd=checkout, env=dict(env, FAIL_STAGE=stage, SHELFSCAN_CONTAINER=container),
@@ -83,6 +87,8 @@ exec "$CHECK_PYTHON" "$@"
             self.assertEqual(trace.read_text(), '')
             dirty.unlink()
             self.assertNotEqual(deploy('missing').returncode, 0)
+            self.assertNotIn('az webapp deploy', trace.read_text())
+            self.assertNotEqual(deploy('probe').returncode, 0)
             self.assertNotIn('az webapp deploy', trace.read_text())
             self.assertNotEqual(deploy('replay').returncode, 0)
             self.assertNotIn('replay --publish', trace.read_text())

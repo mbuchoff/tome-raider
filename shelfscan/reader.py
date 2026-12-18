@@ -199,6 +199,19 @@ def dedupe(rows, tol=60, near=90):
     return keep
 
 
+def _attempt(book, step):
+    book.setdefault('attempted', []).append(step)
+
+
+def feet_candidates(books):
+    return [b for b in books if 'foot' not in b and 'flat' not in (b.get('marks') or '').lower()
+            and b['y1'] - b['y0'] > 1.5 * (b['x1'] - b['x0'])][:FOOT_MAX]
+
+
+def date_candidates(books):
+    return [b for b in books if 'printed' not in b and 'flat' not in (b.get('marks') or '').lower()][:DATE_MAX]
+
+
 def reread(claude, im, books, budget):
     """Reads the least legible spines again from enlarged close-ups, and keeps whichever reading is more confident."""
     weak = [b for b in books if b.get('legibility') != 'clear' and num(b.get('confidence'), 0) < 0.6 and b['x1'] - b['x0'] < 250
@@ -207,6 +220,8 @@ def reread(claude, im, books, budget):
     improved = 0
     for sheet, idx in images.spine_sheets(im, weak):
         text = claude.ask(SONNET, sheet, REREAD_PROMPT, 3000, 3000, budget)
+        for index in idx:
+            _attempt(weak[index], 'closeup')
         for ln in text.replace('```tsv', '').replace('```', '').strip().splitlines():
             f = ln.split('\t')
             if len(f) < 5 or f[0].strip().lower() == 'n': continue
@@ -224,13 +239,14 @@ def reread(claude, im, books, budget):
 def check_feet(claude, im, books, budget):
     """Reads the foot of each given spine from an enlarged close-up, where publishers, reprint series and book clubs put their
     names and logos, and saves it on the reading as book['foot']. Books lying flat are left out. Returns how many were read."""
-    todo = [b for b in books if 'foot' not in b and 'flat' not in (b.get('marks') or '').lower()
-            and b['y1'] - b['y0'] > 1.5 * (b['x1'] - b['x0'])][:FOOT_MAX]
+    todo = feet_candidates(books)
     feet = [dict(x0=b['x0'], x1=b['x1'], y0=round(b['y1'] - 0.25 * (b['y1'] - b['y0'])),
                  y1=min(im.size[1], round(b['y1'] + 0.04 * (b['y1'] - b['y0'])))) for b in todo]
     read = 0
     for sheet, idx in images.spine_sheets(im, feet, height=260, max_sheets=2, rows=3):
         text = claude.ask(SONNET, sheet, FOOT_PROMPT, 3000, 3000, budget)
+        for index in idx:
+            _attempt(todo[index], 'foot')
         for ln in text.replace('```tsv', '').replace('```', '').strip().splitlines():
             f = ln.split('\t')
             if len(f) < 4 or f[0].strip().lower() == 'n': continue
@@ -245,7 +261,7 @@ def check_feet(claude, im, books, budget):
 def date_copies(claude, im, books, budget):
     """Estimates from each given spine, whole, the years its copy was printed, and saves it on the reading as
     book['printed'] = {from, to, clues} ({} when it can't tell). Books lying flat are left out. Returns how many were dated."""
-    todo = [b for b in books if 'printed' not in b and 'flat' not in (b.get('marks') or '').lower()][:DATE_MAX]
+    todo = date_candidates(books)
     def shown(s): return '' if not (s or '').strip() or 'unreadable' in s.lower() else s.strip()
     dated = 0
     for sheet, idx in images.spine_sheets(im, todo, height=600, max_sheets=3, rows=2):
@@ -257,6 +273,8 @@ def date_copies(claude, im, books, budget):
             if imprint: bits.append(f'publisher on spine: {imprint}')
             lines.append(f'{n}. ' + '; '.join(x for x in bits if x))
         text = claude.ask(SONNET, sheet, DATE_PROMPT.format(books='\n'.join(lines)), 3000, 3000, budget)
+        for index in idx:
+            _attempt(todo[index], 'printed')
         for ln in text.replace('```tsv', '').replace('```', '').strip().splitlines():
             f = [x.strip().strip('"').strip() for x in ln.split('\t')]
             if len(f) < 3 or f[0].lower() == 'n': continue
@@ -279,6 +297,8 @@ def check_bindings(claude, im, books, budget):
     changed = 0
     for sheet, idx in images.spine_sheets(im, todo, max_sheets=2):
         text = claude.ask(SONNET, sheet, BINDING_PROMPT, 2000, 2000, budget)
+        for index in idx:
+            _attempt(todo[index], 'binding')
         for ln in text.replace('```tsv', '').replace('```', '').strip().splitlines():
             f = [x.strip().strip('"').strip() for x in ln.split('\t')]
             if len(f) < 2 or f[0].lower() == 'n': continue
@@ -291,7 +311,8 @@ def check_bindings(claude, im, books, budget):
             if binding == 'hardcover':
                 b['format'] = 'hardcover'
                 changed += 1
-    for b in todo: b.setdefault('binding', {})      # asked about, with no answer: not asked again
+    for b in todo:
+        if 'binding' in b.get('attempted', []): b.setdefault('binding', {})      # asked about, with no answer: not asked again
     return changed
 
 
@@ -324,5 +345,8 @@ def read_photo(claude, im, budget, wants_second=lambda shelf: False, progress=No
     for s in {b['shelf'] for b in books}:
         on = [b for b in books if b['shelf'] == s]
         for i, b in enumerate(on, 1): b['pos'], b['of'] = i, len(on)
-    for b in books: del b['own']
+    for b in books:
+        b.setdefault('attempted', [])
+        if wants_second(b['shelf']): _attempt(b, 'second')
+        del b['own']
     return bands, books

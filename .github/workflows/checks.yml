@@ -3,7 +3,6 @@ name: Checks
 on:
   pull_request:
   push:
-    branches: [main]
 
 permissions:
   contents: read
@@ -30,12 +29,17 @@ jobs:
         env:
           BEFORE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
+          if [ "${GITHUB_REF:-}" = refs/heads/main ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            main="$BEFORE"
+          else
+            git fetch origin main
+            main=$(git merge-base FETCH_HEAD HEAD)
+          fi
+          python -m tests.versions_check --main "$main"
           if git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
-            python -m tests.versions_check --main "$BEFORE"
             python -m tools.public_check --base "$BEFORE"
           else
-            python -m tests.versions_check
-            python -m tools.public_check
+            python -m tools.public_check --base "$main"
           fi
       - name: Run Python checks in separate processes
         run: |

@@ -1,10 +1,14 @@
 """Table rows for a store. The same store configuration selects both blob and table backends."""
+import errno
 import json
+import os
+import tempfile
 from pathlib import Path
 
 from .store import Conflict, LocalStore, NotFound
 
 NAMES = ('captures', 'runs', 'books', 'marks', 'stars', 'refsets', 'compare')
+_OWNER = ('store', 'container')
 
 
 class LocalTables:
@@ -14,6 +18,25 @@ class LocalTables:
     def create(self):
         for name in NAMES:
             Path(self.files.root, name).mkdir(exist_ok=True)
+
+    def verify(self):
+        # The folder and its sibling tables share one canonical path.
+        return None
+
+    def create_partition(self, name, partition, rows):
+        with tempfile.TemporaryDirectory(dir=self.files.root) as scratch:
+            staged = Path(scratch, 'partition')
+            staged.mkdir()
+            for row, fields in rows.items():
+                (staged / f'{row}.json').write_text(json.dumps(fields))
+            destination = Path(self.files._p(f'{name}/{partition}'))
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                os.rename(staged, destination)
+            except OSError as exc:
+                if exc.errno in (errno.EEXIST, errno.ENOTEMPTY):
+                    raise Conflict((name, partition)) from exc
+                raise
 
     def get(self, name, partition, row):
         return self.files.get_json(f'{name}/{partition}/{row}.json')[0]
@@ -28,8 +51,8 @@ class LocalTables:
         for key, fields in rows:
             self.put(name, partition, key, fields)
 
-    def delete(self, name, partition, row):
-        self.files.delete(f'{name}/{partition}/{row}.json')
+    def delete(self, name, partition, row, *, match=None):
+        self.files.delete(f'{name}/{partition}/{row}.json', if_match=match)
 
     def rows(self, name, partition=None, *, prefix=None, row_key=None, field=None):
         base = f'{name}/{partition}/' if partition is not None else f'{name}/'
@@ -46,13 +69,54 @@ class LocalTables:
 
 
 class AzureTables:
-    def __init__(self, connection_string):
+    def __init__(self, connection_string, owner):
         from azure.data.tables import TableServiceClient
         self.service = TableServiceClient.from_connection_string(connection_string)
+        self.owner = owner
+        self._verified = False
+
+    def verify(self):
+        from azure.core.exceptions import ResourceNotFoundError
+        if self._verified:
+            return
+        control = self.service.get_table_client('captures')
+        try:
+            row = control.get_entity(*_OWNER)
+        except ResourceNotFoundError as exc:
+            raise Conflict('Storage tables must be bound to their blob container during setup') from exc
+        if row['owner'] != self.owner:
+            raise Conflict('The configured blob container does not own these tables')
+        self._verified = True
 
     def create(self):
-        for name in NAMES:
+        from azure.core.exceptions import ResourceExistsError, ResourceNotFoundError
+        self.service.create_table_if_not_exists('captures')
+        control = self.service.get_table_client('captures')
+        try:
+            control.get_entity(*_OWNER)
+        except ResourceNotFoundError:
+            try:
+                control.create_entity(dict(PartitionKey=_OWNER[0], RowKey=_OWNER[1], owner=self.owner))
+            except ResourceExistsError:
+                pass
+        self.verify()
+        for name in NAMES[1:]:
             self.service.create_table_if_not_exists(name)
+
+    def _table(self, name):
+        self.verify()
+        return self.service.get_table_client(name)
+
+    def create_partition(self, name, partition, rows):
+        from azure.data.tables import TableTransactionError
+        try:
+            self._table(name).submit_transaction([
+                ('create', dict(fields, PartitionKey=partition, RowKey=key)) for key, fields in rows.items()
+            ])
+        except TableTransactionError as exc:
+            if exc.status_code == 409:
+                raise Conflict((name, partition)) from exc
+            raise
 
     def get(self, name, partition, row):
         return self.read(name, partition, row)[0]
@@ -60,7 +124,7 @@ class AzureTables:
     def read(self, name, partition, row):
         from azure.core.exceptions import ResourceNotFoundError
         try:
-            entity = self.service.get_table_client(name).get_entity(partition, row)
+            entity = self._table(name).get_entity(partition, row)
             return _properties(entity), entity.metadata['etag']
         except ResourceNotFoundError as exc:
             raise NotFound((name, partition, row)) from exc
@@ -69,7 +133,7 @@ class AzureTables:
         from azure.core import MatchConditions
         from azure.core.exceptions import ResourceExistsError, ResourceModifiedError, ResourceNotFoundError
         from azure.data.tables import UpdateMode
-        table = self.service.get_table_client(name)
+        table = self._table(name)
         entity = dict(properties, PartitionKey=partition, RowKey=row)
         try:
             if create:
@@ -83,16 +147,22 @@ class AzureTables:
 
     def write_batch(self, name, partition, rows):
         from azure.data.tables import UpdateMode
-        table = self.service.get_table_client(name)
+        table = self._table(name)
         for offset in range(0, len(rows), 100):
             table.submit_transaction([('upsert', dict(fields, PartitionKey=partition, RowKey=key), {'mode': UpdateMode.REPLACE})
                                       for key, fields in rows[offset:offset + 100]])
 
-    def delete(self, name, partition, row):
-        self.service.get_table_client(name).delete_entity(partition, row)
+    def delete(self, name, partition, row, *, match=None):
+        from azure.core import MatchConditions
+        from azure.core.exceptions import ResourceModifiedError, ResourceNotFoundError
+        options = {'etag': match, 'match_condition': MatchConditions.IfNotModified} if match is not None else {}
+        try:
+            self._table(name).delete_entity(partition, row, **options)
+        except (ResourceModifiedError, ResourceNotFoundError) as exc:
+            raise Conflict((name, partition, row)) from exc
 
     def rows(self, name, partition=None, *, prefix=None, row_key=None, field=None):
-        table = self.service.get_table_client(name)
+        table = self._table(name)
         filters, params = [], {}
         if partition is not None:
             filters.append('PartitionKey eq @part')
@@ -116,8 +186,12 @@ def _properties(entity):
 
 
 def encode(fields, json_fields=()):
-    return {k: json.dumps(v, separators=(',', ':'), ensure_ascii=False) if k in json_fields else v
-            for k, v in fields.items() if v is not None}
+    encoded = {k: json.dumps(v, separators=(',', ':'), ensure_ascii=False) if k in json_fields else v
+               for k, v in fields.items() if v is not None}
+    for key, value in encoded.items():
+        if isinstance(value, str) and len(value.encode('utf-16-le')) > 65536:
+            raise ValueError(f'{key} exceeds the table property size limit')
+    return encoded
 
 
 def decode(fields, json_fields=()):

@@ -4,7 +4,7 @@ export const escape = value => String(value ?? '').replace(/[&<>"']/g, char =>
 const outcomes = ['pull', 'lead', 'not pulled', 'skipped'];
 const lead = {question: '◇', pay: '$', check: '◆', free: '+'};
 
-export function renderFlowchart(chart, {path = [], counts = {}, changes = [], workedOut = false, omitted = []} = {}) {
+export function renderFlowchart(chart, {path = [], answers = {}, counts = {}, changes = [], workedOut = false, omitted = []} = {}) {
   if (!chart) return '<p>This flowchart is unavailable.</p>';
   const changed = new Set(changes.map(change => change.step));
   const nodes = new Map(chart.nodes.map(node => [node.id, node]));
@@ -30,7 +30,9 @@ export function renderFlowchart(chart, {path = [], counts = {}, changes = [], wo
           const count = counts[node.id]?.[answer];
           const label = `${answer.toUpperCase()}${count === undefined ? '' : ` · ${count}`} → ${name(next)}`;
           const follows = ids.some((id, i) => id === node.id && ids[i + 1] === next);
-          return target(next, label, follows);
+          const known = answers?.[node.id];
+          const unique = Object.values(node.next).filter(raw => targetForRun(raw) === next).length === 1;
+          return target(next, label, follows && (known ? known === answer : unique));
         }).join('');
     const total = counts[node.id]?.total ?? counts[node.id]?.kept;
     const help = node.record === 'count' ? `${total == null ? '' : total + ' · '}Not recorded per book` : node.who;

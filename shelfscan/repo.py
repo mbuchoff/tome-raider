@@ -5,7 +5,7 @@ import os
 import secrets
 
 from . import version
-from .store import NotFound
+from .store import Conflict, NotFound
 from .tables import decode, encode
 
 SETTINGS = ('category', 'overrides', 'publishers', 'minimum', 'note', 'second_read')
@@ -67,11 +67,15 @@ def find_capture(store, prints):
     return next((c['id'] for c in captures(store) if [p.get('sha256') for p in c['photos']] == prints), None)
 
 
-def save_capture(store, capture):
+def _capture_fields(capture):
     fields = {k: capture.get(k) for k in CAPTURE_FIELDS}
     fields['photos'] = [{k: p.get(k) for k in ('file', 'name', 'sha256')} for p in capture.get('photos', [])]
     fields['settings'] = capture.get('settings', settings_from(capture.get('photos') or []))
-    store.tables.put('captures', 'capture', capture['id'], encode(fields, CAPTURE_JSON))
+    return encode(fields, CAPTURE_JSON)
+
+
+def save_capture(store, capture):
+    store.tables.put('captures', 'capture', capture['id'], _capture_fields(capture))
 
 
 def create_capture(store, photos, settings, cid=None, created=None):
@@ -79,10 +83,12 @@ def create_capture(store, photos, settings, cid=None, created=None):
     entries = []
     for i, (name, data) in enumerate(photos, 1):
         file = f'upload{i}{os.path.splitext(name or "")[1].lower() or ".jpg"}'
-        store.put_bytes(photo_key(cid, file), data)
         entries.append(dict(file=file, name=name or file, sha256=hashlib.sha256(data).hexdigest(), **settings))
     capture = dict(id=cid, created=created or now_iso(), photos=entries, settings=settings)
-    save_capture(store, capture)
+    fields = _capture_fields(capture)
+    for entry, (_, data) in zip(entries, photos):
+        store.put_bytes(photo_key(cid, entry['file']), data)
+    store.tables.put('captures', 'capture', cid, fields, create=True)
     return capture
 
 
@@ -152,11 +158,20 @@ def load_run(store, cid, rid):
     return run
 
 
-def save_run(store, run, *, create=False, update_index=False):
+def save_run(store, run, *, create=False, transfer_from=None):
     fields = {k: run.get(k) for k in RUN_FIELDS}
     if fields['cost']:
         fields['cost'] = {k: v for k, v in fields['cost'].items() if k != 'cap'}
-    store.tables.put('runs', 'run', run['id'], encode(fields, RUN_JSON), create=create)
+    match = None
+    if not create:
+        try:
+            existing, match = store.tables.read('runs', 'run', run['id'])
+        except NotFound:
+            create = True
+        else:
+            if existing['capture_id'] not in (run['capture_id'], transfer_from):
+                raise Conflict(f"Run {run['id']} belongs to another Capture")
+    store.tables.put('runs', 'run', run['id'], encode(fields, RUN_JSON), create=create, match=match)
 
 
 def all_runs(store):
@@ -168,12 +183,32 @@ def list_runs(store, cid):
                   key=_when, reverse=True)
 
 
+def stamp(value):
+    if value:
+        try:
+            instant = datetime.datetime.fromisoformat(value)
+        except ValueError:
+            try:
+                instant = datetime.datetime.strptime(value.split('-')[0], '%Y%m%dT%H%M%SZ')
+            except ValueError:
+                return None
+        return instant.replace(tzinfo=instant.tzinfo or datetime.timezone.utc).astimezone(datetime.timezone.utc)
+    return None
+
+
 def _when(run):
-    return run.get('created') or run.get('id', ''), run.get('id', '')
+    rid = run.get('id', '')
+    return stamp(run.get('created')) or stamp(rid) or datetime.datetime.min.replace(tzinfo=datetime.timezone.utc), rid
 
 
 def latest_run(store, cid, done_only=False):
     return next((r for r in list_runs(store, cid) if not done_only or r['status'] not in ('queued', 'running')), None)
+
+
+def rename_result_photos(results, source_photos, target_photos):
+    names = {old['file']: new['file'] for old, new in zip(source_photos, target_photos)}
+    return dict(results, photos=[dict(photo, file=names.get(photo['file'], photo['file']))
+                                 for photo in results.get('photos', [])])
 
 
 def load_results(store, cid, rid):

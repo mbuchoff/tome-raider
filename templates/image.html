@@ -106,6 +106,7 @@
 {% if ph.not_pulled %}
 <h3 style="margin-top:1.25rem">Checked and not pulled ({{ ph.not_pulled|length }})</h3>
 <div class="scroll"><table class="wide">
+  <tr><th scope="col">Book</th><th scope="col">Where</th><th scope="col">Signals</th><th scope="col">Why</th></tr>
   {% for x in ph.not_pulled %}
   <tr><td>{{ x.label }}</td><td>Shelf {{ x.book.shelf }}, {{ ordinal(x.book.pos) }}</td><td class="small">{{ x.assessment.signals|join('; ') }}</td><td>{{ x.assessment.reason }}</td>
   {% endfor %}
@@ -115,7 +116,7 @@
 <h2>Spine scans and feedback</h2>
 {% for spine in spines %}
 <details class="card">
-  <summary>{{ spine.title or 'Unreadable spine' }} · {{ spine.outcome }}{% if spine.feedback.mark %} · Marked{% endif %}</summary>
+  <summary>{{ spine.title or 'Unreadable spine' }} · {{ spine.outcome }}<span data-marked>{% if spine.feedback.mark %} · Marked{% endif %}</span><span data-starred>{% if spine.feedback.star %} · Starred{% endif %}</span></summary>
   <p><a href="/runs?run={{ run.id }}&amp;spine_scan={{ spine.id }}">See this spine’s flowchart</a></p>
   <div data-feedback='{{ dict(run=run.id, scan=spine.id, mark=spine.feedback.mark or {}, starred=spine.feedback.star is defined and spine.feedback.star is not none)|tojson }}'></div>
 </details>

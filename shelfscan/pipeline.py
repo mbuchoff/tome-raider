@@ -5,18 +5,9 @@ run_stored() runs a stored capture this way in a temporary folder and saves the 
 import concurrent.futures as cf, datetime, json, os, re, tempfile, threading, time, traceback
 from . import anthologies, catalogs, edition_check, flowchart, images, notes, reader, repo, rules, scan_note, version
 from .claude import Budget, CapReached, Claude
-from .refdata import Reference
 from .reference import open_reference
 
-_ref, _ref_lock = None, threading.Lock()
-UNREADABLE_COLOR = '#ffb000'          # amber, for the '?' boxes; red is for pulls and blue for leads
-
-
-def reference():
-    global _ref
-    with _ref_lock:
-        if _ref is None: _ref = Reference()
-    return _ref
+UNREADABLE_COLOR = '#ffb000'
 
 
 def load_job(job_dir):
@@ -29,11 +20,18 @@ def save_job(job_dir, job):
     os.replace(tmp, os.path.join(job_dir, 'job.json'))
 
 
+def _shelf_range(first, last):
+    start, stop = int(first), int(last or first)
+    if stop - start >= 2000 or start > 99999 or stop > 99999:
+        raise ValueError('Shelf overrides are too large')
+    return range(start, stop + 1)
+
+
 def parse_overrides(text):
     """'3=signed, 1-2 rare' -> {3: 'signed', 1: 'rare', 2: 'rare'}"""
     out = {}
     for a, b, cat in re.findall(r'(\d+)\s*(?:-\s*(\d+))?\s*[=:]?\s*(thrift|cheap|rare|extreme|signed)', (text or '').lower()):
-        for s in range(int(a), int(b or a) + 1): out[s] = cat
+        for s in _shelf_range(a, b): out[s] = cat
     return out
 
 
@@ -45,7 +43,7 @@ def parse_publishers(text):
     for a, b, what in re.findall(r'(\d+)\s*(?:-\s*(\d+))?\s*[=:]?\s*([^,;\d]+)', text or ''):
         house = rules.special_house(re.sub(r'\bfranklin\b(?!\s+(?:library|mint))', 'Franklin Library', what, flags=re.I))
         if house:
-            for s in range(int(a), int(b or a) + 1): out[s] = house
+            for s in _shelf_range(a, b): out[s] = house
     return out
 
 
@@ -59,7 +57,7 @@ def publisher_hints(p, bands, books):
         elif b['shelf'] in sign: b['publisher_hint'] = {'publisher': rules.special_house(sign[b['shelf']]), 'from': f"the shelf's sign (\"{sign[b['shelf']]}\")"}
 
 
-def run(job_dir, claude, now=time.time, on_progress=None, ref=None):
+def run(job_dir, claude, now=time.time, on_progress=None, *, ref):
     """on_progress(job): called after each change of status or progress, as job.json is saved."""
     def save(job):
         save_job(job_dir, job)
@@ -71,7 +69,6 @@ def run(job_dir, claude, now=time.time, on_progress=None, ref=None):
     t0 = now()
     budget = Budget(job.get('cap', 2.0), fresh_since=job.get('fresh_since'))
     parts = [budget.part() for _ in job['photos']]       # one per photo, in order, so the cost says what each photo cost
-    ref = ref or reference()
     results = {'photos': []}
     lock = threading.Lock()
     status = {}                                         # photo number -> what it's doing, for the progress line

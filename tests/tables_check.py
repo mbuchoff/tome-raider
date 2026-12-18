@@ -6,13 +6,14 @@ import tempfile
 import unittest
 
 from shelfscan import books, flowchart, repo, version
-from shelfscan.store import LocalStore, open_store
+from shelfscan.store import LocalStore
+from tests import emulator
 
 
 class TableChecks(unittest.TestCase):
     def test_answer_note_and_star_share_a_book_across_runs(self):
         with tempfile.TemporaryDirectory(dir=Path('var').resolve()) as root:
-            store = open_store() if os.getenv('SHELFSCAN_TEST_AZURITE') == '1' else LocalStore(Path(root, 'store'))
+            store = emulator.store() if os.getenv('SHELFSCAN_TEST_AZURITE') == '1' else LocalStore(Path(root, 'store'))
             store.tables.create()
             capture = repo.create_capture(store, [('shelf.jpg', b'photo')], {'category': 'rare'})
             cid = capture['id']

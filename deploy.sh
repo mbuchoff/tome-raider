@@ -66,19 +66,22 @@ EOF
 )
   export AZURE_STORAGE_CONNECTION_STRING
   export SHELFSCAN_CONTAINER="${SHELFSCAN_CONTAINER:-shelfscan}"
-  if "$PYTHON" - <<'EOF'
+  active=$("$PYTHON" - <<'EOF'
 from shelfscan import repo
 from shelfscan.store import open_store
-raise SystemExit(not any(run['status'] in ('queued', 'running') for run in repo.all_runs(open_store())))
+print('active' if any(run['status'] in ('queued', 'running') for run in repo.all_runs(open_store())) else 'idle')
 EOF
-  then
+)
+  if [ "$active" != idle ] && [ "$active" != active ]; then exit 1; fi
+  if [ "$active" = active ]; then
     echo "A Run is queued or running. Deploy and restart it on the new version? [y/N]" >&2
     read -r answer
     case "$answer" in y|Y|yes|YES) ;; *) exit 1 ;; esac
   fi
   "$PYTHON" -m tools.replay --prepare "$TMP/replay.json" --by deploy.sh
   git archive --format=zip -o "$TMP/app.zip" HEAD app.py requirements.txt shelfscan templates pages data tools
-  "$PYTHON" - "$TMP/app.zip" "$(git rev-parse HEAD)" <<'EOF'
+  REVISION=$(git rev-parse HEAD)
+  "$PYTHON" - "$TMP/app.zip" "$REVISION" <<'EOF'
 import json, sys, zipfile
 with zipfile.ZipFile(sys.argv[1], 'a', zipfile.ZIP_DEFLATED) as archive:
     archive.writestr('version.json', json.dumps({'sha': sys.argv[2]}))
@@ -96,11 +99,13 @@ else
 fi
 
 URL="https://$APP.azurewebsites.net"
+health="$URL/healthz"
+if [ "${1:-}" != "--settings-only" ]; then health="$health?version=$REVISION"; fi
 for i in $(seq 1 40); do
-  code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 60 "$URL/healthz" || true)
+  code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 60 "$health" || true)
   if [ "$code" = 200 ]; then
-    if [ "${1:-}" != "--settings-only" ]; then
-      "$PYTHON" -m tools.promote_candidate
+    if [ "${1:-}" != "--settings-only" ] && [ -n "${SHELFSCAN_CANDIDATE:-}" ]; then
+      "$PYTHON" -m tools.promote_candidate --candidate "$SHELFSCAN_CANDIDATE"
     fi
     echo "up: $URL"
     exit 0

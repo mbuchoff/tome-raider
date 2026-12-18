@@ -67,7 +67,7 @@ def fake_read(claude, im, budget, wants_second, progress=None, note=None):
     budget.settle(0, rec(COST[im]))
     if im == 'b.jpg' and stop: raise cl.CapReached('stopped before a call that could take this job past its cap')
     return [{'shelf': 1}], []
-pipeline._ref = types.SimpleNamespace(version=lambda: 'test', rules={'minimum_value': {'cheap': 50}}, collections=None)
+reference = types.SimpleNamespace(version=lambda: 'test', rules={'minimum_value': {'cheap': 50}}, collections=None)
 images.load, images.annotate = (lambda path: os.path.basename(path)), (lambda im, boxes: b'jpeg')
 reader.read_photo, reader.check_feet, notes.add_notes = fake_read, (lambda *a: False), (lambda *a: None)
 rules.evaluate = lambda *a: ([], [], [], [])
@@ -75,7 +75,7 @@ for stop in (False, True):
     d = tempfile.mkdtemp()
     pipeline.save_job(d, dict(id='x', created='2026-10-27T00:00:00+00:00', status='queued', cap=4.0,
                               photos=[dict(file=f, name=f, category='cheap') for f in COST]))
-    job, results = pipeline.run(d, claude=None)
+    job, results = pipeline.run(d, claude=None, ref=reference)
     check(f'{"stopped" if stop else "done"}: each photo\'s cost in the results', [x['spent'] for x in results['cost']['photos']], [0.12, 0.34])
     check(f'{"stopped" if stop else "done"}: and on the job, for run.json', job['cost']['photos'] == results['cost']['photos'] and job['status'], 'stopped' if stop else 'done')
 check('a stopped photo has no results, but its cost is kept', (len(results['photos']), results['cost']['spent']), (1, 0.46))

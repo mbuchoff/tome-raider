@@ -9,29 +9,37 @@ from .store import Conflict, NotFound
 SALES = ('sales', 'supplementary', 'editions')
 
 
+def digest(rows):
+    return hashlib.sha256(json.dumps(rows, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+
+
 def read(store, key):
     rows = sorted((dict(fields, name=name) for _, name, fields in store.tables.rows('refsets', key)),
                   key=lambda row: row['order'])
-    if not rows or sum(row['kind'] == 'catalogue' for row in rows) != 1:
+    if (len(rows) < 2 or [row['order'] for row in rows] != list(range(len(rows)))
+            or sum(row['kind'] == 'catalogue' for row in rows) != 1):
         raise NotFound(f'reference set {key}')
     return rows
 
 
-def fetch(store, row, cache, data_dir):
+def fetch(store, row, cache, data_dir, *, check_store=False):
     name, checksum = row['name'], row['sha256']
     if Path(name).name != name or name in ('', '.', '..') or '\\' in name:
         raise ValueError(f'invalid reference file name {name!r}')
     override = Path(data_dir, name)
-    if override.exists():
-        if hashlib.sha256(override.read_bytes()).hexdigest() != checksum:
-            raise ValueError(f'reference file {name} does not match its pinned SHA-256')
-        return override
+    if override.exists() and hashlib.sha256(override.read_bytes()).hexdigest() != checksum:
+        raise ValueError(f'reference file {name} does not match its pinned SHA-256')
     path = Path(cache, checksum, name)
-    if path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == checksum:
-        return path
+    if not check_store:
+        if override.exists():
+            return override
+        if path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == checksum:
+            return path
     data = store.get_bytes(f'reference/{name}')
     if hashlib.sha256(data).hexdigest() != checksum:
         raise ValueError(f'reference file {name} does not match its pinned SHA-256')
+    if override.exists():
+        return override
     path.parent.mkdir(parents=True, exist_ok=True)
     temp = path.with_suffix(f'.{secrets.token_hex(6)}.tmp')
     temp.write_bytes(data)
@@ -45,8 +53,10 @@ def write(store, key, files, cache, *, data_dir):
     from .tables import encode
 
     names = [name for name, _ in files]
-    if len(names) != len(set(names)) or sum(kind == 'catalogue' for _, kind in files) != 1:
-        raise ValueError('A set needs one catalogue and unique reference file names')
+    if not 2 <= len(names) <= 100 or len(names) != len(set(names)) or sum(kind == 'catalogue' for _, kind in files) != 1:
+        raise ValueError('A set needs one catalogue and 1–99 unique sales files')
+    if any(Path(name).name != name or name in ('', '.', '..') or '\\' in name for name in names):
+        raise ValueError('Reference file names must be individual files')
     rows = []
     paths = []
     for i, (name, kind) in enumerate(files):
@@ -68,14 +78,10 @@ def write(store, key, files, cache, *, data_dir):
         dates = [sale['date'] for sale in sales if sale['date']]
         row.update(rows=len(sales), first_sale=min(dates, default=None), last_sale=max(dates, default=None))
     expected = {row['name']: encode({k: v for k, v in row.items() if k != 'name'}) for row in rows}
-    existing = {name: fields for _, name, fields in store.tables.rows('refsets', key)}
-    if any(fields != expected.get(name) for name, fields in existing.items()):
-        raise Conflict(f'reference set {key} already has different files')
-    for name, fields in expected.items():
-        if name not in existing:
-            try:
-                store.tables.put('refsets', key, name, fields, create=True)
-            except Conflict:
-                if store.tables.get('refsets', key, name) != fields:
-                    raise
+    try:
+        store.tables.create_partition('refsets', key, expected)
+    except Conflict:
+        existing = {name: fields for _, name, fields in store.tables.rows('refsets', key)}
+        if existing != expected:
+            raise Conflict(f'reference set {key} already has different files')
     return rows

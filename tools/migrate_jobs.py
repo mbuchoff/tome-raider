@@ -4,10 +4,10 @@ one run holding the job's results and images (baseline null, since those runs pr
 Run this against a legacy staging folder before copying to tables: a migrated folder gets a .migrated marker, and a job whose
 capture.json is already in the store is skipped. capture.json is written last, so a half-copied job is cleared and redone.
 
-usage: python tools/migrate_jobs.py JOBS_DIR [--local STORE_DIR]   (else the store from open_store())"""
-import argparse, datetime, json, os, secrets, sys
+usage: python -m tools.migrate_jobs JOBS_DIR --local STORE_DIR [--version VERSION]"""
+import argparse, datetime, hashlib, json, os, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
-from shelfscan import repo
+from shelfscan import repo, version
 from shelfscan.store import LocalStore
 
 SKIP = {'job.json', 'results.json', 'feedback.json', '.migrated'}
@@ -15,14 +15,14 @@ CAPTURE_FIELDS = ('file', 'name', 'category', 'overrides', 'minimum', 'note', 's
 RUN_FIELDS = ('status', 'progress', 'error', 'cap', 'cost', 'started', 'finished')
 
 
-def migrate(jobs_dir, store, log=print):
+def migrate(jobs_dir, store, log=print, *, unresolved_version=None):
     """Migrates every job folder not yet in the store. Returns the ids migrated."""
     done = []
     for jid in sorted(os.listdir(jobs_dir)) if os.path.isdir(jobs_dir) else []:
         d = os.path.join(jobs_dir, jid)
         if not os.path.isfile(os.path.join(d, 'job.json')) or os.path.exists(os.path.join(d, '.migrated')): continue
         try:
-            if not store.exists(repo.capture_key(jid)): migrate_one(d, jid, store, log)
+            if not store.exists(repo.capture_key(jid)): migrate_one(d, jid, store, log, unresolved_version=unresolved_version)
             open(os.path.join(d, '.migrated'), 'w').write(datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'))
             done.append(jid)
         except Exception as e:
@@ -51,16 +51,15 @@ def find_book(results, key):
     return None
 
 
-def migrate_one(d, jid, store, log=print):
+def migrate_one(d, jid, store, log=print, *, unresolved_version=None):
     job = json.load(open(os.path.join(d, 'job.json')))
     # The legacy capture record is written last, so incomplete output can be copied again.
     photos = job.get('photos') or []
-    for p in photos:
-        store.put_bytes(repo.photo_key(jid, p['file']), open(os.path.join(d, p['file']), 'rb').read())
 
     rp = os.path.join(d, 'results.json')
     results = json.load(open(rp)) if os.path.isfile(rp) else None
-    rid = repo.new_run_id(_when(job.get('started')) or _when(job.get('created')) or _when(job.get('finished')))
+    when = _when(job.get('started')) or _when(job.get('created')) or _when(job.get('finished'))
+    rid = (when.strftime('%Y%m%dT%H%M%SZ') if when else 'legacy') + '-' + hashlib.sha256(jid.encode()).hexdigest()[:12]
     run = dict(id=rid, capture_id=jid, created=job.get('started') or job.get('created'), baseline=None,
                **{k: job.get(k) for k in RUN_FIELDS})
     if run['status'] in ('queued', 'running', None):         # cut off by the move; a new run can be started on the capture
@@ -70,14 +69,6 @@ def migrate_one(d, jid, store, log=print):
                leads=sum(len(p.get('leads') or []) for p in rph) if results else None,
                spines=sum(p.get('books') or 0 for p in rph) if results else None,
                unreadable=sum(p['unreadable'] for p in rph) if rph and all('unreadable' in p for p in rph) else None)
-    if results is not None: store.put_json(repo.results_key(jid, rid), results)
-    names = {p['file'] for p in photos}
-    for name in sorted(os.listdir(d)):
-        f = os.path.join(d, name)
-        if name in SKIP or name in names or name.endswith('.tmp') or not os.path.isfile(f): continue
-        store.put_bytes(repo.run_file_key(jid, rid, name), open(f, 'rb').read())
-    store.put_json(repo.run_key(jid, rid), run)
-
     fp = os.path.join(d, 'feedback.json')
     old = json.load(open(fp)) if os.path.isfile(fp) else {}
     marks = {}
@@ -89,13 +80,26 @@ def migrate_one(d, jid, store, log=print):
         if b:
             mark['book'] = {'photo': int(key.split(':')[0]), **{k: b.get(k) for k in ('shelf', 'x0', 'x1', 'y0', 'y1', 'title', 'author')}}
         else:
-            pi, shelf, x0 = (key.split(':') + ['', '', ''])[:3]
-            mark['book'] = {'photo': int(pi) if pi.isdigit() else None, 'shelf': int(shelf) if shelf.isdigit() else None,
-                            'x0': int(x0) if x0.lstrip('-').isdigit() else None, 'x1': None, 'y0': None, 'y1': None,
-                            'title': v.get('label'), 'author': None}
-            mark['note'] = 'book not found in the migrated run; only its label is known'
-            log(f'job {jid}: mark {key} ({v.get("label")}) has no matching book; kept with its label only')
-        marks[secrets.token_hex(6)] = mark
+            raise ValueError(f'Feedback {key} does not identify a saved spine. Resolve the source record before retrying.')
+        marks[hashlib.sha256(f'{jid}:{key}'.encode()).hexdigest()[:12]] = mark
+    try:
+        run['version'] = version.historical(run, results or {})
+    except ValueError:
+        if unresolved_version not in {entry['id'] for entry in version.entries()}:
+            raise ValueError('No recorded historical rules. Supply the verified version with --version.')
+        run['version'] = unresolved_version
+    for p in photos:
+        store.put_bytes(repo.photo_key(jid, p['file']), open(os.path.join(d, p['file']), 'rb').read())
+
+    if results is not None: store.put_json(repo.results_key(jid, rid), results)
+    names = {p['file'] for p in photos}
+    for name in sorted(os.listdir(d)):
+        f = os.path.join(d, name)
+        if name in SKIP or name in names or name.endswith('.tmp') or not os.path.isfile(f): continue
+        store.put_bytes(repo.run_file_key(jid, rid, name), open(f, 'rb').read())
+    store.put_json(repo.run_key(jid, rid), run)
+
+
     if marks: store.put_json(repo.marks_key(jid), marks)
 
     store.put_json(repo.capture_key(jid), {'id': jid, 'created': job.get('created'),
@@ -107,6 +111,7 @@ if __name__ == '__main__':
     ap = argparse.ArgumentParser()
     ap.add_argument('jobs_dir')
     ap.add_argument('--local', required=True, help='Legacy staging folder for subsequent table copy')
+    ap.add_argument('--version', help='Explicit version for jobs with no recorded rules')
     a = ap.parse_args()
-    ids = migrate(a.jobs_dir, LocalStore(a.local))
+    ids = migrate(a.jobs_dir, LocalStore(a.local), unresolved_version=a.version)
     print(f'{len(ids)} job{"s" if len(ids) != 1 else ""} migrated')

@@ -78,6 +78,7 @@ Use Python 3.12 and a scratch store. Keep store copies and reference files outsi
 ```sh
 python3.12 -m venv .venv
 .venv/bin/pip install -r requirements.txt
+unset AZURE_STORAGE_CONNECTION_STRING
 export SHELFSCAN_HOME="$PWD/var/local-review"
 .venv/bin/python -m tools.copy_tables --source /path/to/legacy-copy --local "$SHELFSCAN_HOME/store" --create
 SHELFSCAN_PASSCODE=local-review SHELFSCAN_INSECURE_COOKIE=1 \
@@ -108,13 +109,41 @@ store and a separate output directory.
   reference set, and publishes the replay before sending the archive. It promotes compatible Mac rereads only after
   the code deploy succeeds. The existing isolated Azure profile and private app settings files are required.
 
-For the initial switch, copy and validate against a local copy first. Create the named tables, run the full copy, verify
-the counts, publish the two launch replays, then repeat the copy with the old app's writers paused. The copy's
-`--activate` option records the completed switch after writing, preventing another full copy. A rollback to the
-previous app reads the legacy files. Before a rollback, inventory legacy marks and stars with
-`python -m tools.copy_tables --azure --snapshot /private/path/to/inventory.json`. Bring rollback edits forward with
-`--since /private/path/to/inventory.json`. The previous app's deploy script needs `WALKTHROUGH_DATA=skip` when
-the old private walkthrough assets are unavailable.
+Rehearse against a local copy first. Use the same explicit destination for every command. The example below uses a
+local destination. For an approved Azure run, replace each `--local "$destination"` with `--azure`, set the account
+connection and container together, and keep the rollback inventory outside the checkout.
+
+```sh
+destination="$SHELFSCAN_HOME/store"
+legacy=/path/to/legacy-copy
+python -m tools.copy_tables --source "$legacy" --local "$destination" --create
+# Stop accepting legacy writes, let queued and running work finish, and keep legacy writers stopped.
+python -m tools.copy_tables --source "$legacy" --local "$destination" --final-copy
+python -m tools.replay --local "$destination" --version binding-closeup --verify-own
+python -m tools.replay --local "$destination" --version specialty-genres-always
+python -m tools.copy_tables --local "$destination" --activate
+```
+
+Check the destination counts from the final copy. Activation reads back both replay generations against that copy.
+After an interrupted activation, rerun the replay commands and activation. Rerun the final copy first if legacy
+writers resumed. Keep them stopped while starting the table app and verifying its readiness.
+
+For rollback, pause the table writers and keep a private inventory before restarting the legacy app. When returning to
+the table app, pause and drain the legacy writers again. Reconcile the delta, rebuild both replays, and activate.
+
+```sh
+inventory=/private/path/to/inventory.json
+python -m tools.copy_tables --source "$legacy" --local "$destination" --snapshot "$inventory"
+# Use the same source and destination when bringing rollback edits forward.
+python -m tools.copy_tables --source "$legacy" --local "$destination" --since "$inventory" --final-copy
+python -m tools.replay --local "$destination" --version binding-closeup --verify-own
+python -m tools.replay --local "$destination" --version specialty-genres-always
+python -m tools.copy_tables --local "$destination" --activate
+```
+
+For an in-place switch, omit `--source "$legacy"` throughout. The legacy deploy script accepts
+`WALKTHROUGH_DATA=skip` when its old private walkthrough assets are unavailable. Set `SHELFSCAN_CANDIDATE`
+when releasing a chosen candidate. The release promotes only that candidate after the expected build reports ready.
 
 ## Known limits
 - **Settings apply to the whole scan:** all photos in one scan share the category settings. Use "Different shelves in the photo" (for example `3=signed`) for mixed photos.

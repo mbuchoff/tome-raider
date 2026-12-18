@@ -1,4 +1,5 @@
 """Exercise repository policy checks on disposable commit history."""
+import json
 from pathlib import Path
 import os
 import subprocess
@@ -28,15 +29,18 @@ class PublicPolicy(unittest.TestCase):
             (root / 'render.js').write_text('sk-ant-' + 'api03-' + fake)
             (root / 'render.html').write_text('sk-ant-' + 'admin01-' + fake)
             (root / 'azure.log').write_text('Account' + 'Key=' + fake)
+            (root / 'catalogue.json').write_text(json.dumps({'photos': [{'file': 'synthetic', 'readings': [], 'pulls': []}]}))
+            (root / 'thumbnail.bin').write_bytes(bytes.fromhex('ffd8ff') + b'made-up-image')
             git('add', '.')
             git('commit', '-qm', 'Add disposable examples')
-            git('rm', 'generated-real.js', 'sheet.xlsx', 'render.js', 'render.html', 'azure.log')
+            git('rm', 'generated-real.js', 'sheet.xlsx', 'render.js', 'render.html', 'azure.log', 'catalogue.json', 'thumbnail.bin')
             git('commit', '-qm', 'Remove the examples')
             original = Path.cwd()
             try:
                 os.chdir(root)
-                self.assertEqual(public_check.check(base, 'HEAD'), ['azure.log', 'generated-real.js', 'render.html', 'render.js', 'sheet.xlsx'])
-                self.assertEqual(public_check.check(None, 'HEAD'), [])
+                expected = ['azure.log', 'catalogue.json', 'generated-real.js', 'render.html', 'render.js', 'sheet.xlsx', 'thumbnail.bin']
+                self.assertEqual(public_check.check(base, 'HEAD'), expected)
+                self.assertEqual(public_check.check(None, 'HEAD'), expected)
             finally:
                 os.chdir(original)
 

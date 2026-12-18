@@ -2,7 +2,12 @@
 
 Both stores give the same calls. ETags let racing writers (marks, the capture index) detect each other: read with the etag,
 write with if_match, and retry on Conflict."""
-import hashlib, json, mimetypes, os, threading
+from contextlib import contextmanager
+import hashlib, json, mimetypes, os, threading, time
+from urllib.parse import urlsplit
+
+
+CONSOLIDATION = 'migration/consolidation.json'
 
 
 class NotFound(Exception):
@@ -15,9 +20,13 @@ class Conflict(Exception):
 
 class LocalStore:
     def __init__(self, root):
-        self.root = os.path.abspath(root)
+        self.root = os.path.realpath(root)
         self.lock = threading.Lock()
         os.makedirs(self.root, exist_ok=True)
+
+    @property
+    def identity(self):
+        return f"folder:{self.root}"
 
     @property
     def tables(self):
@@ -25,6 +34,15 @@ class LocalStore:
         if not hasattr(self, '_tables'):
             self._tables = LocalTables(self.root + '-tables')
         return self._tables
+
+    @contextmanager
+    def mutate(self, *, maintenance=False):
+        import fcntl
+        with open(self.root + '-write.lock', 'a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            if not maintenance and self.exists(CONSOLIDATION):
+                raise Conflict('Resume capture consolidation before changing this store')
+            yield
 
     def _p(self, key):
         p = os.path.abspath(os.path.join(self.root, *key.split('/')))
@@ -87,10 +105,17 @@ class LocalStore:
         try: return sorted(n for n in os.listdir(base) if not n.endswith('.tmp'))
         except FileNotFoundError: return []
 
-    def delete(self, key):
+    def delete(self, key, *, if_match=None):
         """Removes the key, and any folders it leaves empty, as a blob store has no empty folders."""
         p = self._p(key)
         with self.lock:
+            if if_match is not None:
+                try:
+                    with open(p, 'rb') as source:
+                        if self._etag(source.read()) != if_match:
+                            raise Conflict(key)
+                except FileNotFoundError as exc:
+                    raise Conflict(key) from exc
             try: os.remove(p)
             except FileNotFoundError: return
             d = os.path.dirname(p)
@@ -112,13 +137,62 @@ class BlobStore:
         self._connection_string = connection_string
 
     @property
+    def identity(self):
+        url = urlsplit(self.container.url)
+        return f'{url.scheme}://{url.netloc.lower()}{url.path.rstrip("/")}/{self.prefix}'.rstrip('/')
+
+    @property
     def tables(self):
         from .tables import AzureTables
         if self.prefix:
             raise ValueError('A blob prefix cannot isolate Azure tables. Use a dedicated storage account.')
         if not hasattr(self, '_tables'):
-            self._tables = AzureTables(self._connection_string)
+            self._tables = AzureTables(self._connection_string, self.identity)
         return self._tables
+
+    @contextmanager
+    def mutate(self, *, maintenance=False):
+        from azure.core.exceptions import HttpResponseError, ResourceExistsError
+        from azure.storage.blob import BlobLeaseClient
+        self.tables.verify()
+        blob = self._b('migration/write-lock')
+        try:
+            if not blob.exists():
+                blob.upload_blob(b'')
+        except ResourceExistsError:
+            pass
+        lease = BlobLeaseClient(blob)
+        while True:
+            try:
+                lease.acquire(lease_duration=60, timeout=15)
+                break
+            except HttpResponseError as exc:
+                if exc.error_code != 'LeaseAlreadyPresent':
+                    raise
+                time.sleep(1)
+        stop = threading.Event()
+        errors = []
+
+        def renew():
+            while not stop.wait(15):
+                try:
+                    lease.renew(timeout=15)
+                except HttpResponseError as exc:
+                    errors.append(exc)
+                    return
+
+        thread = threading.Thread(target=renew, daemon=True)
+        thread.start()
+        try:
+            if not maintenance and self.exists(CONSOLIDATION):
+                raise Conflict('Resume capture consolidation before changing this store')
+            yield
+            if errors:
+                raise Conflict('The store write lease expired') from errors[0]
+        finally:
+            stop.set()
+            thread.join()
+            lease.release(timeout=15)
 
     def _b(self, key):
         if not key or key.startswith('/') or '..' in key.split('/'): raise ValueError(f'bad key: {key}')

@@ -43,6 +43,8 @@ export function wireFeedback(root, onChange = () => {}) {
     const status = form.querySelector('[role="status"]');
     const star = form.querySelector('[data-star]');
     const identity = {run_id: form.dataset.run, spine_scan: form.dataset.scan};
+    let pending = Promise.resolve();
+    const enqueue = (path, payload) => { pending = pending.then(() => save(path, payload())); };
     text.addEventListener('input', () => { text.dataset.dirty = 'true'; });
     async function save(path, payload) {
       status.textContent = 'Saving…';
@@ -65,14 +67,14 @@ export function wireFeedback(root, onChange = () => {}) {
         status.textContent = error.message;
       }
     }
-    form.addEventListener('submit', event => { event.preventDefault(); save('/marks', {note: text.value}); });
+    form.addEventListener('submit', event => { event.preventDefault(); const note = text.value; enqueue('/marks', () => ({note})); });
     form.addEventListener('click', event => {
       const target = event.target.closest('button');
       if (!target) return;
-      if (target.dataset.answer) save('/marks', {
+      if (target.dataset.answer) enqueue('/marks', () => ({
         should_pull: target.dataset.answer === 'clear' ? null : target.dataset.answer === 'true',
-      });
-      if (target === star) save('/books/stars', {starred: star.getAttribute('aria-pressed') !== 'true'});
+      }));
+      if (target === star) enqueue('/books/stars', () => ({starred: star.getAttribute('aria-pressed') !== 'true'}));
     });
   });
 }

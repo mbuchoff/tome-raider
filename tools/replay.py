@@ -7,7 +7,8 @@ from pathlib import Path
 
 from shelfscan import replay, reread, version
 from shelfscan.claude import Claude
-from shelfscan.store import open_store
+from shelfscan.store import NotFound, open_store
+from tools.copy_tables import FINAL_COPY
 
 
 def main():
@@ -37,6 +38,7 @@ def main():
             args.error('Check out the candidate branch before pricing a reread')
         if active != branch or entry != version.current():
             args.error('Paid rereads must use the candidate branch and its current version')
+        version.inputs(store, entry, verify_bytes=True)
         home = options.paid_home
         home.mkdir(parents=True, exist_ok=True)
         state = reread.status(store, partition, home, options.daily_limit, options.photo_cap)
@@ -47,27 +49,36 @@ def main():
                     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError:
                     args.error('A paid worker is already using this ledger')
-                if state['state'] != 'running':
-                    reread.start(store, partition, home, options.daily_limit, options.photo_cap, branch=branch)
-                client = Claude(str(home / 'cache'), ledger=str(home / 'spend.jsonl'))
-                reread.work(store, partition, home, options.daily_limit, options.photo_cap, client, home / 'work')
+                with store.mutate():
+                    state = reread.status(store, partition, home, options.daily_limit, options.photo_cap)
+                    if state['state'] != 'running':
+                        reread.start(store, partition, home, options.daily_limit, options.photo_cap, branch=branch)
+                    client = Claude(str(home / 'cache'), ledger=str(home / 'spend.jsonl'))
+                    reread.work(store, partition, home, options.daily_limit, options.photo_cap, client, home / 'work')
                 print(json.dumps(reread.status(store, partition, home, options.daily_limit, options.photo_cap)))
         return
-    if options.candidate:
-        replay.candidate_key(options.candidate)
-    if options.publish:
-        document = json.loads(options.publish.read_text())
-        if document['version'] != entry['id'] or document['fingerprint'] != entry['fingerprint']:
-            args.error('Prepared replay was built with another version or fingerprint')
-        rows = document['rows']
-    else:
-        rows, checked = replay.build(store, entry, verify_own=options.verify_own)
-        print(f"{entry['id']}: {len(rows)} replayed spine scans, own comparisons {dict(checked)}")
-    if options.prepare:
-        options.prepare.write_text(json.dumps(dict(version=entry['id'], fingerprint=entry['fingerprint'], rows=rows)))
-    else:
-        fields = replay.publish(store, entry, rows, branch=options.candidate, by=options.by)
-        print(f"Published {fields.get('label') or fields['candidate']}")
+    with store.mutate():
+        partition = replay.candidate_key(options.candidate) if options.candidate else entry['id']
+        _, etag = replay.publication(store, partition)
+        inputs = version.inputs(store, entry, verify_bytes=True)
+        try:
+            cutover = store.get_json(FINAL_COPY)[0]['token']
+        except NotFound:
+            cutover = None
+        receipt = dict(store=store.identity, partition=partition, expected=etag, version=entry['id'], inputs=inputs, cutover=cutover)
+        if options.publish:
+            document = json.loads(options.publish.read_text())
+            rows = document.pop('rows')
+            if document != receipt:
+                args.error('Prepared replay has stale publication metadata or different storage or effective inputs')
+        else:
+            rows, checked = replay.build(store, entry, verify_own=options.verify_own or 'replay_evaluator' in entry)
+            print(f"{entry['id']}: {len(rows)} replayed spine scans, own comparisons {dict(checked)}")
+        if options.prepare:
+            options.prepare.write_text(json.dumps(dict(receipt, rows=rows)))
+        else:
+            fields = replay.publish(store, entry, rows, branch=options.candidate, by=options.by, inputs=inputs, expected=etag, cutover=cutover)
+            print(f"Published {fields.get('label') or fields['candidate']}")
 
 
 if __name__ == '__main__':

@@ -165,15 +165,16 @@ def set_run_star():
     data = _body(('run_id', 'starred'))
     if not isinstance(data['starred'], bool):
         abort(400)
-    rid = _get_run(data['run_id'])['id']
     storage = store()
-    if data['starred']:
-        try:
-            storage.tables.put('stars', 'run', rid, {'at': repo.now_iso('microseconds')}, create=True)
-        except Conflict:
-            pass
-    else:
-        storage.tables.delete('stars', 'run', rid)
+    with storage.mutate():
+        rid = _get_run(data['run_id'])['id']
+        if data['starred']:
+            try:
+                storage.tables.put('stars', 'run', rid, {'at': repo.now_iso('microseconds')}, create=True)
+            except Conflict:
+                pass
+        else:
+            storage.tables.delete('stars', 'run', rid)
     return {'ok': True, 'stars': _run_stars(storage)}
 
 
@@ -195,7 +196,9 @@ def _book_change(data, **changes):
             part.isdigit() and int(part) for part in sid.split('-')):
         abort(400)
     try:
-        return dict(books.update(store(), _get_run(data['run_id']), sid, **changes), ok=True)
+        storage = store()
+        with storage.mutate():
+            return dict(books.update(storage, _get_run(data['run_id']), sid, **changes), ok=True)
     except NotFound:
         abort(404)
 
@@ -260,21 +263,30 @@ def marked_books():
                 continue
             run, scan = run_scan
             newest_run, newest_scan = seen[book][None]
-            now_row = reread.book(cid, book)[0] if reread.metadata else None
-            if now_row is None:
-                now_row = (compare._observed(storage, newest_run, newest_scan) if newest_run['version'] == current
-                           else now.outcome(newest_run, newest_scan))
+            current_run, current_scan = seen[book].get(current, (None, None))
+            actual = compare._observed(storage, current_run, current_scan) if current_run else None
+            paid, paid_gap = reread.book(cid, book) if reread.metadata else (None, None)
+            paid_run = scope.by_run.get((paid or {}).get('new_run'), {})
+            if actual and (not paid or repo._when(current_run) >= repo._when(paid_run)):
+                now_row = actual
+            elif paid:
+                now_row = paid if not paid_gap else dict(gap=paid_gap)
+            else:
+                now_row, gap = now.book(cid, book)
+                if not now_row or gap:
+                    now_row = dict(gap=gap or 'awaiting')
             out.append(dict(capture=cid, book=book, run_id=run['id'], version=run['version'], spine_scan=scan['id'],
                             title=scan['title'] or source['title'], author=scan['author'], mark=record['mark'],
                             starred=bool(record['star']), outcome=scan['outcome'], value=scan['value'],
                             now=now_row, source_run=source_rid))
-    return {'books': sorted(out, key=lambda b: (b['mark'] or {}).get('at', ''), reverse=True), 'counts': counts}
+    return {'books': sorted(out, key=lambda b: repo._when({'id': b['book'], 'created': (b['mark'] or {}).get('at')}), reverse=True), 'counts': counts}
 
 
 @bp.get('/compare.json')
 def comparison():
     storage = store()
-    sides = compare.sides(storage, repo.all_runs(storage))
+    runs = repo.all_runs(storage)
+    sides = compare.sides(storage, runs)
     result = {'sides': sides}
     before, after = request.args.get('before'), request.args.get('after')
     if before is None and after is None:
@@ -282,7 +294,7 @@ def comparison():
     ids = {side['id'] for side in sides}
     if before not in ids or after not in ids:
         abort(400)
-    result.update(compare.compare(compare.Scope(storage), before, after))
+    result.update(compare.compare(compare.Scope(storage, runs=runs), before, after))
     return result
 
 
@@ -317,7 +329,9 @@ def reread_start():
     config = current_app.config
     partition = f'rerun:{key}'
     try:
-        queued = reread.start(store(), partition, config['SCAN_HOME'], config['DAILY_CAP'], config['PHOTO_CAP'])
+        storage = store()
+        with storage.mutate():
+            queued = reread.start(storage, partition, config['SCAN_HOME'], config['DAILY_CAP'], config['PHOTO_CAP'])
     except OverflowError as exc:
         return {'error': str(exc)}, 429
     except (Conflict, ValueError) as exc:

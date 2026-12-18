@@ -2,8 +2,8 @@
 import argparse
 from collections import defaultdict
 
-from shelfscan import books, repo
-from shelfscan.store import open_store
+from shelfscan import books, repo, reread
+from shelfscan.store import CONSOLIDATION, NotFound, open_store
 
 
 def backfill(store, write=True, log=print):
@@ -32,7 +32,7 @@ def groups(store, write=True, log=print):
         if prints:
             by_print[tuple(prints)].append(cid)
     return [sorted(ids, key=lambda cid: (captures[cid].get('created') or '',
-                                         repo._when(runs[cid][0]) if runs[cid] else ('', ''), cid))
+                                         repo._when(runs[cid][0] if runs[cid] else {}), cid))
             for ids in by_print.values() if len(ids) > 1]
 
 
@@ -40,59 +40,102 @@ def _date(record):
     return max((row or {}).get('at', '') for row in (record.get('mark'), record.get('star')))
 
 
-def _copy_feedback(store, keep, dup, kept, gone, used):
+def _plan(store, keep, dup):
+    for partition, about in reread.partitions(store).items():
+        if any(group['state'] != 'done' and group['capture'] in (keep, dup)
+               for group in reread.rows(store, partition, about).values()):
+            raise ValueError('Finish pending rereads for both Captures before consolidation')
+    kept, gone = books.feedback(store, keep), books.feedback(store, dup)
+    runs = {run['id']: run for run in repo.all_runs(store)}
+    old = books.sources(store, keep, kept, runs)
+    new = books.sources(store, dup, gone, runs)
+    targets = [dict(scan, id=book) for book, (scan, _) in old.items()]
+    used, _ = books.match({book: (scan, False) for book, (scan, _) in new.items()}, targets)
+    feedback = {}
     for (_, book), record in gone.items():
         target = used.get(book, book)
         existing = kept.get((keep, target), {})
-        if existing and _date(existing) > _date(record):
-            anchor = existing
-        else:
-            anchor = record
-        store.tables.put('books', keep, target, {k: anchor[k] for k in ('run_id', 'spine_scan')})
+        anchor = max((record, existing), key=_date)
+        feedback[book] = dict(target=target, anchor={k: anchor[k] for k in ('run_id', 'spine_scan')})
+        for name in ('mark', 'star'):
+            feedback[book][name] = max((existing.get(name) or {}, record.get(name) or {}),
+                                        key=lambda row: repo._when({'created': row.get('at')}))
+    return dict(keep=keep, duplicate=dup, feedback=feedback,
+                runs=[run['id'] for run in runs.values() if run['capture_id'] == dup],
+                source_photos=repo.load_capture(store, dup)['photos'],
+                target_photos=repo.load_capture(store, keep)['photos'])
+
+
+def _complete(store, plan, log):
+    keep, dup = plan['keep'], plan['duplicate']
+    for rid in plan['runs']:
+        prefix = f'captures/{dup}/runs/{rid}/'
+        destination = f'captures/{keep}/runs/{rid}/'
+        # Keep legacy copies available for rollback, including their original upload names.
+        for name in store.list(prefix):
+            key = destination + name[len(prefix):]
+            if not store.exists(key):
+                store.put_bytes(key, store.get_bytes(name))
+        result = repo.load_results(store, dup, rid)
+        if result:
+            store.put_json(repo.results_key(keep, rid),
+                           repo.rename_result_photos(result, plan['source_photos'], plan['target_photos']))
+        run = repo.get_run(store, rid)
+        repo.save_run(store, dict(run, capture_id=keep), transfer_from=dup)
+        log(f'{dup}: run {rid} moved to {keep}')
+    for book, record in plan['feedback'].items():
+        store.tables.put('books', keep, record['target'], record['anchor'])
         for name, table, partition in (('mark', 'marks', 'mark'), ('star', 'stars', 'book')):
-            winning = max((existing.get(name) or {}, record.get(name) or {}), key=lambda row: row.get('at', ''))
-            if winning:
-                store.tables.put(table, partition, f'{keep}_{target}', winning)
-            store.tables.delete(table, partition, f'{dup}_{book}')
+            if record[name]:
+                store.tables.put(table, partition, f"{keep}_{record['target']}", record[name])
+    for book in plan['feedback']:
+        store.tables.delete('marks', 'mark', f'{dup}_{book}')
+        store.tables.delete('stars', 'book', f'{dup}_{book}')
         store.tables.delete('books', dup, book)
+    for _, cid, fields in list(store.tables.rows('captures', 'capture')):
+        if fields.get('merged_into') == dup:
+            repo.save_capture(store, {'id': cid, 'created': fields.get('created'), 'merged_into': keep})
+    repo.save_capture(store, {'id': dup, 'merged_into': keep})
+    store.delete(CONSOLIDATION)
+    log(f'{dup}: merged into {keep}')
+
+
+def _merge(store, keep, dup, log):
+    plan = _plan(store, keep, dup)
+    store.put_json(CONSOLIDATION, plan, if_none_match=True)
+    _complete(store, plan, log)
+
+
+def _resume(store, log):
+    try:
+        plan = store.get_json(CONSOLIDATION)[0]
+    except NotFound:
+        return
+    _complete(store, plan, log)
 
 
 def merge(store, keep, dup, log=print):
-    """Move run files before changing their location, then reconcile feedback on overlapping spines."""
-    first, second = sorted((keep, dup))
-    with books.lock(first), books.lock(second):
-        kept, gone = books.feedback(store, keep), books.feedback(store, dup)
-        run_lookup = {run['id']: run for run in repo.all_runs(store)}
-        old = books.sources(store, keep, kept, run_lookup)
-        new = books.sources(store, dup, gone, run_lookup)
-        # The photos are identical, so the same matching used to place a Book in a run applies.
-        targets = [dict(scan, id=book) for book, (scan, _) in old.items()]
-        used, _ = books.match({book: (scan, False) for book, (scan, _) in new.items()}, targets)
-        for run in repo.list_runs(store, dup):
-            rid = run['id']
-            prefix = f'captures/{dup}/runs/{rid}/'
-            destination = f'captures/{keep}/runs/{rid}/'
-            for name in store.list(prefix):
-                key = destination + name[len(prefix):]
-                if not store.exists(key):
-                    store.put_bytes(key, store.get_bytes(name))
-            repo.save_run(store, dict(run, capture_id=keep))
-            log(f'{dup}: run {rid} moved to {keep}')
-        _copy_feedback(store, keep, dup, kept, gone, used)
-        for _, cid, fields in list(store.tables.rows('captures', 'capture')):
-            if fields.get('merged_into') == dup:
-                repo.save_capture(store, {'id': cid, 'created': fields.get('created'), 'merged_into': keep})
-        repo.save_capture(store, {'id': dup, 'merged_into': keep})
-        log(f'{dup}: merged into {keep}')
+    with store.mutate(maintenance=True):
+        _resume(store, log)
+        if repo.resolve_alias(store, dup) != keep:
+            _merge(store, keep, dup, log)
 
 
 def consolidate(store, apply=False, log=print):
+    if apply:
+        with store.mutate(maintenance=True):
+            _resume(store, log)
+            return _consolidate(store, apply, log)
+    return _consolidate(store, apply, log)
+
+
+def _consolidate(store, apply, log):
     found = groups(store, apply, log)
     for ids in found:
         log(('merging ' if apply else 'would merge ') + ', '.join(ids[1:]) + f' into {ids[0]}')
         if apply:
             for dup in ids[1:]:
-                merge(store, ids[0], dup, log)
+                _merge(store, ids[0], dup, log)
     if not found:
         log('no captures share their photos')
     return found

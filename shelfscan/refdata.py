@@ -23,23 +23,6 @@ SUPPLEMENTARY = {'specialty_genres.csv'}
 KINDS = {'paperback': re.compile(r'paperback', re.I), 'book club': re.compile(r'club', re.I)}
 
 
-def fetch(names, cache=None):
-    """Local paths for these price files: data/<name> if present, else a cached copy of the store's reference/<name>."""
-    cache = cache or os.path.join(os.environ.get('SHELFSCAN_HOME') or os.path.join(DATA, '..', 'var'), 'reference')
-    out = []
-    for n in names:
-        p = os.path.join(DATA, n)
-        if not os.path.exists(p):
-            p = os.path.join(cache, n)
-            if not os.path.exists(p):
-                from .store import open_store
-                os.makedirs(cache, exist_ok=True)
-                data = open_store().get_bytes(f'reference/{n}')        # raises NotFound if the store has no copy
-                tmp = f'{p}.{os.getpid()}.tmp'
-                open(tmp, 'wb').write(data); os.replace(tmp, p)
-        out.append(p)
-    return out
-
 # header names seen in the provided files, lower case; the first one present wins
 COLUMNS = {'title': ['title', 'full title', 'item title'], 'price': ['sale price', 'price', 'sold price'],
            'date': ['sale date', 'sell date', 'sold date', 'date'], 'author': ['author'], 'url': ['ebay link', 'item url', 'url', 'link'],
@@ -298,10 +281,9 @@ def title_rx(t, short_ok=False):
 
 
 class Reference:
-    def __init__(self, data_dir=DATA, price_files=None, *, supplementary=None, title_supplementary=True):
+    def __init__(self, data_dir=DATA, price_files=None, *, supplementary=None, title_supplementary=True, catalogue=None):
         self.data_dir = data_dir
-        paths = price_files if price_files is not None else (
-            [os.path.join(data_dir, f) for f in DEFAULT_PRICE_FILES] if data_dir != DATA else fetch(DEFAULT_PRICE_FILES))
+        paths = price_files if price_files is not None else [os.path.join(data_dir, f) for f in DEFAULT_PRICE_FILES]
         self.supplementary = SUPPLEMENTARY if supplementary is None else set(supplementary)
         self.title_supplementary = title_supplementary
         self.rules = json.load(open(os.path.join(data_dir, 'rules.json')))
@@ -314,7 +296,8 @@ class Reference:
         self._index = collections.defaultdict(list)          # word -> the positions of the sales whose text holds it
         for i, r in enumerate(self.prices):
             for t in set(tokens(r['text'])): self._index[t].append(i)
-        self._collections = None
+        from .anthologies import Collections
+        self.collections = Collections(None, self.rules.get('collection_whitelist'), catalogue=catalogue or {})
         self._author_names = None          # built on first use, by is_author_name
         names = open(os.path.join(data_dir, 'given-names.txt')).read()
         self.given_names = set(re.sub(r'#.*', ' ', names).split())
@@ -335,18 +318,6 @@ class Reference:
         self.always_pb = re.compile('|'.join(R['always_check_paperback_authors']), re.I)
         self.whitelist = [dict(e, _a=re.compile(e['author'], re.I) if e['author'] else None, _t=re.compile(e['title'], re.I) if e['title'] else None,
                                _p=re.compile(e['publisher'], re.I) if e['publisher'] else None) for e in R['paperback_whitelist']]
-
-    @property
-    def collections(self):
-        """The story-collection catalog and whitelist (shelfscan.anthologies), over the store the app uses."""
-        if self._collections is None:
-            from .anthologies import Collections
-            from .store import open_store
-            home = os.environ.get('SHELFSCAN_HOME')
-            try: store = open_store(os.path.join(home, 'store') if home else None)
-            except Exception: store = None
-            self._collections = Collections(store, self.rules.get('collection_whitelist'))
-        return self._collections
 
     def version(self):
         return {'prices': self.price_version, 'rules': self.rules.get('version')}

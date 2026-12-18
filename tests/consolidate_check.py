@@ -5,15 +5,16 @@ import tempfile
 import unittest
 
 from shelfscan import books, repo
-from shelfscan.store import LocalStore, open_store
+from shelfscan.store import LocalStore
 from tools.consolidate import consolidate
+from tests import emulator
 
 
 class ConsolidateTests(unittest.TestCase):
     def test_match_books_and_keep_each_runs_files(self):
         Path('var').mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir='var') as root:
-            store = open_store() if os.getenv('SHELFSCAN_TEST_AZURITE') == '1' else LocalStore(Path(root) / 'store')
+            store = emulator.store() if os.getenv('SHELFSCAN_TEST_AZURITE') == '1' else LocalStore(Path(root) / 'store')
             store.tables.create()
             spine = {'title': 'The Sealed Shelf', 'shelf': 1, 'x0': 1, 'y0': 0, 'x1': 30, 'y1': 95}
             results = {'photos': [{'file': 'upload1.jpg', 'readings': [spine, dict(spine, title='A Different Shelf', x0=90, x1=120)]}]}

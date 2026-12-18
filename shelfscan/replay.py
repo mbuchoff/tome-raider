@@ -4,13 +4,14 @@ from functools import lru_cache
 import re
 import secrets
 
-from . import flowchart, repo, rules, version
+from . import flowchart, notes, reader, repo, rules, version
 from .reference import open_reference
 from .store import Conflict, NotFound
 from .tables import decode, encode
 
-REPLAY_JSON = ('path', 'untested')
-ABOUT_JSON = ('changes', 'untested')
+REPLAY_JSON = ('path', 'answers', 'untested')
+ABOUT_JSON = ('changes', 'untested', 'inputs', 'generations')
+_CURRENT = object()
 
 
 def candidate_key(branch):
@@ -47,20 +48,23 @@ def _settings(photo, settings, reference):
     return category, minimum
 
 
-def _reach(reading, assessment, chart, binding):
-    available = {node['id']: node for node in chart['nodes'] if node['kind'] == 'pay'}
-    if assessment.get('decision') in ('pull', 'lead'):
-        reached = {'notes'}
-        if 'flat' not in (reading.get('marks') or '').lower():
-            reached.update(('feet', 'dates'))
-        if assessment.get('edition_candidates'):
-            reached.add('edition')
-    else:
-        reached = set()
-    if binding:
-        reached.add('binding')
-    return [id_ for id_, node in available.items()
-            if id_ in reached and node['record'] not in reading and (id_ != 'notes' or not reading.get('notes_tried'))]
+def _reach(readings, category, minimum, reference, chart):
+    available = {node['id'] for node in chart['nodes'] if node['kind'] == 'pay'}
+    wants = []
+    # Some early archived readings have no position. Evaluation only uses it to sort rejected copies.
+    prepared = [dict(reading, pos=reading.get('pos', i)) for i, reading in enumerate(readings, 1)]
+    pulls, leads, _, _ = rules.evaluate(prepared, category, reference, minimum, wants)
+    candidates = pulls + leads
+    copies = [copy['book'] for item in candidates for copy in (item, *item['copies'])]
+    eligible = {'feet': reader.feet_candidates(copies), 'dates': reader.date_candidates(copies),
+                'notes': [item['book'] for item in notes.candidates(candidates)],
+                'edition': [book for book, _ in wants],
+                'binding': rules.binding_candidates(prepared, category, reference, minimum)[:reader.BINDING_MAX]}
+    reached = {step: {id(book) for book in members} for step, members in eligible.items() if step in available}
+    records = {node['id']: node['record'] for node in chart['nodes']}
+    return [[step for step, members in reached.items() if id(book) in members
+             and records[step] not in book.get('attempted', [])
+             and not (step == 'notes' and book.get('notes_tried'))] for book in prepared]
 
 
 def replay_run(store, run, entry, ref, chart):
@@ -70,18 +74,21 @@ def replay_run(store, run, entry, ref, chart):
         readings = photo.get('readings') or []
         category, minimum = _settings(photo, run['settings'], ref)
         originals = flowchart.spine_scans(capture['photos'], {'photos': [photo]})
-        available = {node['id'] for node in chart['nodes']}
-        binding = {id(b) for b in rules.binding_candidates(readings, category, ref, minimum)} if 'binding' in available else set()
-        for scan, reading in zip(originals, readings):
+        reached = _reach(readings, category, minimum, ref, chart)
+        for scan, reading, missing in zip(originals, readings, reached):
             cat = 'signed' if reading.get('from_note') == 'signed' else category(reading['shelf'])
             assessment = rules.assess(reading, cat, ref, minimum(cat))
             outcome = assessment['decision']
             if outcome == 'skip':
                 outcome = 'skipped'
-            trace, _ = flowchart.trace(dict(scan, outcome=outcome), chart, start='rules')
-            missing = _reach(reading, assessment, chart, id(reading) in binding)
+            trace, choices = flowchart.trace(dict(scan, outcome=outcome), chart, start='rules')
+            if trace[-1] != outcome and 'binding' in reading:
+                effective = {key: value for key, value in reading.items() if key != 'binding'}
+                trace, choices = flowchart.trace(dict(scan, outcome=outcome, reading=effective), chart, start='rules')
+            if trace[-1] != outcome:
+                raise ValueError('Replay path does not reach its recorded outcome')
             yield scan, dict(outcome=outcome, value=assessment.get('value'), why=assessment.get('reason') or assessment.get('why'),
-                             path=trace, untested=missing)
+                             path=trace, answers=dict(choices), untested=missing)
 
 
 def build(store, entry, *, verify_own=False):
@@ -91,7 +98,7 @@ def build(store, entry, *, verify_own=False):
     rows = {}
     checked = Counter()
     for run in repo.all_runs(store):
-        if run['status'] in ('queued', 'running'):
+        if run['status'] in ('queued', 'running', 'paused', 'deferred'):
             continue
         own = run['version'] == entry['id']
         if run['capture_id'] not in marked and not (own and verify_own):
@@ -111,13 +118,21 @@ def build(store, entry, *, verify_own=False):
     return rows, checked
 
 
-def publish(store, entry, rows, *, branch=None, by='replay tool'):
+def publication(store, partition):
+    try:
+        return store.tables.read('compare', partition, 'about')
+    except NotFound:
+        return {}, None
+
+
+def publish(store, entry, rows, *, branch=None, by='replay tool', inputs=None, expected=_CURRENT, cutover=None):
     partition = candidate_key(branch) if branch else entry['id']
     chart = flowchart.read(entry['flowchart'])
-    try:
-        previous, etag = store.tables.read('compare', partition, 'about')
-    except NotFound:
-        previous, etag = {}, None
+    previous, etag = publication(store, partition)
+    if expected is not _CURRENT and expected != etag:
+        raise Conflict('The replay changed after this publication was prepared')
+    if not branch and previous.get('inputs') and decode(previous, ABOUT_JSON)['inputs'] != inputs:
+        raise Conflict(f'Published version {partition} has different effective inputs')
     for name in ('flowchart', 'reference'):
         if not branch and previous.get(name, entry[name]) != entry[name]:
             raise Conflict(f'Published version {partition} has a different {name}')
@@ -125,7 +140,7 @@ def publish(store, entry, rows, *, branch=None, by='replay tool'):
     # Azure keys allow UTC offsets and underscores; generation prefixes never include underscores.
     fields = dict(version=entry['id'], candidate=branch, commit=((version.baseline() or {}).get('sha') or '')[:7],
                   made=made, by=by, flowchart=entry['flowchart'], reference=entry['reference'],
-                  fingerprint=entry['fingerprint'], changes=entry['changes'], untested=paid_changes(entry, chart))
+                  fingerprint=entry['fingerprint'], inputs=inputs, cutover=cutover, row_count=len(rows), changes=entry['changes'], untested=paid_changes(entry, chart))
     if branch:
         fields['drawing'] = f'compare/{partition}/{made}/flowchart.json'
         store.put_json(fields['drawing'], chart, if_none_match=True)
@@ -165,11 +180,20 @@ def _rows(store, partition, made):
             for _, key, row in store.tables.rows('compare', partition, prefix=f'{made}_')}
 
 
-def read(store, partition):
+def read(store, partition, *, draw=False):
     while True:
         first = about(store, partition)
         if first is None:
             return {}, {}
         rows = _rows(store, partition, first['made'])
+        if draw and first.get('drawing'):
+            try:
+                drawing = store.get_json(first['drawing'])[0]
+            except NotFound:
+                if about(store, partition) != first:
+                    continue
+                raise
+        else:
+            drawing = None
         if about(store, partition) == first:
-            return first, rows
+            return (dict(first, chart=drawing) if drawing else first), rows

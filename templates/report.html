@@ -1,0 +1,24 @@
+{% extends 'base.html' %}
+{% block title %}Scan report · Tome Raider{% endblock %}
+{% block body %}
+<h1>Scan report</h1>
+<p>Flowchart {{ version_label }} · {{ run.status }}</p>
+{% if run.error %}<p class="error">{{ run.error }}</p>{% endif %}
+{% for photo in capture.photos %}
+{% set result = photo_results.get(photo.file) %}
+<section>
+  <h2>{{ photo.name }}</h2>
+  <a href="{{ photo_url(photo.file) }}">Open original image</a>
+  {% if result and result.annotated %}
+  <a href="{{ file_url(result.annotated) }}"><img class="photo" src="{{ file_url(result.annotated) }}" alt="Annotated shelf image"></a>
+  <ul>
+  {% for item in result.pulls + (result.leads or []) %}
+    <li>{% if item.thumb %}<a href="{{ file_url(item.thumb) }}">{{ item.label }}</a>{% else %}{{ item.label }}{% endif %}
+    {% if item.assessment.value %} · ${{ item.assessment.value }}{% endif %}</li>
+  {% else %}<li>No pulls or leads.</li>{% endfor %}
+  </ul>
+  {% endif %}
+</section>
+{% endfor %}
+<p><a href="results.json">Read the saved results</a></p>
+{% endblock %}

@@ -21,14 +21,15 @@ async function catalogue(versions) {
     view.innerHTML = '<h1>Flowcharts</h1><p>No flowcharts to show.</p>';
     return;
   }
-  const grouped = Map.groupBy ? Map.groupBy(all, v => v.flowchart) : all.reduce((group, v) => {
-    if (!group.has(v.flowchart)) group.set(v.flowchart, []);
-    group.get(v.flowchart).push(v);
-    return group;
-  }, new Map());
+  const grouped = new Map();
+  for (const version of all) {
+    const major = version.label.split('.')[0];
+    if (!grouped.has(major)) grouped.set(major, []);
+    grouped.get(major).push(version);
+  }
   view.innerHTML = `<h1>Flowcharts</h1><div class="split">
-    <section class="panel list" aria-label="Versions">${[...grouped.values()].map(group => `
-      <h2>Flowchart ${escape(group.at(-1).label)}</h2>
+    <section class="panel list" aria-label="Versions">${[...grouped].map(([major, group]) => `
+      <h2>Flowchart ${escape(major)}</h2>
       ${group.map(v => `<div class="row"><a href="${versionURL(v.id)}"${v.id === entry.id ? ' aria-current="true"' : ''}>
         ${escape(v.label)} · ${escape(v.at.slice(0, 10))}</a></div>`).join('')}`).join('')}</section>
     <section class="panel">
@@ -68,9 +69,9 @@ async function marked(versions) {
       <div class="pair">
         <section><h3>As it ran · ${versionLink(book.version, versions)}</h3><p>${decision(book.outcome, book.value)}</p>
         <a href="${runURL(book.run_id, book.spine_scan)}">Open spine scan</a>
-        ${renderFlowchart(chart, {path: paths?.spine_scans?.[book.spine_scan], workedOut: paths?.worked_out, omitted: paths?.omitted})}</section>
-        <section><h3>Now</h3><p>${decision(book.now?.outcome, book.now?.value)}</p>
-        ${book.now?.version ? renderFlowchart(await drawing(book.now.version, versions), {path: book.now.path}) : ''}</section>
+        ${renderFlowchart(chart, {path: paths?.spine_scans?.[book.spine_scan], answers: paths?.answers?.[book.spine_scan], workedOut: paths?.worked_out, omitted: paths?.omitted})}</section>
+        <section><h3>Now</h3><p>${decision(book.now?.outcome || book.now?.gap, book.now?.value)}</p>
+        ${book.now?.version ? renderFlowchart(await drawing(book.now.version, versions), {path: book.now.path, answers: book.now.answers}) : ''}</section>
       </div></section>`;
   }
   view.innerHTML = `<h1>Marked books</h1>
@@ -84,10 +85,18 @@ async function marked(versions) {
       <button type="submit">Apply filters</button>
     </form>
     <div class="${detail ? 'split' : ''}"><section class="panel list" aria-label="Matching books">
-    ${rows.map(book => `<div class="row"><a href="${bookURL(book)}">${escape(book.title || 'Unreadable spine')}</a>
+    ${rows.map(book => `<div class="row" data-book="${escape(book.book)}" data-capture="${escape(book.capture)}"><a href="${bookURL(book)}">${escape(book.title || 'Unreadable spine')}</a>
       <small>As it ran, ${escape(versionText(book.version, versions))} · ${decision(book.outcome, book.value)}</small>
-      <small>Now · ${decision(book.now?.outcome, book.now?.value)}</small></div>`).join('') || '<p>No books match the filters.</p>'}</section>${detail}</div>`;
-  wireFeedback(view);
+      <small>Now · ${decision(book.now?.outcome || book.now?.gap, book.now?.value)}</small></div>`).join('') || '<p>No books match the filters.</p>'}</section>${detail}</div>`;
+  wireFeedback(view, (path, saved) => {
+    if (!selectedBook) return;
+    if (path === '/marks') selectedBook.mark = saved.book ? saved : null;
+    else selectedBook.starred = saved.starred;
+    const row = view.querySelector(`[data-book="${CSS.escape(selectedBook.book)}"][data-capture="${CSS.escape(selectedBook.capture)}"]`);
+    if (row) row.hidden = filter === 'starred' ? !selectedBook.starred : !selectedBook.mark?.note &&
+      selectedBook.mark?.should_pull == null || filter === 'disagree' &&
+      (selectedBook.mark?.should_pull == null || selectedBook.mark.should_pull === pulled(selectedBook.now?.outcome));
+  });
   wireFlowchart(view);
 }
 

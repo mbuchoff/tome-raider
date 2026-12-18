@@ -13,6 +13,7 @@ from urllib.request import urlopen
 from playwright.sync_api import expect
 
 from shelfscan import books, claude, reader, replay, repo, reread, version
+from shelfscan.store import Conflict
 from tools.promote_candidate import promote
 from tests.browser_fixture import read_shelf, refuse_provider, seed_run
 
@@ -115,21 +116,21 @@ def candidate_promotion(page, store, home):
     assert job['state'] == 'done'
     assert ledger_costs(mac) == [.25, .25]
     assert len(repo.list_runs(store, cid)) == 1
-    original = [(row, fields) for _, row, fields in store.tables.rows('compare', partition)]
-
-    for field in ('fingerprint', 'flowchart', 'reference'):
-        reread._set(store, partition, 'about', dict(record, **{field: 'mismatch'}))
-        promote(store)
-        assert len(repo.list_runs(store, cid)) == 1, field
-        store.tables.write_batch('compare', partition, original)
-
-    reread._set(store, partition, key, dict(job, source_runs=['mismatch']))
-    promote(store)
-    assert len(repo.list_runs(store, cid)) == 1
-    store.tables.write_batch('compare', partition, original)
-
-    promote(store)
-    promote(store)
+    entry = version.current()
+    inputs = version.inputs(store, entry, verify_bytes=True)
+    sibling = 'sibling-' + secrets.token_hex(4)
+    replay.publish(store, entry, {}, branch=sibling, inputs=inputs)
+    try:
+        promote(store, branch)
+    except Conflict:
+        pass
+    else:
+        raise AssertionError('Candidate promotion requires a corresponding release replay')
+    assert reread.rows(store, partition)[key] == job
+    replay.publish(store, entry, {}, inputs=inputs)
+    promote(store, branch)
+    promote(store, branch)
+    assert replay.about(store, replay.candidate_key(sibling))
     rid = job['new_run']
     promoted = repo.load_run(store, cid, rid)
     assert promoted['read_on_mac'] and promoted['version'] == version.current()['id']

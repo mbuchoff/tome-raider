@@ -1,7 +1,6 @@
 """Check that rule changes are versioned and published drawings stay frozen."""
 import argparse
 import ast
-import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -10,19 +9,8 @@ import sys
 from shelfscan import flowchart, version
 
 ROOT = Path(version.HERE)
-LOGIC_FILES = sorted([
-    'data/rules.json', 'data/given-names.txt', 'data/frequent-authors.tsv', 'data/watchlist.txt',
-    'shelfscan/anthologies.py', 'shelfscan/catalogs.py', 'shelfscan/claude.py', 'shelfscan/edition_check.py',
-    'shelfscan/images.py', 'shelfscan/notes.py', 'shelfscan/pipeline.py', 'shelfscan/reader.py',
-    'shelfscan/refdata.py', 'shelfscan/rules.py', 'shelfscan/scan_note.py', 'shelfscan/xlsx_read.py',
-])
-
-
-def fingerprint():
-    digest = hashlib.sha256()
-    for name in LOGIC_FILES:
-        digest.update(name.encode() + b'\0' + (ROOT / name).read_bytes() + b'\0')
-    return 'sha256:' + digest.hexdigest()
+LOGIC_FILES = version.LOGIC_FILES
+fingerprint = version.fingerprint
 
 
 def git_file(ref, path):

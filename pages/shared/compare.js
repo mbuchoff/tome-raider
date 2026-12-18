@@ -6,13 +6,15 @@ const choices = (sides, selected) => sides.map(side =>
 
 export async function renderCompare(view, versions, drawing) {
   const query = new URLSearchParams(location.search);
-  const {sides} = await json('/compare.json');
-  const known = new Map(sides.map(side => [side.id, side]));
+  let {sides} = await json('/compare.json');
+  let known = new Map(sides.map(side => [side.id, side]));
   const defaultAfter = sides.find(side => side.kind === 'replay')?.id || 'asran';
   const before = known.has(query.get('before')) ? query.get('before') : 'asran';
   const after = known.has(query.get('after')) ? query.get('after') : defaultAfter;
   const comparison = await json('/compare.json?' + new URLSearchParams({before, after}));
-  const {score, marked, moved, counts, reach, apart} = comparison;
+  const {score, marked, moved, counts, reach, apart, drawings} = comparison;
+  sides = comparison.sides;
+  known = new Map(sides.map(side => [side.id, side]));
   const base = {before, after};
   const anySelected = query.get('book') || query.get('spine');
   const selected = marked.find(row => row.book === query.get('book') && row.capture === query.get('capture')) ||
@@ -36,10 +38,12 @@ export async function renderCompare(view, versions, drawing) {
     return `<a href="/compare?${escape(new URLSearchParams({...base, ...id}).toString())}">${escape(title(row))}</a>`;
   }
 
-  async function half(name, side, row) {
-    if (!row) return `<section><h3>${name}</h3><p>Awaiting replay</p></section>`;
+  const gapNames = {awaiting: 'Awaiting replay', missing: 'Not found', ambiguous: 'Ambiguous'};
+  const sideDecision = (row, gap) => decision(gapNames[gap] || row?.outcome, row?.value);
+  async function half(name, side, row, gap) {
+    if (!row || gap) return `<section><h3>${name}</h3><p>${sideDecision(row, gap)}</p></section>`;
     const selectedSide = known.get(side);
-    const chart = row.drawing ? await json('/compare/drawing.json?' + new URLSearchParams({side}))
+    const chart = row.drawing ? drawings[side]
       : row.flowchart ? await json('/flowcharts/' + encodeURIComponent(row.flowchart) + '.json')
         : await drawing(row.version, versions);
     return `<section>
@@ -47,12 +51,12 @@ export async function renderCompare(view, versions, drawing) {
       <p>${decision(row.outcome, row.value)}</p>
       ${row.why ? `<p>${escape(row.why)}</p>` : ''}
       ${row.run_id && row.spine_scan ? `<a href="${runURL(row.run_id, row.spine_scan)}">Open spine scan</a>` : ''}
-      ${renderFlowchart(chart, {path: row.path, omitted: row.omitted, workedOut: row.worked_out})}
+      ${renderFlowchart(chart, {path: row.path, answers: row.answers, omitted: row.omitted, workedOut: row.worked_out})}
     </section>`;
   }
   const extra = selected ? `<section class="panel">
     <h2>${escape(title(selected))}</h2>${selected.read_again ? '<p>Read again on a different run</p>' : ''}
-    <div class="pair">${await half('Before', before, selected.before)}${await half('After', after, selected.after)}</div>
+    <div class="pair">${await half('Before', before, selected.before, selected.before_gap)}${await half('After', after, selected.after, selected.after_gap)}</div>
   </section>` : anySelected ? '<p>This spine scan is unavailable for the selected sides.</p>' : '';
   const breakdown = [['fixed', 'Fixed'], ['broken', 'Broken'], ['still_wrong', 'Still wrong'], ['still_right', 'Still right'],
     ['unscored', 'Unscored']];
@@ -67,10 +71,11 @@ export async function renderCompare(view, versions, drawing) {
       ${side.untested.length ? ` · Not tested: ${side.untested.map(escape).join(', ')}` : ''}</p>`).join('')}
     ${rerun ? `<section class="panel" aria-label="Paid rerun">
       <h2>Reread marked captures</h2><p id="rerun-progress" aria-live="polite">Reread so far: ${rerun.done} of ${rerun.to_read} captures · ${escape(rerun.state)}</p>
-      <p id="rerun-estimate">Estimated remaining cost $${Number(rerun.estimate).toFixed(2)} · $${Number(Math.max(0, rerun.limit - rerun.spent_today)).toFixed(2)} left today</p>
-      <p id="rerun-failures"${rerun.failed ? '' : ' hidden'}>${rerun.failed} failed</p>
-      ${rerun.credited?.length ? `<p>Finished runs credited: ${rerun.credited.map(row => `<a href="${runURL(row.run_id)}">${escape(row.finished)}</a>`).join(', ')}</p>` : ''}
-      <button type="button" id="reread"${['running', 'done', 'paused: version'].includes(rerun.state) ? ' disabled' : ''}>${rerun.state === 'not started' ? 'Start paid rerun' : 'Resume paid rerun'}</button>
+      <p id="rerun-reads" hidden></p>
+      <p id="rerun-estimate" hidden></p>
+      <p id="rerun-failures" hidden></p>
+      <p id="rerun-credits" hidden></p>
+      <button type="button" id="reread" hidden>Start paid rerun</button>
       <span id="rerun-status" role="status"></span>
     </section>` : ''}
     <h2>Marked books</h2>
@@ -78,7 +83,7 @@ export async function renderCompare(view, versions, drawing) {
     <ul class="stats">${breakdown.map(([key, label]) => `<li>${label} <strong>${score[key]}</strong></li>`).join('')}</ul>
     ${extra}
     <section class="panel list" aria-label="Marked books">${marked.map(row => `<div class="row">${bookLink(row)}
-      <small>${decision(row.before?.outcome, row.before?.value)} → ${decision(row.after?.outcome, row.after?.value)}</small>
+      <small>${sideDecision(row.before, row.before_gap)} → ${sideDecision(row.after, row.after_gap)}</small>
       ${row.read_again ? '<small>Read again</small>' : ''}</div>`).join('') || '<p>No marked books.</p>'}</section>
     <h2>Unmarked books that moved</h2><section class="panel list">${moved.map(row => `<div class="row">${bookLink(row)}
       <small>${decision(row.before.outcome, row.before.value)} → ${decision(row.after.outcome, row.after.value)}</small></div>`).join('') ||
@@ -99,17 +104,36 @@ export async function renderCompare(view, versions, drawing) {
   const rereadButton = view.querySelector('#reread');
   const statusMessage = view.querySelector('#rerun-status');
   let timer;
+  let progress;
   function update(job) {
     view.querySelector('#rerun-progress').textContent = `Reread so far: ${job.done} of ${job.to_read} captures · ${job.state}`;
-    view.querySelector('#rerun-estimate').textContent =
-      `Estimated remaining cost $${Number(job.estimate).toFixed(2)} · $${Math.max(0, job.limit - job.spent_today).toFixed(2)} left today`;
+    const settings = view.querySelector('#rerun-reads');
+    settings.hidden = job.reads === job.to_read;
+    settings.textContent = `${job.reads_done} of ${job.reads} settings reads complete`;
+    const estimate = view.querySelector('#rerun-estimate');
+    estimate.hidden = !job.deployable;
+    estimate.textContent = `Estimated remaining cost $${Number(job.estimate).toFixed(2)} · $${Math.max(0, job.limit - job.spent_today).toFixed(2)} left today`;
+    const credits = view.querySelector('#rerun-credits');
+    credits.hidden = !job.credited.length;
+    credits.innerHTML = 'Finished runs credited: ' + job.credited.map(row =>
+      `<a href="${runURL(row.run_id)}">${escape(row.finished)}</a>`).join(', ');
     const failures = view.querySelector('#rerun-failures');
     failures.textContent = `${job.failed} failed`;
     failures.hidden = !job.failed;
     rereadButton.textContent = job.state === 'not started' ? 'Start paid rerun' : 'Resume paid rerun';
+    rereadButton.hidden = !job.deployable;
     rereadButton.disabled = ['running', 'done', 'paused: version', 'paused: ledger'].includes(job.state);
     clearTimeout(timer);
     if (job.state === 'running') timer = setTimeout(refresh, 1800);
+    const next = `${job.state}/${job.done}/${job.to_read}`;
+    if (progress && progress !== next) {
+      json('/compare.json').then(({sides}) => {
+        for (const select of view.querySelectorAll('form select')) {
+          select.innerHTML = choices(sides, select.value);
+        }
+      }).catch(error => { statusMessage.textContent = error.message; });
+    }
+    progress = next;
   }
   async function refresh() {
     try {
@@ -129,7 +153,7 @@ export async function renderCompare(view, versions, drawing) {
       rereadButton.disabled = false;
     }
   });
-  if (rerun?.state === 'running') timer = setTimeout(refresh, 1800);
+  if (rerun) update(rerun);
   wireFlowchart(view);
   wireFeedback(view);
 }

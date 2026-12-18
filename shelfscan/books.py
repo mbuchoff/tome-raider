@@ -1,10 +1,12 @@
 """Capture Books are created by feedback; each points to its last marked or starred spine scan."""
 from collections import defaultdict
+import difflib
 from functools import lru_cache
+import re
 from threading import RLock
 import secrets
 
-from . import flowchart, marks, repo
+from . import flowchart, repo
 from .store import NotFound
 
 _locks = [RLock() for _ in range(64)]
@@ -24,6 +26,28 @@ def scans(store, run):
     if run['status'] in ('queued', 'running'):
         return ()
     return _finished_scans(store, run['capture_id'], run['id'], run.get('finished'))
+
+
+def _norm(s):
+    s = (s or '').lower().replace('’', "'")
+    if 'unreadable' in s: return ''
+    s = re.sub(r'\(.*?\)|\?|\.\.\.|…', ' ', s)
+    return re.sub(r'\s+', ' ', re.sub(r"[^a-z0-9' ]", ' ', s)).strip()
+
+
+def _similar(a, b):
+    """Titles that could be one book read twice; an unread title matches anything."""
+    a, b = _norm(a), _norm(b)
+    return not a or not b or a in b or b in a or difflib.SequenceMatcher(None, a, b).ratio() >= 0.6
+
+
+def _overlap(a, b):
+    """Shares of the narrower and of the shorter box the two have in common; a box without heights counts as overlapping."""
+    ox = min(a['x1'], b['x1']) - max(a['x0'], b['x0'])
+    fx = ox / max(1, min(a['x1'] - a['x0'], b['x1'] - b['x0'])) if ox > 0 else 0
+    if None in (a.get('y0'), a.get('y1'), b.get('y0'), b.get('y1')): return fx, 1.0
+    oy = min(a['y1'], b['y1']) - max(a['y0'], b['y0'])
+    return fx, (oy / max(1, min(a['y1'] - a['y0'], b['y1'] - b['y0'])) if oy > 0 else 0)
 
 
 def match(sources, targets):
@@ -51,9 +75,9 @@ def match(sources, targets):
             b = target['reading']
             if target['id'] in taken or source['photo'] != target['photo']:
                 continue
-            if abs(a['shelf'] - b['shelf']) > 1 or not marks._similar(a.get('title'), b.get('title')):
+            if abs(a['shelf'] - b['shelf']) > 1 or not _similar(a.get('title'), b.get('title')):
                 continue
-            fx, fy = marks._overlap(a, b)
+            fx, fy = _overlap(a, b)
             if fx >= .5 and fy >= 1 / 3:
                 choices.append((fx + fy + (.5 if a['shelf'] == b['shelf'] else 0), target['id']))
         choices.sort(reverse=True)
@@ -138,20 +162,31 @@ def _update(store, run, spine_id, mark_fields, starred):
         star = {'at': now} if starred else None
     if mark or star:
         book = book or secrets.token_hex(6)
-        store.tables.put('books', cid, book, dict(run_id=rid, spine_scan=spine_id))
     if book:
         key = f'{cid}_{book}'
-        if mark_fields is not None:
-            if mark:
-                store.tables.put('marks', 'mark', key, mark)
-            else:
-                store.tables.delete('marks', 'mark', key)
-        if starred is not None:
-            if star:
-                store.tables.put('stars', 'book', key, star)
-            else:
-                store.tables.delete('stars', 'book', key)
-        if not (mark or star):
+        anchor = None
+        if mark or star:
+            anchor = dict(run_id=rid, spine_scan=spine_id)
+            if not record:
+                store.tables.put('books', cid, book, anchor)
+        try:
+            if mark_fields is not None:
+                if mark:
+                    store.tables.put('marks', 'mark', key, mark)
+                else:
+                    store.tables.delete('marks', 'mark', key)
+            if starred is not None:
+                if star:
+                    store.tables.put('stars', 'book', key, star)
+                else:
+                    store.tables.delete('stars', 'book', key)
+        except Exception:
+            if not record:
+                store.tables.delete('books', cid, book)
+            raise
+        if anchor and record:
+            store.tables.put('books', cid, book, anchor)
+        if not anchor:
             store.tables.delete('books', cid, book)
     return dict(book=book if mark or star else None, should_pull=mark.get('should_pull'), note=mark.get('note', ''),
                 at=mark.get('at'), starred=bool(star))

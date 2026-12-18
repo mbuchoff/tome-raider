@@ -51,8 +51,11 @@ def _answer(node, scan, trace):
         return 'yes' if record in scan['reading'] and 'binding' not in trace else 'no'
     if record == 'candidate':
         return 'yes' if scan['outcome'] in ('pull', 'lead') or any(
-            scan['reading'].get(field) for field in ('foot', 'edition_check', 'printed', 'notes', 'first_photos')) else 'no'
+            scan['reading'].get(field) or field in scan['reading'].get('attempted', [])
+            for field in ('foot', 'edition_check', 'printed', 'notes', 'first_photos')) else 'no'
     reading = scan['reading']
+    if 'attempted' in reading and record in ('second', 'closeup', 'foot', 'printed', 'notes'):
+        return 'yes' if record in reading['attempted'] else 'no'
     if record in ('second', 'closeup'):
         token = 'second read' if record == 'second' else 'close-up'
         return 'yes' if token in (reading.get('source') or '').lower() else 'no'
@@ -99,12 +102,14 @@ def without_nodes(chart, omitted):
 
 def freeze(photos, results, chart_id, *, worked_out=False, omitted=(), collections=None):
     chart = without_nodes(read(chart_id), omitted)
-    paths = {}
+    paths, answers = {}, {}
     counts = defaultdict(Counter)
     outcomes = Counter()
     for scan in spine_scans(photos, results):
         path, choices = trace(scan, chart)
         paths[scan['id']] = path
+        if not worked_out:
+            answers[scan['id']] = dict(choices)
         for node, answer in choices:
             counts[node][answer] += 1
         outcomes[scan['outcome']] += 1
@@ -113,7 +118,7 @@ def freeze(photos, results, chart_id, *, worked_out=False, omitted=(), collectio
     counts['dedupe']['kept'] = len(paths)
     reasons = _skipped_reasons(photos, photo_results, chart, collections)
     return dict(counts={**counts, 'outcomes': outcomes}, spine_scans=paths, worked_out=worked_out,
-                skipped_reasons=reasons, **({'omitted': list(omitted)} if omitted else {}))
+                skipped_reasons=reasons, **({'answers': answers} if answers else {}), **({'omitted': list(omitted)} if omitted else {}))
 
 
 def _skipped_reasons(photos, photo_results, chart, collections):

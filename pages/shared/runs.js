@@ -20,7 +20,7 @@ async function list(versions) {
       ...allVersions.map(v => [v.id, v.label])])}</select></label>
     <label>SME marks<select name="marks">${options([['', 'All'], ['marked', 'Marked'], ['unmarked', 'Unmarked'], ['disagrees', 'App disagrees']])}</select></label>
     <label>Shelf type<select name="category">${options([['', 'All'], ...Object.entries(labels)])}</select></label>
-    <label>Status<select name="status">${options([['', 'All'], ...['queued', 'running', 'done', 'stopped', 'failed'].map(s => [s, s])])}</select></label>
+    <label>Status<select name="status">${options([['', 'All'], ...['queued', 'running', 'paused', 'deferred', 'done', 'stopped', 'failed'].map(s => [s, s])])}</select></label>
     <label>From<input name="from" type="date"></label><label>Through<input name="to" type="date"></label>
     <label>Stars<select name="stars">${options([['', 'All'], ['run', 'Starred runs'], ['book', 'Runs with starred books']])}</select></label>
   </form><p id="flow-link"></p><section id="runs" class="panel list" aria-label="Matching runs"></section>`;
@@ -111,7 +111,7 @@ async function detail(versions) {
         ${photo?.image ? `<a href="${escape(photo.image)}">Open image page</a>` : ''}
         ${photoMarkup(photo, scan, list)}
         <div class="list scrollable">${list.map(row => `<div class="row"><a href="${runURL(rid, row.id)}"${row.id === scan?.id ? ' aria-current="true"' : ''}>
-          ${escape(row.title || 'Unreadable spine')}</a><small>${decision(row.outcome, row.value)}${row.starred ? ' · Starred' : ''}</small></div>`).join('') || '<p>No spines read on this photo.</p>'}</div>
+          ${escape(row.title || 'Unreadable spine')}</a><small>${decision(row.outcome, row.value)}<span data-starred="${escape(row.id)}">${row.starred ? ' · Starred' : ''}</span></small></div>`).join('') || '<p>No spines read on this photo.</p>'}</div>
       </section>
       <section class="panel">
         ${scan ? `<h2>${escape(scan.title || 'Unreadable spine')}</h2>
@@ -121,20 +121,27 @@ async function detail(versions) {
           ${crop}
           ${markEditor(rid, scan.id, mark, scan.starred)}` : ''}
         <h2>As it ran · ${versionLink(run.version, versions)}</h2>
-        ${renderFlowchart(chart, {path: paths?.spine_scans?.[scan?.id], counts: scan ? {} : paths?.counts, workedOut: paths?.worked_out, omitted: paths?.omitted})}
+        ${renderFlowchart(chart, {path: paths?.spine_scans?.[scan?.id], counts: scan ? {} : paths?.counts, answers: paths?.answers?.[scan?.id], workedOut: paths?.worked_out, omitted: paths?.omitted})}
       </section>
     </div>`;
-  wireFeedback(view);
+  wireFeedback(view, (path, saved) => {
+    if (path === '/books/stars' && scan) {
+      const label = view.querySelector(`[data-starred="${CSS.escape(scan.id)}"]`);
+      if (label) label.textContent = saved.starred ? ' · Starred' : '';
+    }
+  });
   wireFlowchart(view);
   const star = view.querySelector('#run-star');
   star.addEventListener('click', async () => {
     const starred = star.getAttribute('aria-pressed') !== 'true';
     try {
+      star.disabled = true;
       await json('/runs/stars', {run_id: rid, starred});
       star.setAttribute('aria-pressed', String(starred));
       star.textContent = starred ? 'Unstar run' : 'Star run';
       view.querySelector('#star-status').textContent = 'Saved';
     } catch (error) { view.querySelector('#star-status').textContent = error.message; }
+    finally { star.disabled = false; }
   });
 }
 

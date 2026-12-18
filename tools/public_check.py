@@ -1,5 +1,6 @@
 """Reject private shop data, secret files and private generated assets in public Git history."""
 import argparse
+import json
 from pathlib import PurePosixPath
 import re
 import subprocess
@@ -10,10 +11,46 @@ SECRET = re.compile(
 )
 
 
+PRIVATE_PAYLOADS = (
+    {'file', 'readings', 'pulls'}, {'run_id', 'book', 'verdict'}, {'run_id', 'spine_scan', 'should_pull'},
+    {'photos', 'price_version', 'cost'}, {'photos', 'photos_read', 'version', 'capture_id'},
+)
+IMAGES = {'.png', '.jpg', '.jpeg', '.heic', '.webp', '.gif', '.avif', '.tif', '.tiff', '.bmp'}
+REPORT_TEMPLATES = {'templates/image.html', 'templates/report.html'}
+ARTIFACTS = {'capture.json', 'marks.json', 'stars.json', 'results.json', 'run.json', 'paths.json', 'report.html'}
+
+
+def private_payload(value):
+    if isinstance(value, dict):
+        return any(keys <= value.keys() for keys in PRIVATE_PAYLOADS) or any(map(private_payload, value.values()))
+    if isinstance(value, list):
+        return any(map(private_payload, value))
+    return False
+
+
+def private_blob(filename, data):
+    if SECRET.search(data):
+        return True
+    suffix = PurePosixPath(filename).suffix.lower()
+    if data.startswith((b'\xff\xd8\xff', b'\x89PNG\r\n\x1a\n', b'GIF87a', b'GIF89a')) or data[8:12] == b'WEBP':
+        return True
+    if suffix == '.json':
+        try:
+            return private_payload(json.loads(data))
+        except (UnicodeDecodeError, ValueError):
+            return False
+    if suffix in ('.js', '.html'):
+        keys = set(re.findall(rb'["\']([a-z_]+)["\']\s*:', data))
+        return any({key.encode() for key in group} <= keys for group in PRIVATE_PAYLOADS) or (
+            b'class="card pull"' in data and b'class="photo"' in data
+            and (filename not in REPORT_TEMPLATES or b'{% block body %}' not in data))
+    return False
+
+
 def private_name(name):
     path = PurePosixPath(name.lower())
     return (path.name in RESTRICTED or path.name.endswith('-real.js') or
-            path.suffix in ('.xlsx', '.csv', '.pem', '.key', '.pfx') or
+            path.suffix in ('.xlsx', '.csv', '.pem', '.key', '.pfx', '.zip', *IMAGES) or (path.name in ARTIFACTS and str(path) not in REPORT_TEMPLATES) or
             any(component in ('store-copy', '.factory', 'sales-photos', 'var', '.env-secrets') for component in path.parts))
 
 
@@ -22,7 +59,7 @@ def _git(*args):
 
 
 def check(base, head):
-    commits = _git('rev-list', f'{base}..{head}' if base else '-1', *([] if base else [head])).decode().splitlines()
+    commits = _git('rev-list', f'{base}..{head}' if base else head).decode().splitlines()
     issues, inspected = set(), set()
     for commit in commits:
         for entry in _git('ls-tree', '-r', '-z', commit).split(b'\0'):
@@ -36,7 +73,7 @@ def check(base, head):
             filename = name.decode(errors='replace')
             if private_name(filename):
                 issues.add(filename)
-            elif SECRET.search(_git('cat-file', 'blob', blob.decode())):
+            elif private_blob(filename, _git('cat-file', 'blob', blob.decode())):
                 issues.add(filename)
     return sorted(issues)
 

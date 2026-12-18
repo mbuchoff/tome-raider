@@ -6,7 +6,8 @@ import time
 import unittest
 from unittest.mock import patch
 
-from shelfscan import books, flowchart, pipeline, repo, reread, version
+from shelfscan import books, flowchart, pipeline, refsets, repo, reread, version
+from shelfscan.refdata import DATA
 from shelfscan.store import LocalStore
 
 
@@ -17,6 +18,10 @@ class RereadTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir=base) as directory:
             home = Path(directory)
             store = LocalStore(home / 'store')
+            store.put_bytes('reference/test-sales.csv', b'Title,Sold Price\nSynthetic title,30\n')
+            store.put_json('reference/test-catalogue.json', {'works': []})
+            refsets.write(store, version.current()['reference'],
+                          [('test-sales.csv', 'sales'), ('test-catalogue.json', 'catalogue')], home / 'cache', data_dir=DATA)
             ledger = home / 'spend.jsonl'
             readings = [{'title': 'A sample book', 'author': 'K. Example', 'shelf': 1,
                          'x0': 10, 'y0': 5, 'x1': 30, 'y1': 150}]
