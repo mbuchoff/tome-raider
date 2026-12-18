@@ -2,6 +2,7 @@
   "id": "author-and-edition-lookup-route",
   "revision": 2,
   "start": "shelves",
+  "evidence": "The author lookup and first-edition card annotation arrived at different points in v4. Individual Runs show which steps their build included.",
   "nodes": [
     {"id": "shelves", "kind": "pay", "title": "Find the shelves", "next": "usable_shelf?", "who": "Sonnet"},
     {"id": "usable_shelf?", "kind": "question", "q": "Is the shelf band tall enough for spine crops?", "next": {"yes": "read", "no": "skipped"}, "detail": "Use valid bands at least six percent of image height. A dropped band produces no spine scans."},

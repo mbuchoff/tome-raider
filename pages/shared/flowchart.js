@@ -121,6 +121,7 @@ function routeDrawing(chart, counts, changes, visits, workedOut) {
   return `${workedOut && sequence ? '<p class="muted">Worked out from saved results.</p>' : ''}
     ${sequence ? `<details class="chart-path"><summary>Path taken</summary><ol>${sequence}</ol></details>` : ''}
     <div class="chart-scroll" tabindex="0" role="region" aria-label="Flowchart"><div class="chart">
+      ${chart.evidence ? `<p class="muted">${escape(chart.evidence)}</p>` : ''}
       ${main.map(node => tile(node) + (node.id === 'rules'
         ? `<details class="chart-rules"${rules.some(rule => changed.has(rule.id)) ? ' open' : ''}><summary>Rule checks</summary>${rules.map(tile).join('')}</details>`
         : '')).join('')}
