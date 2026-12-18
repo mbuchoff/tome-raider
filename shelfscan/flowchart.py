@@ -1,5 +1,6 @@
 """Stable spine scan identifiers and the decision paths saved with a run."""
 from collections import Counter, defaultdict, deque
+from functools import lru_cache
 import json
 from pathlib import Path
 import re
@@ -10,10 +11,122 @@ BOX = ('x0', 'y0', 'x1', 'y1')
 EDITION_COMPARISONS = ('edition_check', 'first_photos')
 
 
+@lru_cache(maxsize=32)
 def read(chart_id):
     if not re.fullmatch(r'[a-z0-9][a-z0-9-]*', chart_id):
         raise FileNotFoundError(chart_id)
     return json.loads((DATA / f'{chart_id}.json').read_text())
+
+
+@lru_cache(maxsize=1)
+def revisions():
+    return json.loads((DATA.parent / 'flowchart-revisions.json').read_text())
+
+
+def presentation(entry, commit=None):
+    revision = revisions().get(entry['id'])
+    if revision is None:
+        return entry
+    chart = revision.get('baseline_flowcharts', {}).get(commit, revision['flowchart'])
+    return dict(entry, flowchart=chart)
+
+
+def display_route(scan, photo, chart, omitted=()):
+    """Only use unconditional visits, recorded answers and the saved outcome."""
+    reading = scan['reading']
+    not_visited = set()
+    source = (reading.get('source') or '').lower()
+    known = {step: None for step in ('shelves', 'read', 'dedupe', 'dedupe_after')}
+    if source:
+        known['usable_shelf?'] = 'yes'
+        if 'second read' in source:
+            known.update({'second?': 'yes', 'second': None, 'second_add?': 'yes'})
+        if 'close-up' in source:
+            known.update({'closeup?': 'yes', 'closeup': 'accepted'})
+    shelves = {s['shelf']: s for s in photo.get('shelves', [])}
+    shelf = shelves.get(reading.get('shelf'), {})
+    if 'second_read' in photo and ('category' in shelf or not photo['second_read']):
+        known['second?'] = 'yes' if photo['second_read'] and shelf['category'] in ('rare', 'extreme', 'signed') else 'no'
+        if known['second?'] == 'yes':
+            known['second'] = None
+        else:
+            not_visited.add('second')
+    if 'note' in photo:
+        known['note?'] = 'yes' if (photo['note'] or '').strip() else 'no'
+        if known['note?'] == 'no':
+            not_visited.add('note')
+    if reading.get('from_note'):
+        known.update({'note?': 'yes', 'note': reading['from_note']})
+    hint = reading.get('publisher_hint') or {}
+    origin = hint.get('from') or ''
+    if origin == "the scan's note":
+        known.update({'note?': 'yes', 'note': 'publisher'})
+    elif origin == 'the shelf setting' or origin.startswith("the shelf's sign"):
+        known['publisher'] = 'shelf setting' if origin == 'the shelf setting' else 'shelf sign'
+    lookup = reading.get('lookup')
+    if lookup:
+        known['catalog?'] = 'yes'
+        if lookup.get('source') == 'another copy on this photo':
+            known['catalog_copy?'] = 'yes'
+            not_visited.update(('catalog_sales?', 'catalog', 'catalog_ia'))
+        elif lookup.get('source') in ('Open Library', 'Internet Archive') or lookup.get('tried'):
+            known.update({'catalog_copy?': 'no', 'catalog_sales?': 'no'})
+            if lookup.get('source') == 'Open Library':
+                known['catalog'] = 'yes'
+                not_visited.add('catalog_ia')
+            elif lookup.get('source') == 'Internet Archive':
+                known['catalog_ia'] = 'yes'
+            else:
+                known.update({'catalog': 'no', 'catalog_ia': 'no'})
+    if 'foot' in reading:
+        known.update({'candidate?': 'yes', 'feet?': 'yes', 'feet': 'answer', 'feet_rerun?': 'yes'})
+    if 'binding' in reading:
+        answer = (reading['binding'] or {}).get('binding') or 'no answer'
+        known.update({'binding?': 'yes', 'binding': answer})
+        if answer == 'hardcover':
+            known['binding_rerun?'] = 'yes'
+    comparison = reading.get('edition_check')
+    if comparison is not None:
+        known.update({'edition?': 'yes', 'edition_rerun?': 'yes'})
+        if comparison.get('compared'):
+            known['edition_photos?'] = 'yes'
+            known['edition'] = 'matched' if comparison.get('matched') else 'no match'
+        else:
+            known['edition_photos?'] = 'no'
+    if 'printed' in reading:
+        known.update({'dates?': 'yes', 'dates': 'date range' if reading['printed'] else 'no date'})
+        if reading['printed']:
+            known['dates_rerun?'] = 'yes'
+    if reading.get('notes') or scan.get('assessment_notes'):
+        known.update({'notes?': 'yes', 'notes': 'answer'})
+    elif reading.get('notes_tried'):
+        known['notes?'] = 'yes'
+    if 'first_photos' in reading:
+        known['firsts?'] = 'yes'
+        known['firsts'] = 'comparison saved' if reading['first_photos'].get('compared') else 'no photos'
+    known.update({'final': scan['outcome']})
+    # A kept comparable can establish that the final title lookup used the wider pool.
+    if scan.get('basis') == 'sales of this title' and any(
+            sale.get('file') == 'specialty_genres.csv' for sale in scan.get('comps', ())):
+        known.update({'g_main_match?': 'no', 'g_title_retry': None})
+    def answer(step):
+        if step in omitted:
+            return 'not applicable'
+        return known.get(step, 'not visited' if step in not_visited else 'unknown')
+
+    return [[node['id'], answer(node['id'])]
+            for node in chart['nodes']] + [[scan['outcome'], None]]
+
+
+def present(run, scan, photo, paths):
+    from . import version
+
+    entry = version.entry(run['version'])
+    chart = read(presentation(entry, run.get('commit'))['flowchart'])
+    visits = paths.get('visits', {}).get(scan['id'])
+    if visits is None:
+        visits = display_route(scan, photo, chart, paths.get('omitted') or ())
+    return chart, visits
 
 
 def _identity(book):
@@ -38,7 +151,8 @@ def spine_scans(photos, results):
             scans.append(dict(id=f'{number}-{i}', photo=number, title=reading.get('title'), author=reading.get('author'),
                               lookup=lookup, shelf=reading.get('shelf'), box=[reading.get(k) for k in BOX],
                               outcome=outcome, reason=assessment.get('reason'), value=assessment.get('value'),
-                              thumb=thumb, group=group, reading=reading))
+                              thumb=thumb, group=group, reading=reading, basis=assessment.get('basis'),
+                              comps=assessment.get('comps') or (), assessment_notes=bool(assessment.get('notes'))))
     return scans
 
 
@@ -122,23 +236,30 @@ def without_nodes(chart, omitted):
 
 def freeze(photos, results, chart_id, *, worked_out=False, omitted=(), collections=None):
     chart = without_nodes(read(chart_id), omitted)
-    paths, answers = {}, {}
+    paths, answers, visits = {}, {}, {}
     counts = defaultdict(Counter)
     outcomes = Counter()
+    photo_results = (results or {}).get('photos', [])
+    numbers = {photo['file']: i for i, photo in enumerate(photos, 1)}
+    recorded = {f"{numbers[photo['file']]}-{i}": route
+                for photo in photo_results for i, route in enumerate(photo.get('decision_visits', []), 1)}
     for scan in spine_scans(photos, results):
         path, choices = trace(scan, chart)
         paths[scan['id']] = path
+        if scan['id'] in recorded:
+            outcome = scan['outcome']
+            visits[scan['id']] = recorded[scan['id']] + [['final', outcome], [outcome, None]]
         if not worked_out:
             answers[scan['id']] = record_answers(choices)
         for node, answer in choices:
             counts[node][answer] += 1
         outcomes[scan['outcome']] += 1
-    photo_results = (results or {}).get('photos', [])
     counts['shelves']['total'] = sum(len(photo.get('shelves') or []) for photo in photo_results)
     counts['dedupe']['kept'] = len(paths)
     reasons = _skipped_reasons(photos, photo_results, chart, collections)
     return dict(counts={**counts, 'outcomes': outcomes}, spine_scans=paths, worked_out=worked_out,
-                skipped_reasons=reasons, **({'answers': answers} if answers else {}), **({'omitted': list(omitted)} if omitted else {}))
+                skipped_reasons=reasons, **({'answers': answers} if answers else {}),
+                **({'omitted': list(omitted)} if omitted else {}), **({'visits': visits} if visits else {}))
 
 
 def _skipped_reasons(photos, photo_results, chart, collections):

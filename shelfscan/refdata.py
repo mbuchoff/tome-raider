@@ -7,6 +7,7 @@ Press and Franklin Library) lose the conditions rules.json leaves out (sold_cond
 signed sales whose listing title doesn't say so. Lookups go through a word index: each one reads only the sales holding its
 rarest word, never every sale."""
 import collections, csv, datetime, difflib, hashlib, io, json, os, re, statistics, unicodedata
+from . import decision_log
 from .xlsx_read import read as read_xlsx
 
 DATA = os.environ.get('SHELFSCAN_DATA') or os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'data')
@@ -372,9 +373,11 @@ class Reference:
         alone in a listing (see stands_alone)."""
         if kind: return self._comps(author, title, old, about, main_only=False, kind=kind, imprint=imprint, alone=alone)
         if not self.title_supplementary:
+            decision_log.match('g_match', None)
             main = self._comps(author, title, old, about, main_only=True, imprint=imprint, alone=alone)
-            if main[0]:
+            if decision_log.match('g_main_match?', main[0], 'yes' if main[0] else 'no'):
                 return main
+        decision_log.match('g_match' if self.title_supplementary else 'g_title_retry', None)
         return self._comps(author, title, old, about, main_only=False, imprint=imprint, alone=alone)
 
     def _pool(self, rows, main_only, kind=''):
@@ -398,12 +401,15 @@ class Reference:
             for t in dict.fromkeys([title, main]):
                 trx = title_rx(t, short_ok=True)
                 hits = [r for r in by_author if trx.search(r['text']) and (not alone or self.stands_alone(r['text'], trx))] if trx else []
-                if hits: return hits, True
+                if hits:
+                    return decision_log.match('g_match_strategy', (hits, True),
+                                              'full title and author' if t == title else 'short title and author')
         else:
             trx = title_rx(title)
             if trx and len([w for w in words(title) if w not in STOP]) >= 3 and not about:
                 hits = [r for r in self._pool(self.having(lookup_words(title)), main_only, kind) if trx.search(r['text'])]
-                if hits and one_book(hits, title): return hits, False
+                if hits and one_book(hits, title):
+                    return decision_log.match('g_match_strategy', (hits, False), 'distinctive title')
         # a title read only in part ("…a Little Boy") could be the end of any longer title ("A Little Boy Was Painting")
         partial = bool(re.search(r'^\W*(?:\.\.\.|…)|(?:\.\.\.|…)\W*$', title or ''))
         if old and not about and not partial:
@@ -411,11 +417,12 @@ class Reference:
             for t in title_cores(title):
                 trx = title_rx(t)
                 hits = [r for r in self._pool(self.having(lookup_words(t)), main_only, kind) if trx and trx.search(r['text']) and not (r['year'] and r['year'] >= 1970)]
-                if hits and one_book(hits, t) and (len(hits) > 1 or t == whole): return hits, False      # one sale won't value a trimmed title
+                if hits and one_book(hits, t) and (len(hits) > 1 or t == whole):
+                    return decision_log.match('g_match_strategy', (hits, False), 'old title')      # one sale won't value a trimmed title
         if not surs and not about and not partial:
             hits = self.whole_title(title, imprint, main_only, kind)
-            if hits: return hits, False
-        return [], bool(surs)
+            if hits: return decision_log.match('g_match_strategy', (hits, False), 'standalone title')
+        return decision_log.match('g_match_strategy', ([], bool(surs)), 'none')
 
     def whole_title(self, title, imprint, main_only, kind=''):
         """Listings of a whole title read with no author (the bookshop: "do a check for author ... as that is going to pull
@@ -461,7 +468,8 @@ class Reference:
         rx = name_rx(author, self.single_names) if author else None
         if not rx: return []
         sales = [r for r in self.having(name_key(author)) if rx.search(r['text']) and self.names_fit(author, r['text'])]
-        return self._pool(sales, True) or self._pool(sales, False)
+        return (decision_log.answer('g_author_main?', self._pool(sales, True))
+                or decision_log.reached('g_author_retry', self._pool(sales, False)))
 
     def signed_comps(self, author):
         return [r for r in self.author_sales(author) if r['signed'] or SIGNED_SALE.search(r['text'])]

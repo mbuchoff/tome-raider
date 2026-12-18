@@ -1,5 +1,5 @@
-import {agreement, date, decision, json, markEditor, pulled, runURL, versionLink, versionText, versionURL, wireFeedback} from './common.js';
-import {escape, renderChanges, renderFlowchart, wireFlowchart} from './flowchart.js';
+import {agreement, date, decision, json, markEditor, pulled, readRun, runURL, versionLink, versionText, versionURL, wireFeedback} from './common.js';
+import {escape, renderChanges, renderFlowchart, replayVisits, wireFlowchart} from './flowchart.js';
 
 const view = document.querySelector('#view');
 const params = new URLSearchParams(location.search);
@@ -65,8 +65,11 @@ async function marked(versions) {
   let detail = '';
   if (selectedBook) {
     const book = selectedBook;
-    const {paths} = await json('/runs/' + encodeURIComponent(book.run_id) + '.json');
-    const chart = await drawing(versions.get(book.version)?.flowchart);
+    const {paths, route} = await readRun(book.run_id, book.spine_scan);
+    const chart = await drawing(route?.flowchart || versions.get(book.version)?.flowchart);
+    const now = book.now;
+    const currentRoute = now?.actual && now.run_id && now.spine_scan ? (await readRun(now.run_id, now.spine_scan)).route : null;
+    const currentChart = now?.version ? await drawing(currentRoute?.flowchart || now.flowchart || versions.get(now.version)?.flowchart) : null;
     const nowNotes = book.now?.untested_changes || [];
     detail = `<section class="panel">
       <h2>${escape(book.title || 'Unreadable spine')}</h2><p>${escape(book.author)}</p>
@@ -74,11 +77,12 @@ async function marked(versions) {
       <div class="pair">
         <section><h3>As it ran · ${versionLink(book.version, versions)}</h3><p>${decision(book.outcome, book.value)} <span data-agreement="as-ran">${escape(agreement(book.mark?.should_pull, book.outcome))}</span></p>
         <a href="${runURL(book.run_id, book.spine_scan)}">Open spine scan</a>
-        ${renderFlowchart(chart, {path: paths?.spine_scans?.[book.spine_scan], answers: paths?.answers?.[book.spine_scan], workedOut: paths?.worked_out, omitted: paths?.omitted})}</section>
+        ${renderFlowchart(chart, {visits: route?.visits, path: paths?.spine_scans?.[book.spine_scan], answers: paths?.answers?.[book.spine_scan], workedOut: route?.worked_out ?? paths?.worked_out, omitted: paths?.omitted})}</section>
         <section><h3>Now</h3><p>${decision(book.now?.outcome || book.now?.gap, book.now?.value)} <span data-agreement="now">${escape(agreement(book.mark?.should_pull, book.now?.outcome))}</span></p>
         ${book.now?.version ? `<p>${escape(book.now.basis)} · ${versionLink(book.now.version, versions)}</p>` : ''}
         ${nowNotes.length ? `<p>Not tested: ${nowNotes.map(change => escape(change.text)).join(', ')}</p>` : ''}
-        ${book.now?.version ? renderFlowchart(await drawing(versions.get(book.now.version)?.flowchart), {path: book.now.path, answers: book.now.answers, workedOut: book.now.worked_out, omitted: book.now.omitted}) : ''}</section>
+        ${currentChart ? renderFlowchart(currentChart, {visits: currentRoute?.visits || replayVisits(currentChart, now),
+          path: now.path, answers: now.answers, workedOut: currentRoute?.worked_out ?? now.worked_out, omitted: now.omitted}) : ''}</section>
       </div></section>`;
   }
   view.innerHTML = `<h1>Marked books</h1>

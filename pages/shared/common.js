@@ -5,6 +5,8 @@ export function date(value) {
 }
 export const versionURL = id => '/flowcharts?version=' + encodeURIComponent(id);
 export const runURL = (id, spine) => '/runs?' + new URLSearchParams(spine ? {run: id, spine_scan: spine} : {run: id});
+export const readRun = (id, spine) => json('/runs/' + encodeURIComponent(id) + '.json' +
+  (spine ? '?' + new URLSearchParams({spine}) : ''));
 export const versionText = (id, versions) => versions.get(id)?.label || (id ? `${id} · not on main` : 'Version unavailable');
 export const versionLink = (id, versions) => versions.has(id)
   ? `<a href="${versionURL(id)}">Flowchart ${escape(versionText(id, versions))}</a>`

@@ -1,10 +1,60 @@
 """Exercise version labels and frozen paths over made-up runs."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 
-from shelfscan import flowchart, version
+from PIL import Image
+
+from shelfscan import flowchart, pipeline, reader, version
+from shelfscan.refdata import Reference
 
 
 class FlowchartTests(unittest.TestCase):
+    def test_a_saved_binding_answer_is_kept_while_unsaved_rules_answers_are_unknown(self):
+        run = {'version': 'binding-closeup'}
+        scan = {'id': '1-1', 'outcome': 'pull', 'reason': None,
+                'reading': {'binding': {'binding': 'hardcover', 'read_as': 'paperback'}}}
+        chart, visits = flowchart.present(run, scan, {}, {})
+        self.assertIn(['g_main_match?', 'unknown'], visits)
+        self.assertIn(['binding', 'hardcover'], visits)
+        self.assertEqual(visits[-1], ['pull', None])
+        self.assertIn('g_main_match?', {node['id'] for node in chart['nodes']})
+
+    def test_the_current_flowchart_searches_the_combined_title_files_and_keeps_the_author_fallback(self):
+        entry = version.current()
+        chart = flowchart.read(flowchart.presentation(entry)['flowchart'])
+        nodes = {node['id']: node for node in chart['nodes']}
+        self.assertIn('including Specialty Genres', nodes['g_match']['title'])
+        self.assertNotIn('g_main_match?', nodes)
+        self.assertIn('g_author_main?', nodes)
+        self.assertEqual(version.labels(version.entries(), {entry['id']: 'v5.1'},
+                                        {'binding-closeup'})[entry['id']], 'v6')
+
+    def test_a_new_scan_saves_the_rules_answers_that_led_to_skipping_a_paperback(self):
+        class ShelfReader:
+            def ask(self, model, image, prompt, *args):
+                if prompt == reader.SHELF_PROMPT:
+                    return '{"shelves":[{"top_pct":10,"bottom_pct":87,"sign":""}]}'
+                if prompt.startswith('This is part of one shelf'):
+                    values = ['1', '8', '15', '5', '90', 'Glass Meridian', 'Ivy Hill', 'Glass Meridian',
+                              '', 'paperback', '', 'modern', '', '', 'clear', '0.95']
+                    return '\t'.join(reader.COLS) + '\n' + '\t'.join(values)
+                raise AssertionError('Unexpected paid step after a paperback was set aside')
+
+        with TemporaryDirectory() as home:
+            Image.new('RGB', (240, 300), 'linen').save(Path(home, 'upload1.jpg'))
+            photos = [{'file': 'upload1.jpg', 'category': 'cheap'}]
+            pipeline.save_job(home, {'photos': photos})
+            job, results = pipeline.run(home, ShelfReader(), ref=Reference(price_files=[]))
+        self.assertEqual(job['status'], 'done')
+        frozen = flowchart.freeze(photos, results, version.current()['flowchart'])
+        visits = frozen['visits']['1-1']
+        decisions = {step: answer for step, answer in visits}
+        self.assertEqual([decisions[step] for step in ('g_unread', 'g_paperback', 'g_pb_sales?', 'g_pb_eligible?')],
+                         ['no', 'yes', 'no', 'yes'])
+        self.assertLess(visits.index(['g_pb_eligible?', 'yes']), visits.index(['g_decision', 'skipped']))
+        self.assertEqual(visits[-1], ['skipped', None])
+
     def test_when_only_photo_two_is_read_overlapping_boxes_keep_distinct_paths_and_photo_two_spine_scan_ids(self):
         capture = [{'file': 'upload1.jpg'}, {'file': 'upload2.jpg'}]
         first = dict(title='A', shelf=1, x0=0, y0=0, x1=10, y1=20)

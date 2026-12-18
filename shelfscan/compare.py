@@ -2,7 +2,7 @@
 from collections import Counter, defaultdict
 from functools import lru_cache
 
-from . import books, repo, replay, version
+from . import books, flowchart, repo, replay, version
 from .store import NotFound
 from .tables import decode
 
@@ -23,7 +23,7 @@ def _observed(store, run, scan):
     return dict(run_id=run['id'], spine_scan=scan['id'], outcome=scan['outcome'], value=scan['value'],
                 why=scan['reason'], path=paths.get('spine_scans', {}).get(scan['id'], []),
                 answers=paths.get('answers', {}).get(scan['id']), worked_out=paths.get('worked_out', False), omitted=paths.get('omitted', []),
-                version=run['version'], title=scan['title'], basis='As it ran', observed_at=run['created'])
+                version=run['version'], title=scan['title'], basis='As it ran', observed_at=run['created'], actual=True)
 
 
 class Scope:
@@ -108,7 +108,7 @@ def sides(store, runs, pinned=None):
         scorable = key in scorable_versions
         out.append(dict(id=key, label=labels[key], kind='replay' if scorable else 'version', latest=key == latest,
                         scorable=scorable, made=row.get('made'), untested=row.get('untested', []) if scorable else [],
-                        changes=entry['changes'], flowchart=entry['flowchart'], version=key))
+                        changes=entry['changes'], flowchart=flowchart.presentation(entry)['flowchart'], version=key))
     for key, row in sorted(published.items(), key=_publication_order, reverse=True):
         if key.startswith('rerun:'):
             target = key.removeprefix('rerun:')
@@ -221,10 +221,12 @@ class Side:
         source = self.scope.by_run.get(rid, {})
         observed_at = ordinary.get('created') or row.get('observed_at') or (None if self.is_rerun else source.get('created'))
         origin = ('mac' if self.side.startswith('rerun:candidate:') else 'run') if self.is_rerun else None
+        revision = flowchart.revisions().get(self.metadata.get('version') or self.side)
+        drawing = self.metadata.get('flowchart') if self.metadata.get('drawing') or not revision else revision['flowchart']
         return dict(row, observed_at=observed_at, observation_id=run_id if self.is_rerun else None, observation_origin=origin,
                     source_at=source.get('created'), run_id=run_id if run_id in self.scope.by_run and spine_scan and not _gap(row) else None,
                     spine_scan=spine_scan, source_run=rid, version=self.metadata.get('version') or self.side,
-                    drawing=self.metadata.get('drawing'), flowchart=self.metadata.get('flowchart'),
+                    drawing=self.metadata.get('drawing'), flowchart=drawing, actual=self.is_rerun and not self.metadata.get('drawing'),
                     basis='Reread' if self.is_rerun else 'Saved spine scan',
                     untested_changes=[item for item in self.metadata.get('changes', [])
                                       if item['step'] in self.metadata.get('untested', [])])

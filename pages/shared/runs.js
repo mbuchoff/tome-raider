@@ -83,11 +83,12 @@ function cropMarkup(photo, scan) {
 }
 
 async function detail(versions) {
-  const [{run, photos, spine_scans: scans, paths}, feedback] = await Promise.all([
-    json('/runs/' + encodeURIComponent(rid) + '.json'), json('/marks.json'),
+  const [{run, photos, spine_scans: scans, paths, route}, feedback] = await Promise.all([
+    json('/runs/' + encodeURIComponent(rid) + '.json?' + new URLSearchParams({spine: query.get('spine_scan') || ''})),
+    json('/marks.json'),
   ]);
   const entry = versions.get(run.version);
-  const chart = entry ? await json('/flowcharts/' + encodeURIComponent(entry.flowchart) + '.json') : null;
+  const chart = entry ? await json('/flowcharts/' + encodeURIComponent(route?.flowchart || entry.flowchart) + '.json') : null;
   const scan = scans.find(row => row.id === query.get('spine_scan'));
   const mark = feedback.marks.find(m => m.capture === run.capture_id && m.book === scan?.book);
   const photoNum = Number(scan?.photo || query.get('photo')) || 1;
@@ -120,7 +121,7 @@ async function detail(versions) {
           ${crop}
           ${markEditor(rid, scan.id, mark, scan.starred)}` : ''}
         <h2>As it ran · ${versionLink(run.version, versions)}</h2>
-        ${renderFlowchart(chart, {path: paths?.spine_scans?.[scan?.id], counts: scan ? {} : paths?.counts, answers: paths?.answers?.[scan?.id], workedOut: paths?.worked_out, omitted: paths?.omitted})}
+        ${renderFlowchart(chart, {visits: route?.visits, path: paths?.spine_scans?.[scan?.id], counts: scan ? {} : paths?.counts, answers: paths?.answers?.[scan?.id], workedOut: route?.worked_out ?? paths?.worked_out, omitted: paths?.omitted})}
       </section>
     </div>`;
   wireFeedback(view, (path, saved) => {

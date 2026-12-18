@@ -1,5 +1,5 @@
-import {agreement, date, decision, json, replayWarnings, runURL, versionLink} from './common.js';
-import {escape, renderChanges, renderFlowchart, wireFlowchart} from './flowchart.js';
+import {agreement, date, decision, json, readRun, replayWarnings, runURL, versionLink} from './common.js';
+import {escape, renderChanges, renderFlowchart, replayVisits, wireFlowchart} from './flowchart.js';
 
 const choices = (sides, selected) => sides.map(side =>
   `<option value="${escape(side.id)}"${side.id === selected ? ' selected' : ''}>${escape(side.label)}</option>`).join('');
@@ -81,15 +81,17 @@ export async function renderCompare(view, versions, drawing) {
         ${row.source_at ? ` · ${escape(date(row.source_at))}` : ''}</p>` : ''}` : '';
     if (!row || gap) return `<section><h3>${name}</h3><p>${sideDecision(row, gap)}</p>${provenance}</section>`;
     const selectedSide = known.get(side);
+    const route = row.actual && row.run_id && row.spine_scan ? (await readRun(row.run_id, row.spine_scan)).route : null;
     const chart = row.drawing ? drawings[side]
-      : await drawing(row.flowchart || versions.get(row.version)?.flowchart);
+      : await drawing(route?.flowchart || row.flowchart || versions.get(row.version)?.flowchart);
     return `<section>
       <h3>${name} · ${escape(selectedSide.label)}</h3>
       <p>${decision(row.outcome, row.value)} ${escape(agreement(shouldPull, row.outcome))}</p>
       ${provenance}
       ${row.why ? `<p>${escape(row.why)}</p>` : ''}
       ${row.run_id && row.spine_scan ? `<a href="${runURL(row.run_id, row.spine_scan)}">Open spine scan</a>` : ''}
-      ${renderFlowchart(chart, {path: row.path, answers: row.answers, omitted: row.omitted, workedOut: row.worked_out})}
+      ${renderFlowchart(chart, {visits: route?.visits || replayVisits(chart, row), path: row.path,
+        answers: row.answers, omitted: row.omitted, workedOut: route?.worked_out ?? row.worked_out})}
     </section>`;
   }
   const extra = selected ? `<section class="panel">

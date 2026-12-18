@@ -91,7 +91,9 @@ def compare_flowcharts_journey(page, store, axe, before, after):
     expect(unavailable).to_have_count(0)
     expect(page.get_by_role('heading', name='Scores by flowchart')).to_be_visible()
 
-    expect(charts).to_have_count(1 if before['flowchart'] == after['flowchart'] else 2)
+    expect(charts).to_have_count(2)
+    expect(charts.first.locator('[data-step="g_main_match?"] .box')).to_contain_text('Did the main search return any raw title matches?')
+    expect(charts.last.locator('[data-step="g_match"] .box')).to_contain_text('Search all ordinary title files, including Specialty Genres')
     change = after['changes'][0]
     changed = charts.locator(f'[data-step="{change["step"]}"].changed')
     expect(changed.first).to_be_visible()
@@ -114,7 +116,7 @@ def compare_flowcharts_journey(page, store, axe, before, after):
     assert not {'score', 'marked', 'moved', 'reach', 'apart'} & response.json().keys()
     expect(charts.nth(0).locator('[data-step="binding"]')).to_have_count(0)
     expect(charts.nth(1).locator('[data-step="binding"].changed')).to_be_visible()
-    expect(charts.nth(1).locator('[data-step="g_match"]')).to_have_class('changed')
+    expect(charts.nth(1).locator('[data-step="g_match"].changed')).to_be_visible()
     assert charts.nth(1).bounding_box()['y'] > charts.nth(0).bounding_box()['y']
     check_accessibility(page, axe)
     page.set_viewport_size({'width': 1280, 'height': 800})
@@ -152,6 +154,12 @@ def feedback_journey(page, store, axe):
     tab_to(page, spine)
     page.keyboard.press('Enter')
     expect(page).to_have_url(re.compile(rf'/runs\?run={rid}&spine_scan=1-1$'))
+
+    page.get_by_text('Path taken', exact=True).click()
+    path = page.locator('.chart-path')
+    expect(path.get_by_text('Find the shelves', exact=True)).to_be_visible()
+    expect(path.get_by_text('Assess the copy · Unknown', exact=True)).to_be_visible()
+    expect(path.get_by_text('Record the last rules outcome · skipped', exact=True)).to_be_visible()
 
     photo = page.get_by_role('img', name='Shelf photo')
     expect(photo).to_have_js_property('naturalWidth', 160)

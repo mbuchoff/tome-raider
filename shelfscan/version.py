@@ -18,12 +18,49 @@ LOGIC_FILES = sorted([
 ])
 
 
-def _digest(files, semantic=False):
+class _WithoutDecisionLog(ast.NodeTransformer):
+    """Compare the sale evaluator with its pinned pre-observation logic."""
+    @staticmethod
+    def _method(node):
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                and isinstance(node.func.value, ast.Name) and node.func.value.id == 'decision_log'):
+            return node.func.attr
+        return None
+
+    def visit_ImportFrom(self, node):
+        if node.level == 1 and node.module is None and [n.name for n in node.names] == ['decision_log']:
+            return None
+        return node
+
+    def visit_Expr(self, node):
+        if self._method(node.value) in ('visit', 'match'):
+            return None
+        return self.generic_visit(node)
+
+    def visit_Call(self, node):
+        method = self._method(node)
+        if method in ('answer', 'reached', 'match'):
+            return self.visit(node.args[1])
+        if method in ('assess', 'lookup'):
+            return self.generic_visit(ast.Call(func=node.args[0], args=node.args[1:], keywords=node.keywords))
+        return self.generic_visit(node)
+
+    def visit_BoolOp(self, node):
+        self.generic_visit(node)
+        node.values = [value for term in node.values
+                       for value in (term.values if isinstance(term, ast.BoolOp) and type(term.op) is type(node.op) else [term])]
+        return node
+
+
+def _digest(files, semantic=False, *, evaluator=False):
     digest = hashlib.sha256()
     for name in files:
         data = Path(HERE, name).read_bytes()
         if semantic and name.endswith('.py'):
-            data = ast.dump(ast.parse(data)).encode()
+            tree = ast.parse(data)
+            if evaluator and name in ('shelfscan/rules.py', 'shelfscan/refdata.py'):
+                tree = _WithoutDecisionLog().visit(tree)
+            data = ast.dump(tree).encode()
         elif semantic and name.endswith('.json'):
             data = json.dumps(json.loads(data), sort_keys=True, separators=(',', ':')).encode()
         digest.update(name.encode() + b'\0' + data + b'\0')
@@ -31,14 +68,19 @@ def _digest(files, semantic=False):
 
 
 def fingerprint():
-    return _digest(LOGIC_FILES)
+    return _digest(LOGIC_FILES + ['shelfscan/decision_log.py'])
+
+
+def expected_fingerprint(entry):
+    from .flowchart import revisions
+    return revisions().get(entry['id'], {}).get('fingerprint', entry['fingerprint'])
 
 
 def historical_evaluator():
     files = [name for name in LOGIC_FILES if name.startswith('data/') or
              name in ('shelfscan/rules.py', 'shelfscan/refdata.py', 'shelfscan/reference.py',
                       'shelfscan/refsets.py', 'shelfscan/anthologies.py', 'shelfscan/xlsx_read.py')]
-    return _digest(files, semantic=True)
+    return _digest(files, semantic=True, evaluator=True)
 
 
 def validate_logic():
@@ -46,7 +88,7 @@ def validate_logic():
     for filename in LOGIC_FILES:
         if filename.startswith('data/') and Path(DATA, Path(filename).name).read_bytes() != Path(HERE, filename).read_bytes():
             raise ValueError(f'The configured data directory has different logic: {filename}')
-    if current()['fingerprint'] != fingerprint():
+    if expected_fingerprint(current()) != fingerprint():
         raise ValueError('Logic files differ from the current version fingerprint')
 
 
@@ -59,13 +101,17 @@ def chart_digest(entry):
 def inputs(store, entry, *, verify_bytes=False):
     """Effective identifiers shared by rereads, prepared replays and publication."""
     from . import refsets
+    from .flowchart import revisions
     from .refdata import DATA
     from .reference import reference_cache
 
     validate_logic()
     current_entry = current()
     if entry['id'] == current_entry['id']:
-        logic = _digest(LOGIC_FILES, semantic=True)
+        # Recording decision visits leaves existing scores, reference inputs and paid reads valid.
+        # validate_logic above checks the instrumented source separately.
+        revision = revisions().get(entry['id'], {})
+        logic = revision.get('receipt_logic') or _digest(LOGIC_FILES, semantic=True)
     elif entry.get('replay_evaluator') == historical_evaluator():
         logic = entry['replay_evaluator']
     else:
@@ -116,6 +162,11 @@ def entries():
         return json.load(source)
 
 
+@functools.lru_cache(maxsize=128)
+def entry(key):
+    return next(item for item in entries() if item['id'] == key)
+
+
 def current():
     return entries()[-1]
 
@@ -126,6 +177,15 @@ def label_order(label):
 
 def labels(versions, recorded, used):
     """Assign labels in order, retaining recorded labels even for deployments that never went live."""
+    from .flowchart import revisions
+
+    revised = revisions()
+    recorded = dict(recorded)
+    for item in versions:
+        key = item['id']
+        rename = revised.get(key, {}).get('rename_unused')
+        if rename and recorded.get(key) == rename['from']:
+            recorded[key] = rename['to']
     latest = max(map(label_order, recorded.values()), default=(0, 0))
     provisional = (0, 0)
     result = {}
@@ -141,7 +201,9 @@ def labels(versions, recorded, used):
                 major, minor = provisional
             else:
                 major, minor = max(latest, provisional)
-            provisional = (major + 1, 0) if entry['kind'] == 'major' or not major else (major, minor + 1)
+            rename = revised.get(key, {}).get('rename_unused') or {}
+            kind = rename.get('kind', entry['kind'])
+            provisional = (major + 1, 0) if kind == 'major' or not major else (major, minor + 1)
             major, minor = provisional
             result[key] = f'v{major}.{minor}' if minor else f'v{major}'
     return result

@@ -70,3 +70,6 @@ label { display: grid; gap: .18rem; font-weight: 550; }
 }
 
 .chart .node.active > .box, .chart .edge.active { outline: 2px solid currentColor; outline-offset: 2px; }
+.chart .edge.unknown { border-style: dashed; border-color: #7c8b84; }
+.chart .chart-rules { width: 100%; border: 1px solid var(--edge); border-radius: .32rem; }
+.chart .chart-rules > .node { margin: .55rem auto; }

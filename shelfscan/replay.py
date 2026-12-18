@@ -6,12 +6,12 @@ import json
 import re
 import secrets
 
-from . import flowchart, notes, reader, repo, rules, version
+from . import decision_log, flowchart, notes, reader, repo, rules, version
 from .reference import open_reference
 from .store import Conflict, NotFound
 from .tables import decode, encode
 
-REPLAY_JSON = ('path', 'answers', 'untested', 'omitted')
+REPLAY_JSON = ('path', 'answers', 'untested', 'omitted', 'visits')
 ABOUT_JSON = ('changes', 'untested', 'inputs', 'generations')
 _CURRENT = object()
 
@@ -88,7 +88,8 @@ def replay_run(store, run, entry, ref, chart):
         reached = _reach(readings, category, minimum, ref, chart)
         for scan, reading, missing in zip(originals, readings, reached):
             cat = 'signed' if reading.get('from_note') == 'signed' else category(reading['shelf'])
-            assessment = rules.assess(reading, cat, ref, minimum(cat))
+            log = decision_log.PhotoLog()
+            assessment = log.call(decision_log.assess, rules.assess, reading, cat, ref, minimum(cat), phase='replay')
             outcome = assessment['decision']
             if outcome == 'skip':
                 outcome = 'skipped'
@@ -99,7 +100,8 @@ def replay_run(store, run, entry, ref, chart):
             if trace[-1] != outcome:
                 raise ValueError('Replay path does not reach its recorded outcome')
             yield scan, dict(outcome=outcome, value=assessment.get('value'), why=assessment.get('reason') or assessment.get('why'),
-                             path=trace, answers=flowchart.record_answers(choices), untested=missing)
+                             path=trace, answers=flowchart.record_answers(choices), untested=missing,
+                             visits=log.routes[id(reading)] + [['final', outcome], [outcome, None]])
 
 
 def build(store, entry, *, verify_own=False):

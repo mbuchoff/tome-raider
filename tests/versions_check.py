@@ -46,11 +46,19 @@ def errors(main=None):
     if any(not version.valid_id(entry['id']) for entry in entries):
         yield 'Version ids must be supported and must not use reserved names'
     expected = fingerprint()
-    if entries[-1]['fingerprint'] != expected:
+    if version.expected_fingerprint(entries[-1]) != expected:
         yield f'Logic files changed. Fingerprint: {expected}. Add a version for changed logic or update the newest fingerprint for a tidy-up.'
     for entry in entries:
         if entry['flowchart'] not in files:
             yield f"{entry['id']} names an unavailable flowchart {entry['flowchart']}"
+    for key, revision in flowchart.revisions().items():
+        if key not in {entry['id'] for entry in entries}:
+            yield f'Presentation revision names an unknown version {key}'
+        for chart in (revision['flowchart'], *revision.get('baseline_flowcharts', {}).values()):
+            if chart not in files or flowchart.read(chart).get('revision') != 2:
+                yield f'{key} names an unavailable revised drawing {chart}'
+        if revision.get('receipt_logic') and not revision.get('fingerprint'):
+            yield f'{key} needs a source fingerprint to use an earlier replay receipt'
     for key, file in files.items():
         chart = flowchart.read(key)
         ids = {node['id'] for node in chart['nodes']}
@@ -73,6 +81,11 @@ def errors(main=None):
                 _without_fingerprint(entries[-1]) == _without_fingerprint(previous[-1]) and _same_logic(main))
         if not tidy:
             yield 'Published versions are immutable. Append new versions to the list for logic changes.'
+    previous_revisions = json.loads(git_file(main, 'data/flowchart-revisions.json') or '{}')
+    for key, former in previous_revisions.items():
+        if former.get('receipt_logic') and any(former.get(field) != flowchart.revisions().get(key, {}).get(field)
+                                               for field in ('receipt_logic', 'fingerprint')):
+            yield f'Published replay receipt or source fingerprint changed for {key}'
     for name in subprocess.check_output(['git', '-C', ROOT, 'ls-tree', '-r', '--name-only', main,
                                          '--', 'data/flowcharts/'], text=True).splitlines():
         candidate = ROOT / name

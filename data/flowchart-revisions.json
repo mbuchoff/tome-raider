@@ -1,0 +1,64 @@
+{
+  "first-rules": {
+    "flowchart": "first-rules-route"
+  },
+  "signed-stickers": {
+    "flowchart": "signed-stickers-route"
+  },
+  "collections-check": {
+    "flowchart": "collections-check-route"
+  },
+  "first-editions-sales": {
+    "flowchart": "first-editions-sales-route"
+  },
+  "easton-franklin": {
+    "flowchart": "easton-franklin-route"
+  },
+  "names-and-editions": {
+    "flowchart": "names-and-editions-route"
+  },
+  "single-name-authors": {
+    "flowchart": "single-name-authors-route"
+  },
+  "first-edition-values": {
+    "flowchart": "first-edition-values-route"
+  },
+  "whole-sets": {
+    "flowchart": "whole-sets-route"
+  },
+  "special-editions": {
+    "flowchart": "special-editions-route"
+  },
+  "specialty-genres": {
+    "flowchart": "specialty-genres-fallback-route"
+  },
+  "printed-years": {
+    "flowchart": "printed-years-route"
+  },
+  "facsimiles-and-bundles": {
+    "flowchart": "facsimiles-and-bundles-route"
+  },
+  "scan-note": {
+    "flowchart": "scan-note-route"
+  },
+  "author-and-edition-lookup": {
+    "flowchart": "author-and-edition-lookup-route",
+    "baseline_flowcharts": {
+      "c195260b51c50eb0498c23683c25aa77060791d0": "edition-lookup-route",
+      "7ce217646c0b492bf79e9079f6f120079b9b69fb": "edition-lookup-route"
+    }
+  },
+  "binding-closeup": {
+    "flowchart": "binding-closeup-route"
+  },
+  "specialty-genres-always": {
+    "flowchart": "specialty-genres-always-route",
+    "rename_unused": {
+      "from": "v5.1",
+      "to": "v6",
+      "kind": "major"
+    },
+    "fingerprint": "sha256:72a05ed4457f4588c82c6fff537f4d879f71ad1464d17db67137e235ebe53ebd",
+    "receipt_logic": "sha256:a7ed258362c6dcc76fde9d2a758a7233854bc09b0f055a01c818c82e344d95de"
+  }
+}

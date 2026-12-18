@@ -11,6 +11,7 @@ Chosen 8 November 2026 over the Library of Congress (as good, but about 7 second
 and a web search (better on small presses, but about a cent a book). On a hand-checked sample of 145 authorless books
 from the shop's photos, Open Library then the Internet Archive named the right author for 47 and a wrong one for 4."""
 import collections, json, re, threading, time, urllib.parse, urllib.request
+from . import decision_log
 from .rules import PARTIAL, bare_title, clean, wants_author
 from .refdata import name_words, words
 
@@ -118,12 +119,18 @@ def find(b):
     """dict(author, source, title, publisher, year) from the first catalog that names the book's author;
     dict(author='', tried=[...]) when none does; None when a catalog failed and none named one, so a later run asks again."""
     failed = False
+    log = decision_log.current()
     for name, ask in CATALOGS:
+        step = 'catalog' if name == 'Open Library' else 'catalog_ia'
         try: r = author_from(ask(b), b)
         except Exception as e:                  # a catalog that's down or slow costs the book its lookup, nothing more
             print(f'{name}: no answer for {clean(b.get("title"))!r} ({type(e).__name__}: {e})', flush=True)
             failed = True
+            if log is not None:
+                log.visit(b, step, 'failed')
             continue
+        if log is not None:
+            log.visit(b, step, 'yes' if r else 'no')
         if r: return dict(author=r['author'], source=name, title=(r['title'] + (': ' + r['sub'] if r['sub'] else ''))[:120],
                           publisher=', '.join(r['publishers'][:1])[:80], year=r['year'])
     return None if failed else dict(author='', tried=[n for n, _ in CATALOGS])
@@ -138,14 +145,21 @@ def add_authors(books, ref):
     by_title = {}
     for b in books:
         if name_words(clean(b.get('author'))) and bare_title(b.get('title')): by_title.setdefault(bare_title(b['title']), clean(b['author']))
+    log = decision_log.current()
     for b in books:
-        if 'lookup' in b or name_words(clean(b.get('author'))) or PARTIAL.search(b.get('title') or ''): continue
+        eligible = not ('lookup' in b or name_words(clean(b.get('author'))) or PARTIAL.search(b.get('title') or ''))
+        if log is not None:
+            log.visit(b, 'catalog?', 'yes' if eligible else 'no')
+        if not eligible:
+            continue
         other = by_title.get(bare_title(b.get('title')))
+        if log is not None:
+            log.visit(b, 'catalog_copy?', 'yes' if other else 'no')
         if other:
             b['lookup'] = dict(author=other, source='another copy on this photo')
             n += 1
             continue
-        if not wants_author(b, ref): continue
+        if not decision_log.for_book(wants_author, b, ref): continue
         got = find(b)
         if got is None: continue
         b['lookup'] = got

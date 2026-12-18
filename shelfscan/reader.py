@@ -1,6 +1,6 @@
 """Finding shelves and reading spines with Claude, then removing books listed by two overlapping crops."""
 import concurrent.futures as cf, difflib, json, re
-from . import images
+from . import decision_log, images
 from .claude import SONNET, OPUS
 
 SHELF_PROMPT = """This is a photo of bookshelves. Find each shelf row of books, top to bottom.
@@ -218,21 +218,37 @@ def reread(claude, im, books, budget):
             and 'flat' not in (b.get('marks') or '').lower()]
     weak = sorted(weak, key=lambda b: num(b.get('confidence'), 0))[:REREAD_MAX]
     improved = 0
-    for sheet, idx in images.spine_sheets(im, weak):
+    log = decision_log.current()
+    sheets = images.spine_sheets(im, weak)
+    if log is not None:
+        log.select('closeup?', (weak[index] for _, indices in sheets for index in indices))
+    for sheet, idx in sheets:
         text = claude.ask(SONNET, sheet, REREAD_PROMPT, 3000, 3000, budget)
+        previous = {}
         for index in idx:
             _attempt(weak[index], 'closeup')
+            previous[index] = weak[index]['confidence']
+        replied = set()
         for ln in text.replace('```tsv', '').replace('```', '').strip().splitlines():
             f = ln.split('\t')
             if len(f) < 5 or f[0].strip().lower() == 'n': continue
             r = {k: v.strip() for k, v in zip(REREAD_COLS, (f + [''] * len(REREAD_COLS))[:len(REREAD_COLS)])}
-            try: b = weak[idx[int(r['n']) - 1]]
-            except (ValueError, IndexError): continue
+            try:
+                index = idx[int(r['n']) - 1]
+                b = weak[index]
+            except (ValueError, IndexError):
+                continue
+            replied.add(index)
             if num(r['confidence'], 0) > num(b.get('confidence'), 0) and norm(r['title']):
                 for k in ('spine_text', 'author', 'title', 'imprint', 'format', 'look', 'marks', 'legibility'):
                     if r.get(k): b[k] = r[k]
                 b['confidence'], b['source'] = num(r['confidence'], 0.5), b['source'] + ', close-up'
                 improved += 1
+        if log is not None:
+            for index in idx:
+                result = ('accepted' if weak[index]['confidence'] > previous[index] else
+                          'kept original' if index in replied else 'no answer')
+                log.visit(weak[index], 'closeup', result)
     return len(weak), improved
 
 
@@ -243,7 +259,15 @@ def check_feet(claude, im, books, budget):
     feet = [dict(x0=b['x0'], x1=b['x1'], y0=round(b['y1'] - 0.25 * (b['y1'] - b['y0'])),
                  y1=min(im.size[1], round(b['y1'] + 0.04 * (b['y1'] - b['y0'])))) for b in todo]
     read = 0
-    for sheet, idx in images.spine_sheets(im, feet, height=260, max_sheets=2, rows=3):
+    log = decision_log.current()
+    sheets = images.spine_sheets(im, feet, height=260, max_sheets=2, rows=3)
+    if log is not None:
+        candidates = {id(book) for book in books}
+        selected = {id(todo[index]) for _, indices in sheets for index in indices}
+        for book in log.books:
+            if id(book) in candidates:
+                log.visit(book, 'feet?', 'yes' if id(book) in selected else 'no')
+    for sheet, idx in sheets:
         text = claude.ask(SONNET, sheet, FOOT_PROMPT, 3000, 3000, budget)
         for index in idx:
             _attempt(todo[index], 'foot')
@@ -255,6 +279,10 @@ def check_feet(claude, im, books, budget):
             except (ValueError, IndexError): continue
             b['foot'] = {k: r[k] for k in FOOT_COLS[1:]}
             read += 1
+        if log is not None:
+            for index in idx:
+                book = todo[index]
+                log.visit(book, 'feet', 'answer' if 'foot' in book else 'no answer')
     return read
 
 
@@ -264,7 +292,11 @@ def date_copies(claude, im, books, budget):
     todo = date_candidates(books)
     def shown(s): return '' if not (s or '').strip() or 'unreadable' in s.lower() else s.strip()
     dated = 0
-    for sheet, idx in images.spine_sheets(im, todo, height=600, max_sheets=3, rows=2):
+    log = decision_log.current()
+    sheets = images.spine_sheets(im, todo, height=600, max_sheets=3, rows=2)
+    if log is not None:
+        log.select('dates?', (todo[index] for _, indices in sheets for index in indices))
+    for sheet, idx in sheets:
         lines = []
         for n, i in enumerate(idx, 1):
             b = todo[i]
@@ -274,6 +306,9 @@ def date_copies(claude, im, books, budget):
             lines.append(f'{n}. ' + '; '.join(x for x in bits if x))
         for index in idx:
             _attempt(todo[index], 'printed')
+        if log is not None:
+            for index in idx:
+                log.visit(todo[index], 'dates', 'no answer')
         text = claude.ask(SONNET, sheet, DATE_PROMPT.format(books='\n'.join(lines)), 3000, 3000, budget)
         for ln in text.replace('```tsv', '').replace('```', '').strip().splitlines():
             f = [x.strip().strip('"').strip() for x in ln.split('\t')]
@@ -285,6 +320,11 @@ def date_copies(claude, im, books, budget):
                 b['printed'] = dict(zip(('from', 'to'), sorted(int(y) for y in ys)), clues=f[3] if len(f) > 3 else '')
                 dated += 1
             else: b['printed'] = {}
+        if log is not None:
+            for index in idx:
+                book = todo[index]
+                result = 'date range' if book.get('printed') else 'no date' if 'printed' in book else 'no answer'
+                log.routes[id(book)][-1][1] = result
     return dated
 
 
@@ -295,6 +335,9 @@ def check_bindings(claude, im, books, budget):
     became hardcovers."""
     todo = [b for b in books if 'binding' not in b][:BINDING_MAX]
     changed = 0
+    log = decision_log.current()
+    if log is not None:
+        log.select('binding?', todo)
     for sheet, idx in images.spine_sheets(im, todo, max_sheets=2):
         text = claude.ask(SONNET, sheet, BINDING_PROMPT, 2000, 2000, budget)
         for index in idx:
@@ -312,7 +355,11 @@ def check_bindings(claude, im, books, budget):
                 b['format'] = 'hardcover'
                 changed += 1
     for b in todo:
-        if 'binding' in b.get('attempted', []): b.setdefault('binding', {})      # asked about, with no answer: not asked again
+        attempted = 'binding' in b.get('attempted', [])
+        if attempted:
+            b.setdefault('binding', {})
+        if log is not None:
+            log.visit(b, 'binding', (b['binding'].get('binding') or 'no answer') if attempted else 'not in sheet')
     return changed
 
 
@@ -339,9 +386,24 @@ def read_photo(claude, im, budget, wants_second=lambda shelf: False, progress=No
         if norm(r['title']) and not any(b['shelf'] == r['shelf'] and similar(b['title'], r['title']) for b in first):
             first.append(r)
     books = sorted(first, key=lambda r: (r['shelf'], r['xc']))
+    log = decision_log.current()
+    if log is not None:
+        log.books = books
+        for book in books:
+            for step, result in (('shelves', None), ('usable_shelf?', 'yes'), ('read', None)):
+                log.visit(book, step, result)
+            second = wants_second(book['shelf'])
+            log.visit(book, 'second?', 'yes' if second else 'no')
+            if second:
+                log.visit(book, 'second')
+            log.visit(book, 'dedupe')
+            log.visit(book, 'second_add?', 'yes' if book['source'] == 'second read' else 'no')
     if progress: progress(len(jobs), len(jobs), 'reading unclear spines up close')
     reread(claude, im, books, budget)
     books = drop_stacked(books)
+    if log is not None:
+        log.books = books
+        log.group('dedupe_after')
     for s in {b['shelf'] for b in books}:
         on = [b for b in books if b['shelf'] == s]
         for i, b in enumerate(on, 1): b['pos'], b['of'] = i, len(on)

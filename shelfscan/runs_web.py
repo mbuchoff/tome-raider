@@ -22,7 +22,7 @@ def versions(storage, runs=None):
     labels = compare.label_map(storage, repo.all_runs(storage) if runs is None else runs)
     entries = sorted(known, key=lambda entry: version.label_order(labels[entry['id']]) if entry['id'] in labels else (0, 0))
     return [{k: entry[k] for k in ('id', 'at', 'what', 'changes', 'flowchart')} | {'label': labels[entry['id']]}
-            for entry in entries if entry['id'] in labels]
+            for entry in map(flowchart.presentation, entries) if entry['id'] in labels]
 
 
 @bp.get('/runs')
@@ -80,7 +80,8 @@ def _get_run(rid):
 
 
 def _public_scan(scan, book, starred):
-    return {k: v for k, v in scan.items() if k != 'reading'} | {'book': book, 'starred': starred}
+    return {k: v for k, v in scan.items() if k not in ('reading', 'comps', 'basis', 'assessment_notes')} | {
+        'book': book, 'starred': starred}
 
 
 def _run_stars(storage):
@@ -132,7 +133,8 @@ def run_view(rid):
     placed, _ = books.placed(storage, run, records)
     scan_books = {sid: book for book, sid in placed.items()}
     scans = []
-    for scan in books.scans(storage, run):
+    source_scans = books.scans(storage, run)
+    for scan in source_scans:
         book = scan_books.get(scan['id'])
         scans.append(_public_scan(scan, book, bool(book and records[(cid, book)]['star'])))
     results = repo.load_results(storage, cid, rid) if repo.readable(run) else None
@@ -152,12 +154,21 @@ def run_view(rid):
             pass
     for scan in scans:
         reason = (paths or {}).get('skipped_reasons', {}).get(scan['id'])
-        if reason is not None:
+        if reason is not None and run['version'] not in flowchart.revisions():
             scan['reason'] = reason
             scan['reason_worked_out'] = True
     run.update(marked=sum(bool(records[(cid, book)]['mark']) for book in placed),
                starred=rid in _run_stars(storage), books_starred=sum(scan['starred'] for scan in scans))
-    return {'run': run, 'photos': photos, 'spine_scans': scans, 'paths': paths}
+    response = {'run': run, 'photos': photos, 'spine_scans': scans,
+                'paths': {key: value for key, value in paths.items() if key != 'visits'} if paths else paths}
+    selected = next((scan for scan in source_scans if scan['id'] == request.args.get('spine')), None)
+    if selected is not None and run['version'] in flowchart.revisions():
+        filename = capture['photos'][selected['photo'] - 1]['file']
+        photo = next((p for p in (results or {}).get('photos', []) if p['file'] == filename), {})
+        chart, visits = flowchart.present(run, selected, photo, paths or {})
+        response['route'] = {'flowchart': chart['id'], 'visits': visits,
+                             'worked_out': selected['id'] not in (paths or {}).get('visits', {})}
+    return response
 
 
 @bp.get('/runs/stars.json')
