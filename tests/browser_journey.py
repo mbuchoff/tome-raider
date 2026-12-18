@@ -92,13 +92,42 @@ def compare_flowcharts_journey(page, store, axe, before, after):
     expect(page.get_by_role('heading', name='Scores by flowchart')).to_be_visible()
 
     expect(charts).to_have_count(2)
+    rules = charts.locator('[data-step="rules"] .box')
+    expect(rules).to_have_count(2)
+    expect(rules.first).to_have_attribute('aria-expanded', 'false')
+    expect(rules.last).to_have_attribute('aria-expanded', 'false')
+    expect(rules.first).to_contain_text('Contains changes')
+    expect(rules.last).to_contain_text('Contains changes')
+    expect(charts.locator('[data-step="g_match"]')).to_have_count(0)
+
+    fork = charts.last.locator('.chart-arrow[data-from="second?"]')
+    yes = fork.filter(has_text='Yes')
+    no = fork.filter(has_text='No')
+    expect(yes).to_have_attribute('data-to', 'second')
+    expect(no).to_have_attribute('data-to', 'dedupe')
+    assert yes.locator('path').get_attribute('d') != no.locator('path').get_attribute('d')
+    expect(charts.last.locator('.chart-arrow[data-from="second"][data-to="dedupe"] path')).to_be_attached()
+    expect(charts.last.locator('.chart-arrow.return[data-from="binding_rerun?"][data-to="rules"] path')).to_be_attached()
+    zoom = overview.get_by_role('group', name='Flowchart zoom').last
+    level = zoom.locator('.chart-zoom-level')
+    initial = int(level.inner_text().rstrip('%'))
+    zoom.get_by_role('button', name='Zoom in').click()
+    assert int(level.inner_text().rstrip('%')) > initial
+    zoom.get_by_role('button', name='Fit to width').click()
+    assert int(level.inner_text().rstrip('%')) <= initial
+
+    change = after['changes'][0]
+    overview.get_by_role('button', name=change['text'], exact=True).click()
+    expect(rules.first).to_have_attribute('aria-expanded', 'true')
+    expect(rules.last).to_have_attribute('aria-expanded', 'true')
     expect(charts.first.locator('[data-step="g_main_match?"] .box')).to_contain_text('Did the main search return any raw title matches?')
     expect(charts.last.locator('[data-step="g_match"] .box')).to_contain_text('Search all ordinary title files, including Specialty Genres')
-    change = after['changes'][0]
-    changed = charts.locator(f'[data-step="{change["step"]}"].changed')
-    expect(changed.first).to_be_visible()
-    overview.get_by_role('button', name=change['text'], exact=True).click()
+    changed = charts.locator(f'[data-step="{change["step"]}"].changed.selected')
+    expect(changed).to_have_count(2)
     expect(changed.first.locator('.box')).to_be_focused()
+    rules.first.click()
+    expect(rules.first).to_have_attribute('aria-expanded', 'false')
+    expect(charts.first.locator('[data-step="g_match"]')).to_have_count(0)
 
     after_menu.select_option(before['id'])
     expect(page.get_by_text('1 → 1 correct out of 1', exact=True)).to_be_visible()
@@ -116,7 +145,7 @@ def compare_flowcharts_journey(page, store, axe, before, after):
     assert not {'score', 'marked', 'moved', 'reach', 'apart'} & response.json().keys()
     expect(charts.nth(0).locator('[data-step="binding"]')).to_have_count(0)
     expect(charts.nth(1).locator('[data-step="binding"].changed')).to_be_visible()
-    expect(charts.nth(1).locator('[data-step="g_match"].changed')).to_be_visible()
+    expect(charts.nth(1).locator('[data-step="rules"].changed .box')).to_contain_text('Contains changes')
     assert charts.nth(1).bounding_box()['y'] > charts.nth(0).bounding_box()['y']
     check_accessibility(page, axe)
     page.set_viewport_size({'width': 1280, 'height': 800})
@@ -160,6 +189,11 @@ def feedback_journey(page, store, axe):
     expect(path.get_by_text('Find the shelves', exact=True)).to_be_visible()
     expect(path.get_by_text('Assess the copy · Unknown', exact=True)).to_be_visible()
     expect(path.get_by_text('Record the last rules outcome · skipped', exact=True)).to_be_visible()
+    chart = page.get_by_role('region', name='Flowchart', exact=True)
+    expect(chart.locator('[data-step="rules"] .box')).to_have_attribute('aria-expanded', 'true')
+    expect(chart.locator('.chart-arrow.active[data-from="final"][data-to="skipped"] path')).to_be_attached()
+    uncertain = chart.locator('.chart-arrow.unknown path').first
+    expect(uncertain).to_have_css('stroke-dasharray', '5px, 4px')
 
     photo = page.get_by_role('img', name='Shelf photo')
     expect(photo).to_have_js_property('naturalWidth', 160)
