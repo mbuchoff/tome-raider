@@ -75,15 +75,22 @@ def spine(im, b):
     return images.jpeg(crop, 90)
 
 
-def ask(claude, im, b, sales, budget, fetch=sale_photo, prompt=PROMPT):
+def ask(claude, im, b, sales, budget, fetch=sale_photo, prompt=PROMPT, *, record='edition_check'):
     """One Haiku call comparing the spine with the sales' photos (those that can be had): [{id, house, price, same, why}]."""
+    attempt = {'attempted': False, 'failed': False}
+    b.setdefault('edition_attempts', {})[record] = attempt
     have = [(h, photo) for h in sales for photo in [fetch(h)] if photo]
     compared = [dict(id=photo_id(h), house=house_of_sale(h) or '', price=h['price']) for h, _ in have]
     if have:
         parts = ['Shelf spine:', spine(im, b)]
         for letter, (h, photo) in zip('ABCDE', have):
             parts += [f'Sold listing {letter}: "{h["title"]}"', photo]
-        text = claude.ask(HAIKU, None, prompt, 8000, 4000, budget, parts=parts, effort='high')
+        attempt['attempted'] = True
+        try:
+            text = claude.ask(HAIKU, None, prompt, 8000, 4000, budget, parts=parts, effort='high')
+        except Exception:
+            attempt['failed'] = True
+            raise
         m = re.search(r'\{.*\}', text, re.S)
         try: reply = json.loads(m.group(0)) if m else {}
         except ValueError: reply = {}
@@ -102,7 +109,7 @@ def compare(claude, im, b, sales, budget, fetch=sale_photo):
 
 def compare_first(claude, im, b, picks, budget, fetch=sale_photo):
     """Sets b['first_photos'] for a copy valued from first editions. picks: [(kind, sale)] from rules.first_candidates."""
-    compared = ask(claude, im, b, [h for _, h in picks], budget, fetch, FIRST_PROMPT)
+    compared = ask(claude, im, b, [h for _, h in picks], budget, fetch, FIRST_PROMPT, record='first_photos')
     kinds = {photo_id(h): k for k, h in picks}
     for c in compared: c['kind'] = kinds.get(c['id'], '')
     b['first_photos'] = dict(model=HAIKU, compared=compared)

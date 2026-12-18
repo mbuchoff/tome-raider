@@ -7,6 +7,7 @@ import re
 DATA = Path(__file__).resolve().parents[1] / 'data' / 'flowcharts'
 OUTCOMES = ('pull', 'lead', 'not pulled', 'skipped')
 BOX = ('x0', 'y0', 'x1', 'y1')
+EDITION_COMPARISONS = ('edition_check', 'first_photos')
 
 
 def read(chart_id):
@@ -41,19 +42,28 @@ def spine_scans(photos, results):
     return scans
 
 
+def _edition_attempted(reading, record):
+    attempt = reading.get('edition_attempts', {}).get(record)
+    return attempt['attempted'] if attempt is not None else record in reading
+
+
 def _answer(node, scan, trace):
     record = node['record']
+    reading = scan['reading']
     if record == 'outcome':
         return scan['outcome']
     if record == 'binding_result':
-        return (scan['reading'].get('binding') or {}).get('binding') or 'no answer'
+        return (reading.get('binding') or {}).get('binding') or 'no answer'
     if record == 'binding':
-        return 'yes' if record in scan['reading'] and 'binding' not in trace else 'no'
+        return 'yes' if record in reading and 'binding' not in trace else 'no'
     if record == 'candidate':
-        return 'yes' if scan['outcome'] in ('pull', 'lead') or any(
-            scan['reading'].get(field) or field in scan['reading'].get('attempted', [])
-            for field in ('foot', 'edition_check', 'printed', 'notes', 'first_photos')) else 'no'
-    reading = scan['reading']
+        candidate = scan['outcome'] in ('pull', 'lead') or any(
+            reading.get(field) or field in reading.get('attempted', []) for field in ('foot', 'printed', 'notes')
+        ) or any(_edition_attempted(reading, field) for field in EDITION_COMPARISONS
+                 if field in reading.get('edition_attempts', {}) or reading.get(field))
+        return 'yes' if candidate else 'no'
+    if record in EDITION_COMPARISONS:
+        return 'yes' if _edition_attempted(reading, record) else 'no'
     if 'attempted' in reading and record in ('second', 'closeup', 'foot', 'printed', 'notes'):
         return 'yes' if record in reading['attempted'] else 'no'
     if record in ('second', 'closeup'):
