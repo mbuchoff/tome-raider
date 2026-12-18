@@ -4,6 +4,7 @@ One text-only Opus call per photo (about 9 cents for 15 books, 40 seconds), from
 how sure they are. Opus identified obscure books better than Sonnet and invented less. Web search helped further on local
 and small-press titles but cost about 10 cents a book, so it is left out for now."""
 import json, re
+from . import decision_log
 from .claude import OPUS
 from .rules import clean
 
@@ -53,13 +54,22 @@ def describe(n, item):
     return f'{n}. ' + '; '.join(bits)
 
 
+def candidates(items):
+    return [x for x in items if clean(x['book'].get('title')) and 'notes' not in x['assessment']
+            and 'notes' not in x['book']][:MAX_BOOKS]
+
+
 def add_notes(claude, items, budget, model=OPUS):
     """Writes item['assessment']['notes'] = {first, points, watch, form, author, publisher, about, confidence} for each item it
     can, also kept on the book so the rules can use it (who wrote it, whose book it's about, the copy's publisher). Returns how many."""
-    todo = [x for x in items if clean(x['book'].get('title')) and 'notes' not in x['assessment'] and 'notes' not in x['book']][:MAX_BOOKS]
+    todo = candidates(items)
+    decision_log.record_selection('notes?', (item['book'] for item in todo))
     if not todo: return 0
     for x in todo: x['book']['notes_tried'] = True        # from here the price-file list of collections may decide alone
     prompt = NOTES_PROMPT + '\n'.join(describe(i, x) for i, x in enumerate(todo, 1))
+    for item in todo:
+        item['book'].setdefault('attempted', []).append('notes')
+        decision_log.record(item['book'], 'notes', 'no answer')
     text = claude.ask(model, None, prompt, 20000, 12000, budget)       # Opus thinks first, so leave room
     m = re.search(r'\{.*\}', text, re.S)
     try: books = json.loads(m.group(0))['books'] if m else []
@@ -74,4 +84,5 @@ def add_notes(claude, items, budget, model=OPUS):
         if note['first'] or note['points'] or note['author'] or note['about']:
             x['assessment']['notes'] = x['book']['notes'] = note
             done += 1
+            decision_log.revise(x['book'], 'notes', 'answer')
     return done

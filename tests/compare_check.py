@@ -1,0 +1,116 @@
+"""Compare across independently covered Runs and replay generations."""
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from shelfscan import books, compare, flowchart, repo, replay, reread, version
+from shelfscan.store import LocalStore
+
+
+class CompareChecks(unittest.TestCase):
+    def test_compare_uses_the_older_run_on_one_side_and_flags_a_tie_between_two_spine_scans_on_the_other(self):
+        Path('var').mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir='var') as root:
+            store = LocalStore(Path(root) / 'store')
+            cid = repo.create_capture(store, [('fixture.jpg', b'made-up image')], {'category': 'rare'})['id']
+            spine = {'title': 'Winter Window', 'shelf': 1, 'x0': 40, 'x1': 60, 'y0': 10, 'y1': 140}
+            older = self.save_run(store, cid, [spine])
+            books.update(store, older, '1-1', mark_fields={'should_pull': False})
+            newer = self.save_run(store, cid, [dict(spine, pos=1), dict(spine, pos=2)])
+            before, after = version.entries()[-2:]
+            first = f"{older['id']}_1-1"
+            skipped = {'outcome': 'skipped', 'path': ['rules', 'final', 'skipped'], 'untested': []}
+            replay.publish(store, before, {first: skipped})
+            replay.publish(store, after, {first: skipped, f"{newer['id']}_1-1": skipped, f"{newer['id']}_1-2": skipped})
+
+            for left, right, covered, ambiguous in (
+                (before, after, 'before', 'after'),
+                (after, before, 'after', 'before'),
+            ):
+                with self.subTest(covered=covered, ambiguous=ambiguous):
+                    score = compare.compare(compare.Scope(store), left['id'], right['id'])
+                    row, = score['marked']
+                    self.assertEqual(row[covered]['run_id'], older['id'])
+                    self.assertEqual(row[covered]['spine_scan'], '1-1')
+                    self.assertIsNone(row[ambiguous])
+                    self.assertEqual(row[f'{ambiguous}_gap'], 'ambiguous')
+                    self.assertEqual(score['apart']['ambiguous'], [row])
+                    self.assertEqual((score['score']['of'], score['score']['unscored']), (0, 1))
+
+    def test_failed_publication_keeps_the_previous_generation_and_label(self):
+        Path('var').mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir='var') as root:
+            store = LocalStore(Path(root) / 'store')
+            entry = version.current()
+            first = {'earlier_1-1': {'outcome': 'lead', 'path': ['rules', 'lead']}}
+            published = replay.publish(store, entry, first)
+            table = store.tables
+            write = table.write_batch
+
+            def broken(name, partition, rows):
+                write(name, partition, rows[:1])
+                raise OSError('fixture interrupted publication')
+
+            with patch.object(table, 'write_batch', side_effect=broken), self.assertRaises(OSError):
+                replay.publish(store, entry, {'earlier_1-1': {'outcome': 'skipped', 'path': []}})
+            cold = LocalStore(store.root)
+            active, rows = replay.read(cold, entry['id'])
+            self.assertEqual(active['made'], published['made'])
+            self.assertEqual(active['label'], published['label'])
+            self.assertEqual(rows, first)
+
+    def test_compare_reports_the_paid_read_id_and_date_for_missing_or_ambiguous_books(self):
+        Path('var').mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir='var') as root:
+            store = LocalStore(Path(root) / 'store')
+            capture = repo.create_capture(store, [('fixture.jpg', b'made-up image')], {'category': 'rare'})
+            cid = capture['id']
+            tied = dict(title='Winter Window', shelf=1, x0=40, x1=60, y0=10, y1=140)
+            absent = dict(tied, title='Summer Gate', x0=140, x1=160)
+            source = self.save_run(store, cid, [tied, absent])
+            source_at = '2026-01-01T12:00:00+00:00'
+            source.update(created=source_at)
+            repo.save_run(store, source)
+            for sid in ('1-1', '1-2'):
+                books.update(store, source, sid, mark_fields={'should_pull': False})
+            group, = reread.targets(compare.Scope(store)).values()
+            readings = [dict(tied, pos=1), dict(tied, pos=2)]
+            scans = flowchart.spine_scans(capture['photos'], {'photos': [{'file': 'upload1.jpg', 'readings': readings}]})
+            entry = version.current()
+            for origin, partition, observed_at in (
+                ('run', f"rerun:{entry['id']}", '2026-01-02T12:00:00+00:00'),
+                ('mac', 'rerun:candidate:fixture', '2026-01-03T12:00:00+00:00'),
+            ):
+                with self.subTest(origin=origin):
+                    if origin == 'run':
+                        observed = self.save_run(store, cid, readings)
+                        observed.update(created=observed_at)
+                        repo.save_run(store, observed)
+                    else:
+                        observed = dict(id='candidate-observation', created=observed_at)
+                    outcomes = reread._outcomes(store, group, observed, scans, {}, 'job_fixture_group')
+                    store.tables.write_batch('compare', partition, [('result_fixture_' + key, row) for key, row in outcomes])
+                    reread._set(store, partition, 'job_fixture_group', dict(group, state='done', result='fixture',
+                                 outcome_count=len(outcomes), new_run=observed['id'], finished=observed_at))
+                    reread._set(store, partition, 'about', dict(generations=['fixture'], version=entry['id'], reads_done=1))
+                    report = compare.compare(compare.Scope(store), 'asran', partition)
+                    gaps = {record['after_gap']: record['after'] for record in report['marked']}
+                    self.assertEqual(set(gaps), {'ambiguous', 'missing'})
+                    for row in gaps.values():
+                        self.assertEqual((row['observation_origin'], row['observation_id'], row['observed_at']),
+                                         (origin, observed['id'], observed_at))
+                        self.assertEqual((row['source_run'], row['source_at']), (source['id'], source_at))
+                        self.assertIsNone(row['run_id'])
+
+    @staticmethod
+    def save_run(store, cid, readings):
+        run = repo.start_run(store, cid, 2)
+        store.put_json(repo.results_key(cid, run['id']), {'photos': [{'file': 'upload1.jpg', 'readings': readings}]})
+        run.update(status='done', finished=repo.now_iso('microseconds'))
+        repo.save_run(store, run)
+        return run
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -17,3 +17,12 @@ data/*.csv
 # deployed from the working tree; only the page code and its made-up data are committed
 pages/walkthrough/data/*-real.js
 pages/walkthrough-marks.html
+
+*-real.js
+.env-secrets
+apikey.md
+anthropic.md
+azure.md
+azure-storage.md
+shelfscan.md
+admin-claude-key.md

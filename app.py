@@ -1,7 +1,7 @@
 """Tome Raider (proof of concept): a small web app that takes shelf photos and returns the books worth pulling.
 
 A capture is the photos and settings as uploaded; each run is one pass of the pipeline over a capture, recording the code
-version (baseline) it ran on, so an old capture can be run again after the rules change (see DESIGN.md).
+flowchart version it ran on, so an old capture can be run again after the rules change (see DESIGN.md).
 
 Settings (environment variables):
   ANTHROPIC_API_KEY      required
@@ -13,26 +13,27 @@ Settings (environment variables):
   AZURE_STORAGE_CONNECTION_STRING, SHELFSCAN_CONTAINER   where captures, runs and marks are kept (else ./var/store)
   SHELFSCAN_PHOTO_CAP    Claude spending cap per photo in $ (default 2.00); a run's cap is this times its photos
   SHELFSCAN_DAILY_CAP    Claude spending cap per UTC day in $ (default 10.00)
-  SHELFSCAN_PRICE_FILES  comma-separated price files, if not the ones in data/"""
-import datetime, hmac, mimetypes, os, queue, re, secrets, shutil, threading, time
+"""
+import datetime, hmac, math, mimetypes, os, queue, secrets, shutil, threading, time
 from flask import Flask, Response, abort, redirect, render_template, request, session, url_for
 from werkzeug.utils import secure_filename
-from shelfscan import anthologies_web, credit, images, marks, marks_web, pipeline, repo, version
+from shelfscan import anthologies_web, books, credit, images, pipeline, repo, reread, runs_web, version
 from shelfscan import index as capture_index
 from shelfscan.claude import Claude
 from shelfscan.rules import CATEGORIES
-from shelfscan.store import NotFound, open_store
+from shelfscan.store import Conflict, MIGRATING, NotFound, open_store
 
 HOME = os.environ.get('SHELFSCAN_HOME') or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'var')
 JOBS, CACHE, WORK = os.path.join(HOME, 'jobs'), os.path.join(HOME, 'cache'), os.path.join(HOME, 'work')
 THUMBS = os.path.join(HOME, 'thumbs')          # small copies of the photos, made when first asked for: they can be made again
-THUMB_SIZES = {'sm': 240, 'md': 720}           # the longer side in px: the scan page's list, the capture's gallery
+THUMB_SIZES = {'sm': 240, 'md': 720, 'lg': 1440}           # the longer side in px: the scan page's list, the capture's gallery
 PHOTO_CAP = float(os.environ.get('SHELFSCAN_PHOTO_CAP', '2.00'))
 DAILY_CAP = float(os.environ.get('SHELFSCAN_DAILY_CAP', '10.00'))
+reread._validate_caps(DAILY_CAP, PHOTO_CAP)
 ADMIN_KEY = os.environ.get('ANTHROPIC_ADMIN_KEY', '').strip()
 DESCRIPTIONS = {'thrift': 'under $10 a book', 'cheap': '$10–$30 a book', 'rare': '$30–$100 a book', 'extreme': '$100 and up', 'signed': 'signed copies'}
 os.makedirs(HOME, exist_ok=True)
-store = open_store(os.path.join(HOME, 'store'))
+store = open_store() if os.environ.get('AZURE_STORAGE_CONNECTION_STRING') else open_store(os.path.join(HOME, 'store'))
 
 app = Flask(__name__)
 app.secret_key = os.environ.get('SHELFSCAN_SECRET') or secrets.token_hex(32)
@@ -41,6 +42,7 @@ app.config.update(MAX_CONTENT_LENGTH=150 * 1024 * 1024, SESSION_COOKIE_HTTPONLY=
 
 work = queue.Queue()                    # (capture id, run id)
 failures, failures_lock = {}, threading.Lock()
+ready = threading.Event()
 
 
 def ordinal(n):
@@ -48,33 +50,27 @@ def ordinal(n):
     return f"{n}{'th' if 10 <= n % 100 <= 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th')}"
 
 
-app.jinja_env.globals.update(ordinal=ordinal, categories=CATEGORIES, commit_time=version.commit_time, photos_read=repo.photos_read, is_current_baseline=version.is_current)
+app.jinja_env.globals.update(ordinal=ordinal, categories=CATEGORIES, photos_read=repo.photos_read, run_photos=repo.run_photos)
 
 
-def queue_run(cid, again=False):
-    """Starts a run of the capture on the current baseline and returns its id. Once the capture has a finished run, every
-    run reads its photos again. Unless again (the Run button), a capture that already has a run on this baseline with the
-    same settings (not failed or stopped) gets that one back instead: uploading the same photos twice doesn't pay twice."""
-    if not again:
-        same = repo.matching_run(store, cid, version.baseline())
-        if same: return same['id']
-    run = repo.start_run(store, cid, PHOTO_CAP, reread=any(r['status'] == 'done' for r in repo.list_runs(store, cid)))
+def queue_run(cid, settings=None, runs=None):
+    """Queue work with the settings captured by the submitting request."""
+    if runs is None:
+        runs = repo.list_runs(store, cid)
+    run = repo.start_run(store, cid, PHOTO_CAP, settings=settings, reread=any(r['status'] == 'done' for r in runs))
     work.put((cid, run['id']))
     return run['id']
 
 
-app.config['START_RUN'] = queue_run
-app.config['STORE'] = store
-app.register_blueprint(marks_web.bp)
+app.config.update(STORE=store, SCAN_HOME=HOME, DAILY_CAP=DAILY_CAP, PHOTO_CAP=PHOTO_CAP,
+                  QUEUE_REREAD=lambda partition: work.put((None, partition)))
+app.register_blueprint(runs_web.bp)
 app.register_blueprint(anthologies_web.bp)
 
 
 def recent_captures(n=25):
     """The newest captures' summaries, from the index (rebuilt from the store if it's missing or out of date)."""
     entries = capture_index.read(store).get('captures') or []
-    if (not entries or any('runs' not in e or 'images' not in e for e in entries)) and repo.capture_ids(store):      # or from before run counts or thumbnails
-        capture_index.rebuild(store)
-        entries = capture_index.read(store).get('captures') or []
     return entries[:n]
 
 
@@ -83,34 +79,89 @@ def spent_today():
     return credit.ledger_spent(HOME, midnight)
 
 
-def worker():
-    claude = Claude(CACHE, ledger=os.path.join(HOME, 'spend.jsonl'))
-    while True:
-        cid, rid = work.get()
-        try: pipeline.run_stored(store, cid, rid, claude, WORK)
-        except Exception as e:                 # keep the worker alive whatever happens to one run
-            print('run', cid, rid, 'failed:', e, flush=True)
-
-
-def boot():
-    """Copies old job folders into the store (once), requeues interrupted runs, then works the queue. Runs in the background,
-    so the app answers at once while a first migration uploads the old scans."""
-    if os.path.isdir(JOBS):
+def run_shop_work(cid, rid, claude):
+    guard = claude.before_charge or (lambda: None)
+    with store.mutate() as write:
+        guard()
+        run = repo.load_run(store, cid, rid)
+        if run['status'] not in (*repo.WAITING, 'blocked'):
+            return
         try:
-            from tools import migrate_jobs
-            migrate_jobs.migrate(JOBS, store, log=lambda m: print(m, flush=True))
-        except (ImportError, NotImplementedError) as e: print('old jobs not migrated:', e, flush=True)
-    pending = []                                       # resume work interrupted by a restart; saved responses aren't paid twice
-    for cid in repo.capture_ids(store):
-        for run in repo.list_runs(store, cid):
-            if run['status'] in ('queued', 'running'): pending.append((run['created'], cid, run['id']))
-    for _, cid, rid in sorted(pending): work.put((cid, rid))
-    worker()
+            exhausted = credit.strict_daily_spend(HOME) >= DAILY_CAP
+        except ValueError:
+            write()
+            repo.save_run(store, dict(run, status='deferred', progress='Waiting for the spending ledger'))
+            return
+        if not run.get('started'):
+            if exhausted:
+                write()
+                repo.save_run(store, dict(run, status='deferred', progress='Waiting for the next UTC daily budget'))
+                return
+            write()
+            repo.save_run(store, dict(run, status='running', started=repo.now_iso('microseconds')))
+    pipeline.run_stored(store, cid, rid, claude, WORK)
+
+
+def recover_work():
+    """Read durable work when the queue is empty, including after a lost queue item."""
+    if store.exists(MIGRATING):
+        raise Conflict('The staged store is awaiting activation')
+    waiting = [run for run in reversed(repo.all_runs(store)) if run['status'] in (*repo.WAITING, 'blocked') and not run.get('paid_job')]
+    try:
+        budget_available = credit.strict_daily_spend(HOME) < DAILY_CAP
+        ledger_readable = True
+    except ValueError:
+        budget_available = False
+        ledger_readable = False
+    repaired_inputs = False
+    if any(run['status'] == 'blocked' for run in waiting):
+        try:
+            version.inputs(store, version.current(), verify_bytes=True)
+            repaired_inputs = True
+        except (NotFound, ValueError):
+            pass
+    for run in waiting:
+        if run['status'] == 'blocked' and not repaired_inputs:
+            continue
+        if run['status'] != 'deferred' or budget_available or (ledger_readable and run.get('started')):
+            work.put((run['capture_id'], run['id']))
+    for partition in reread.partitions(store, state='running'):
+        if not partition.startswith('rerun:candidate:'):
+            work.put((None, partition))
+
+
+def worker():
+    while True:
+        try:
+            recover_work()
+            ready.set()
+        except Exception as exc:
+            ready.clear()
+            print('work recovery failed:', exc, flush=True)
+            time.sleep(5)
+            continue
+        while True:
+            try:
+                cid, rid = work.get(timeout=10)
+            except queue.Empty:
+                break
+            try:
+                with store.mutate(scope='shop-worker') as ownership:
+                    claude = Claude(CACHE, ledger=os.path.join(HOME, 'spend.jsonl'), before_charge=ownership)
+                    if cid is None:
+                        reread.work(store, rid, HOME, DAILY_CAP, PHOTO_CAP, claude, WORK)
+                    else:
+                        run_shop_work(cid, rid, claude)
+            except Exception as exc:
+                ready.clear()
+                print('run', cid, rid, 'failed:', exc, flush=True)
+            finally:
+                work.task_done()
 
 
 def start():
-    shutil.rmtree(WORK, ignore_errors=True)            # working folders left by a restart; their runs start again in boot()
-    threading.Thread(target=boot, daemon=True).start()
+    os.makedirs(WORK, exist_ok=True)
+    threading.Thread(target=worker, daemon=True).start()
 
 
 def capture_or_404(cid):
@@ -149,59 +200,32 @@ def login():
     return render_template('login.html', error=error)
 
 
+@app.errorhandler(Conflict)
+def storage_conflict(exc):
+    return {'error': str(exc)}, 409
+
+
 @app.route('/healthz')
 def health():
-    return 'ok'
+    revision = (version.baseline() or {}).get('sha', '')
+    expected = request.args.get('version')
+    if expected is not None and (expected != revision or not ready.is_set()):
+        return 'starting', 503
+    return 'ok', 200, {'X-Shelfscan-Commit': revision}
 
 
 @app.route('/')
 def index(credit_error=None, error=None):
-    return render_template('index.html', captures=recent_captures(), descriptions=DESCRIPTIONS, photo_cap=PHOTO_CAP, daily_cap=DAILY_CAP,
+    return render_template('index.html', captures=recent_captures(),
+                           version_labels={v['id']: v['label'] for v in runs_web.versions(store)}, descriptions=DESCRIPTIONS, photo_cap=PHOTO_CAP, daily_cap=DAILY_CAP,
                            spent_today=spent_today(), credit=credit.remaining(HOME, ADMIN_KEY), credit_error=credit_error, error=error)
 
 
 
-WALKTHROUGH_DATA = ('data/runs-real.js', 'data/photos-real.js', 'data/marks-real.js')     # private: gitignored, deployed
-SCRIPT_SRC = re.compile(r'<script src="([^"]+)"></script>')
-CLOSE_SCRIPT = re.compile(r'</(script)', re.I)       # inside an inlined script it would end the element: any case
-_walkthrough = {}
-
-
-def walkthrough_page(folder):
-    """The walkthrough as one page: folder/walk.html with each <script src> inlined (as the build's build_page.py does),
-    built once per folder; None when one of its private data files is missing."""
-    if folder not in _walkthrough:
-        if not all(os.path.isfile(os.path.join(folder, f)) for f in WALKTHROUGH_DATA): return None
-        root = os.path.realpath(folder)
-        def script(m):
-            path = os.path.realpath(os.path.join(root, m.group(1)))
-            if not path.startswith(root + os.sep): raise ValueError(f'script outside the walkthrough folder: {m.group(1)}')
-            return '<script>\n' + CLOSE_SCRIPT.sub(r'<\\/\1', open(path, encoding='utf-8').read()) + '\n</script>'
-        page = open(os.path.join(root, 'walk.html'), encoding='utf-8').read()
-        _walkthrough[folder] = SCRIPT_SRC.sub(script, page).encode('utf-8')
-    return _walkthrough[folder]
-
-
 @app.route('/walkthrough')
-def walkthrough():
-    """A static page that walks one book of a stored run through each paid step and each check that can drop it, and lets
-    you mark each book "should pull" / "should not pull", with tags and a note. Its runs and photos are a snapshot (27 runs
-    as of 13 Nov 2026, so new runs don't appear on it) whose decisions are today's rules re-applied to each run's stored
-    readings, with the run's own decision shown as "at the time". The page code is pages/walkthrough/; its real data
-    (pages/walkthrough/data/*-real.js) is built outside the repository and deployed from the working tree. The marks are
-    live: the page reads them from /marks/placed.json and saves them with POST /captures/<cid>/marks, into marks.json. Its
-    starred runs are shared too: /walkthrough/stars.json and POST /walkthrough/stars (shelfscan/stars.py)."""
-    page = walkthrough_page(app.config.get('WALKTHROUGH_DIR') or os.path.join(app.root_path, 'pages', 'walkthrough'))
-    if page is None:
-        return Response("The walkthrough's data isn't part of this deploy: pages/walkthrough/data/*-real.js are built outside "
-                        "the repository (see README.md).\n", status=503, mimetype='text/plain', headers={'Cache-Control': 'no-store'})
-    return stream(page, 'walkthrough.html', max_age=3600)
-
-
 @app.route('/walkthrough/marks')
-def walkthrough_marks():
-    """Its old address."""
-    return redirect('/walkthrough' + ('?' + request.query_string.decode() if request.query_string else ''))
+def walkthrough():
+    return redirect(url_for('runs.page'), code=301)
 
 
 @app.route('/credit', methods=['POST'])
@@ -219,27 +243,56 @@ def set_credit():
 
 @app.route('/captures', methods=['POST'])
 def create_capture():
-    if spent_today() >= DAILY_CAP: return index(error=f"Today's ${DAILY_CAP:.2f} limit is used up."), 429
     files = [f for f in request.files.getlist('photos') if f and f.filename][:10]
     if not files: return redirect(url_for('index'))
     category = request.form.get('category', 'cheap')
     if category not in CATEGORIES: abort(400)
-    try: minimum = max(1.0, float(request.form['minimum'])) if request.form.get('minimum') else None
-    except ValueError: minimum = None
-    publishers = {str(k): v for k, v in pipeline.parse_publishers(request.form.get('overrides')).items()}
-    settings = dict(category=category, overrides={str(k): v for k, v in pipeline.parse_overrides(request.form.get('overrides')).items()},
-                    publishers=publishers or None, minimum=minimum, note=request.form.get('note', '')[:300], second_read=request.form.get('second_read') == '1')
+    try:
+        minimum = float(request.form['minimum']) if request.form.get('minimum') else None
+        if minimum is not None and not math.isfinite(minimum):
+            raise ValueError('The minimum must be finite.')
+        raw = request.form.get('overrides')
+        publishers = {str(k): v for k, v in pipeline.parse_publishers(raw).items()}
+        settings = dict(category=category, overrides={str(k): v for k, v in pipeline.parse_overrides(raw).items()},
+                        publishers=publishers or None, minimum=max(1.0, minimum) if minimum is not None else None,
+                        note=request.form.get('note', '')[:300], second_read=request.form.get('second_read') == '1')
+        repo.encode({'settings': settings}, ('settings',))
+    except ValueError as exc:
+        return index(error=str(exc)), 400
+    try:
+        version.validate_logic()
+    except ValueError as exc:
+        return index(error=str(exc)), 503
     photos = [(secure_filename(f.filename), f.read()) for f in files]
-    cid = repo.find_capture(store, repo.fingerprint([data for _, data in photos]))
-    if cid: repo.update_settings(store, cid, settings)          # the same photos again: a new run of that capture
-    else: cid = repo.create_capture(store, photos, settings)['id']
-    queue_run(cid)
-    return redirect(url_for('capture_page', cid=cid))         # the page shows the newest run
+    prints = repo.fingerprint([data for _, data in photos])
+    with store.mutate():
+        cid = repo.find_capture(store, prints)
+        runs = repo.list_runs(store, cid) if cid else []
+        if cid:
+            current = version.current()['id']
+            same = repo.reusable_run(runs, current, settings)
+            if same and same.get('inputs'):
+                try:
+                    if version.inputs(store, version.current()) != same['inputs']:
+                        same = None
+                except (NotFound, ValueError):
+                    same = None
+            if same:
+                repo.update_settings(store, cid, settings)
+                return redirect(url_for('capture_page', cid=cid, run=same['id']))
+        if spent_today() >= DAILY_CAP:
+            return index(error=f"Today's ${DAILY_CAP:.2f} limit is used up."), 429
+        if cid:
+            repo.update_settings(store, cid, settings)
+        else:
+            cid = repo.create_capture(store, photos, settings)['id']
+        rid = queue_run(cid, settings=settings, runs=runs)
+    return redirect(url_for('capture_page', cid=cid, run=rid))
 
 
 def merged_into(cid):
     """The capture a merged capture's id now points to, or None."""
-    return repo.valid_id(cid) and not store.exists(repo.capture_key(cid)) and repo.resolve_alias(store, cid)
+    return repo.valid_id(cid) and repo.resolve_alias(store, cid)
 
 
 def chosen_run(cid):
@@ -260,13 +313,22 @@ def capture_page(cid):
     capture = capture_or_404(cid)
     if len(capture['photos']) == 1: return redirect(url_for('image_page', cid=cid, n=1, **request.args))     # its image page has it all
     runs, run, results = chosen_run(cid)
-    return render_template('capture.html', capture=capture, runs=runs, run=run, results=results, **run_parts(cid, runs, run),
-                           marks=marks.for_run(store, cid, results) if results else {})
+    photo_results = {photo['file']: photo for photo in (results or {}).get('photos', [])}
+    return render_template('capture.html', capture=capture, runs=runs, run=run, results=results,
+                           photo_results=photo_results, **run_parts(cid, runs, run))
 
 
 def run_parts(cid, runs, run):
     """What the runs section (_runs.html) needs besides the runs, and the page's refresh while any run is under way."""
-    return dict(busy=any(r['status'] in ('queued', 'running') for r in runs), baseline=version.baseline(), new_run_url=url_for('new_run', cid=cid),
+    from shelfscan import refsets
+    present = {v['id']: v['label'] for v in runs_web.versions(store)}
+    entry = next((v for v in version.entries() if run and v['id'] == run.get('version')), None)
+    try:
+        references = refsets.read(store, entry['reference']) if entry else []
+    except NotFound:
+        references = []
+    return dict(version_labels=present, current_version=version.current()['id'], reference_rows=references,
+                busy=any(r['status'] in ('queued', 'running') for r in runs), new_run_url=url_for('new_run', cid=cid),
                 run_arg={'run': run['id']} if run and request.args.get('run') else {},
                 results_url=run and url_for('run_results', cid=cid, rid=run['id']), credit=credit.remaining(HOME, ADMIN_KEY))
 
@@ -279,21 +341,29 @@ def image_page(cid, n):
     capture = capture_or_404(cid)
     if not 1 <= n <= len(capture['photos']): abort(404)
     runs, run, results = chosen_run(cid)
-    ph = results['photos'][n - 1] if results and n <= len(results['photos']) else None
+    ph = next((p for p in (results or {}).get('photos', []) if p['file'] == capture['photos'][n - 1]['file']), None)
+    records = books.feedback(store, cid) if ph else {}
+    mapped, _ = books.placed(store, run, records) if ph else ({}, set())
+    by_scan = {sid: book for book, sid in mapped.items()}
+    spines = [
+        dict(scan, feedback=records.get((cid, by_scan.get(scan['id'])), {}))
+        for scan in books.scans(store, run) if scan['photo'] == n
+    ] if ph else []
     # a capture of one image has no capture page: this page carries its runs too
-    parts = run_parts(cid, runs, run) if len(capture['photos']) == 1 else dict(
-        busy=bool(run) and run['status'] in ('queued', 'running'), run_arg={'run': run['id']} if run and request.args.get('run') else {})
+    parts = run_parts(cid, runs, run)
     return render_template('image.html', capture=capture, n=n, photo=capture['photos'][n - 1], runs=runs, run=run, results=results, ph=ph,
                            single=len(capture['photos']) == 1, **parts,
                            file_url=lambda name: url_for('run_file', cid=cid, rid=run['id'], name=name),
-                           marks=marks.for_run(store, cid, results) if ph else {}, marks_url=f'/captures/{cid}/marks')
+                           spines=spines)
 
 
 @app.route('/captures/<cid>/runs', methods=['POST'])
 def new_run(cid):
     capture_or_404(cid)
     if spent_today() >= DAILY_CAP: abort(429)
-    return redirect(url_for('capture_page', cid=cid, run=queue_run(cid, again=True)))
+    with store.mutate():
+        rid = queue_run(cid)
+    return redirect(url_for('capture_page', cid=cid, run=rid))
 
 
 @app.route('/captures/<cid>/runs/<rid>/files/<name>')

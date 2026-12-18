@@ -1,0 +1,220 @@
+{
+  "id": "printed-years",
+  "start": "shelves",
+  "nodes": [
+    {
+      "id": "shelves",
+      "kind": "pay",
+      "title": "Find the shelves",
+      "who": "Sonnet",
+      "record": "count",
+      "next": "read"
+    },
+    {
+      "id": "read",
+      "kind": "pay",
+      "title": "Read the spines",
+      "who": "Sonnet",
+      "record": "readings",
+      "next": "second?"
+    },
+    {
+      "id": "second?",
+      "kind": "question",
+      "q": "Rare shelf, second read on?",
+      "record": "second",
+      "next": {
+        "yes": "second",
+        "no": "dedupe"
+      }
+    },
+    {
+      "id": "second",
+      "kind": "pay",
+      "title": "Opus second read",
+      "who": "Opus",
+      "record": "second",
+      "next": "dedupe"
+    },
+    {
+      "id": "dedupe",
+      "kind": "check",
+      "title": "Seen twice? Keep one",
+      "record": "count",
+      "next": "closeup?"
+    },
+    {
+      "id": "closeup?",
+      "kind": "question",
+      "q": "Hard to read?",
+      "record": "closeup",
+      "next": {
+        "yes": "closeup",
+        "no": "rules"
+      }
+    },
+    {
+      "id": "closeup",
+      "kind": "pay",
+      "title": "Close-ups of unclear spines",
+      "who": "Sonnet",
+      "record": "closeup",
+      "next": "rules"
+    },
+    {
+      "id": "rules",
+      "kind": "check",
+      "title": "Rules: pull or lead so far?",
+      "record": null,
+      "next": "candidate?"
+    },
+    {
+      "id": "candidate?",
+      "kind": "question",
+      "q": "Pull or lead so far?",
+      "record": "candidate",
+      "next": {
+        "yes": "feet?",
+        "no": "final"
+      }
+    },
+    {
+      "id": "feet?",
+      "kind": "question",
+      "q": "Upright candidate?",
+      "record": "foot",
+      "next": {
+        "yes": "feet",
+        "no": "dates?"
+      }
+    },
+    {
+      "id": "feet",
+      "kind": "pay",
+      "title": "Read spine feet",
+      "who": "Sonnet",
+      "record": "foot",
+      "next": "dates?"
+    },
+    {
+      "id": "dates?",
+      "kind": "question",
+      "q": "Worth dating?",
+      "record": "printed",
+      "next": {
+        "yes": "dates",
+        "no": "notes?"
+      }
+    },
+    {
+      "id": "dates",
+      "kind": "pay",
+      "title": "Date the copies",
+      "who": "Sonnet",
+      "record": "printed",
+      "next": "notes?"
+    },
+    {
+      "id": "notes?",
+      "kind": "question",
+      "q": "Still a pull or lead?",
+      "record": "notes",
+      "next": {
+        "yes": "notes",
+        "no": "final"
+      }
+    },
+    {
+      "id": "notes",
+      "kind": "pay",
+      "title": "Opus bibliographic notes",
+      "who": "Opus",
+      "record": "notes",
+      "next": "final"
+    },
+    {
+      "id": "final",
+      "kind": "check",
+      "title": "Apply the rules, last time",
+      "record": "outcome",
+      "next": {
+        "pull": "pull",
+        "lead": "lead",
+        "not pulled": "not pulled",
+        "skipped": "skipped"
+      }
+    }
+  ],
+  "checks": [
+    {
+      "id": "g_identify",
+      "q": "Fill in what the spine lacks",
+      "group": "rules"
+    },
+    {
+      "id": "g_unread",
+      "q": "Can the title or author be read?",
+      "out": "skipped",
+      "group": "rules"
+    },
+    {
+      "id": "g_paperback",
+      "q": "Hardcover, or a paperback worth keeping?",
+      "out": "skipped",
+      "group": "rules"
+    },
+    {
+      "id": "g_collection",
+      "q": "Not a plain collection or anthology?",
+      "out": "skipped",
+      "group": "rules"
+    },
+    {
+      "id": "g_match",
+      "q": "Find matching sales",
+      "group": "rules"
+    },
+    {
+      "id": "g_signal",
+      "q": "Any sign it could be worth something?",
+      "out": "skipped",
+      "group": "rules"
+    },
+    {
+      "id": "g_onlysigned",
+      "q": "Not a title that only sells signed?",
+      "out": "not pulled",
+      "group": "rules"
+    },
+    {
+      "id": "g_club",
+      "q": "Not a book-club copy?",
+      "out": "not pulled",
+      "group": "rules"
+    },
+    {
+      "id": "g_reprint",
+      "q": "Not a modern reprint?",
+      "out": "not pulled",
+      "group": "rules"
+    },
+    {
+      "id": "g_adapt",
+      "q": "Not retold or abridged?",
+      "out": "not pulled",
+      "group": "rules"
+    },
+    {
+      "id": "g_falsefriend",
+      "q": "Not a common author's ordinary old copy?",
+      "out": "not pulled",
+      "group": "rules"
+    },
+    {
+      "id": "g_category",
+      "q": "Worth enough for this shelf type?",
+      "out": "not pulled",
+      "group": "rules"
+    }
+  ]
+}

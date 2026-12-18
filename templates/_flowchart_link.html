@@ -1,0 +1,5 @@
+{% macro flowchart_link(run, labels) %}
+{% if run.version in labels %}<a href="/flowcharts?version={{ run.version }}">{{ labels[run.version] }}</a>
+{% elif run.version %}{{ run.version }} · not on main{% if run.commit %} · {{ run.commit[:7] }}{% endif %}
+{% else %}Version unavailable{% endif %}
+{% endmacro %}

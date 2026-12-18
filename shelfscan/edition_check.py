@@ -21,7 +21,7 @@ import concurrent.futures as cf, json, re, urllib.request
 from . import images
 from .claude import HAIKU
 from .rules import house_of_sale, photo_id
-from .store import NotFound, open_store
+from .store import BlobStore, NotFound
 
 ARCHIVE = 'sales-photos/'           # sales-photos/<eBay photo id>.jpg, 800 px
 EBAY = 'https://i.ebayimg.com/images/g/{}/s-l800.jpg'
@@ -48,17 +48,14 @@ nothing, so say "unsure" unless something else (the publisher, the lettering on 
 when the photos don't show enough to tell, for example a title page only.
 
 Reply with JSON only: {"A": {"same": "yes|no|unsure", "why": "under 20 words"}, "B": ...}"""
-_store = None
-
-
-def sale_photo(sale):
+def sale_photo(store, sale):
     """The sale's listing photo (JPEG bytes) from the archive, else from eBay; None if neither has it."""
-    global _store
     pid = photo_id(sale)
     if not pid: return None
-    if _store is None: _store = open_store()
-    try: return _store.get_bytes(ARCHIVE + pid + '.jpg')
-    except NotFound: pass
+    try: return store.get_bytes(ARCHIVE + pid + '.jpg')
+    except NotFound:
+        if not isinstance(store, BlobStore):
+            return None
     try:
         req = urllib.request.Request(EBAY.format(pid), headers={'User-Agent': 'Mozilla/5.0 (compatible; TomeRaider/0.1)'})
         with urllib.request.urlopen(req, timeout=20) as r:
@@ -75,15 +72,22 @@ def spine(im, b):
     return images.jpeg(crop, 90)
 
 
-def ask(claude, im, b, sales, budget, fetch=sale_photo, prompt=PROMPT):
+def ask(claude, im, b, sales, budget, fetch, prompt=PROMPT, *, record='edition_check'):
     """One Haiku call comparing the spine with the sales' photos (those that can be had): [{id, house, price, same, why}]."""
+    attempt = {'attempted': False, 'failed': False}
+    b.setdefault('edition_attempts', {})[record] = attempt
     have = [(h, photo) for h in sales for photo in [fetch(h)] if photo]
     compared = [dict(id=photo_id(h), house=house_of_sale(h) or '', price=h['price']) for h, _ in have]
     if have:
         parts = ['Shelf spine:', spine(im, b)]
         for letter, (h, photo) in zip('ABCDE', have):
             parts += [f'Sold listing {letter}: "{h["title"]}"', photo]
-        text = claude.ask(HAIKU, None, prompt, 8000, 4000, budget, parts=parts, effort='high')
+        attempt['attempted'] = True
+        try:
+            text = claude.ask(HAIKU, None, prompt, 8000, 4000, budget, parts=parts, effort='high')
+        except Exception:
+            attempt['failed'] = True
+            raise
         m = re.search(r'\{.*\}', text, re.S)
         try: reply = json.loads(m.group(0)) if m else {}
         except ValueError: reply = {}
@@ -94,21 +98,21 @@ def ask(claude, im, b, sales, budget, fetch=sale_photo, prompt=PROMPT):
     return compared
 
 
-def compare(claude, im, b, sales, budget, fetch=sale_photo):
+def compare(claude, im, b, sales, budget, fetch):
     """Sets b['edition_check'] for a leatherbound copy: which of its title's sales show its edition."""
     compared = ask(claude, im, b, sales, budget, fetch)
     b['edition_check'] = dict(model=HAIKU, compared=compared, matched=[c['id'] for c in compared if c.get('same') == 'yes'])
 
 
-def compare_first(claude, im, b, picks, budget, fetch=sale_photo):
+def compare_first(claude, im, b, picks, budget, fetch):
     """Sets b['first_photos'] for a copy valued from first editions. picks: [(kind, sale)] from rules.first_candidates."""
-    compared = ask(claude, im, b, [h for _, h in picks], budget, fetch, FIRST_PROMPT)
+    compared = ask(claude, im, b, [h for _, h in picks], budget, fetch, FIRST_PROMPT, record='first_photos')
     kinds = {photo_id(h): k for k, h in picks}
     for c in compared: c['kind'] = kinds.get(c['id'], '')
     b['first_photos'] = dict(model=HAIKU, compared=compared)
 
 
-def run(claude, im, wants, budget, fetch=sale_photo, how=compare):
+def run(claude, im, wants, budget, fetch, how=compare):
     """wants: [(book, sales)] from rules.evaluate, compared by how (compare, or compare_first for evaluate's firsts), four
     at a time; returns how many were compared. A copy whose call fails is left uncompared (a leatherbound one is listed to
     check)."""

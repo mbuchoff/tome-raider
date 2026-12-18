@@ -1,18 +1,20 @@
 {% extends 'base.html' %}
+{% set show_tabs = true %}
+{% set main_tab = '/' %}
+{% from '_flowchart_link.html' import flowchart_link %}
 {% block body %}
 <div class="titlebar"><h1>Scan a shelf</h1>
   {% if credit and credit.amount is not none %}<div class="credit" title="Credit left on the Anthropic account"><strong>${{ '%.2f' % credit.amount }}</strong> left
     <div class="small muted">Claude credit · {{ credit.as_of[11:16] }} UTC</div>{% if credit.error %}<div class="small muted">{{ credit.error }}</div>{% endif %}</div>
   {% else %}<div class="credit small muted">Credit left: not shown ({{ credit.error if credit else 'unavailable' }})</div>{% endif %}
 </div>
-<p class="card walklink"><a href="{{ url_for('walkthrough') }}"><strong>Walk through the runs →</strong></a><br>
-  <span class="small muted">27 stored runs, book by book: each step and check that can drop a book, the old run beside the new one, and the marks and starred runs (marks are saved to the app)</span></p>
+<p><a href="/runs">Runs and flowcharts →</a></p>
 <details class="card"><summary><strong>How to use it</strong></summary>
   <ul class="small">
     <li>Stand square to the shelf and take the photo at full resolution, about 15–30 spines across. Several photos of the same section can go in one scan.</li>
     <li>Pick the shelf category first: it sets how strict the rules are and the minimum value ($50 on thrift and cheap shelves, $100 on rare ones). Extremely rare and signed shelves have no minimum: they list every book with a sign of value in check order, likeliest value first, and look for signed stickers. If one photo mixes shelves, say so below, counting shelves from the top.</li>
     <li>A pull means "worth a look", not "valuable". The <em>Check</em> line on each card says what to confirm in hand; the spine crop is the surest way to find it.</li>
-    <li>Please mark each pull <em>Worth it</em> or <em>Not worth it</em>, and mark <em>Should pull</em> on any book in the "not pulled" list that was a find. That's how the rules get tuned.</li>
+    <li>Mark any spine <em>Should pull</em> or <em>Should not pull</em> so its decision can be compared across versions. That's how the rules get tuned.</li>
     <li>After about 20 idle minutes the app sleeps, and the first page takes 30–60 seconds to wake it.</li>
   </ul>
 </details>
@@ -57,10 +59,10 @@
 </details>
 
 <h2>Recent captures</h2>
-<p class="small muted">A capture is the photos as uploaded; each run reads them with the code as it stood then. Open a capture to run it again with the current code, or see <a href="{{ url_for('marks.eval_page') }}">how runs score against the marks</a>. Story collections, anthologies and omnibuses are left out unless they're on the <a href="{{ url_for('collections.page') }}">collections whitelist</a>.</p>
+<p class="small muted">A capture is the photos as uploaded; each run reads them with the code as it stood then. Open a capture to run it again with the current code, or see <a href="/compare">how runs score against the marks</a>. Story collections, anthologies and omnibuses are left out unless they're on the <a href="{{ url_for('collections.page') }}">collections whitelist</a>.</p>
 {% if captures %}
 <div class="scroll"><table>
-  <tr><th>When (UTC)</th><th>Photos</th><th>Category</th><th>Runs</th><th>Pulls</th><th>Marked</th><th>Total Cost</th><th>Latest Baseline (UTC)</th></tr>
+  <tr><th>When (UTC)</th><th>Photos</th><th>Category</th><th>Runs</th><th>Pulls</th><th>Marked</th><th>Total Cost</th><th>Latest Flowchart (UTC)</th></tr>
   {% for c in captures %}{% set r = c.latest_run or {} %}
   <tr>
     <td><a href="{{ url_for('capture_page', cid=c.id) }}">{{ c.created[:16].replace('T', ' ') }}</a></td>
@@ -70,7 +72,7 @@
     <td>{% if r.pulls is not none %}{{ r.pulls }}{% if r.leads %} + {{ r.leads }} lead{{ 's' if r.leads != 1 }}{% endif %}{% endif %}</td>
     <td>{{ c.marks or '' }}</td>
     <td>{% if c.total_cost is not none %}${{ '%.2f' % c.total_cost }}{% endif %}</td>
-    <td>{% if is_current_baseline(r.baseline) %}<span title="{{ commit_time(r.baseline) }} UTC, commit {{ r.baseline.sha }}">latest</span> (<code class="small">{{ r.baseline.sha[:7] }}</code>){% elif r.baseline and r.baseline.sha %}<span title="commit {{ r.baseline.sha }}">{{ commit_time(r.baseline) }}</span> (<code class="small">{{ r.baseline.sha[:7] }}</code>){% elif r %}<span class="muted small">before git</span>{% endif %}</td>
+    <td>{% if r %}{{ flowchart_link(r, version_labels) }}{% endif %}</td>
   </tr>
   {% endfor %}
 </table></div>

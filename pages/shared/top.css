@@ -1,0 +1,6 @@
+.top { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 2rem; padding: .8rem max(1rem, calc((100vw - 1320px)/2)); border-bottom: 1px solid #c3ccc7; background: #fff; font-family: system-ui, sans-serif; }
+.top nav { display: flex; flex-wrap: wrap; gap: .45rem 1rem; }
+.top a { padding: .18rem .45rem; border-radius: .25rem; color: #164c61; text-underline-offset: .2em; }
+.top .brand { font-weight: 750; white-space: nowrap; text-decoration: none; }
+.top a[aria-current="page"] { background: #245747; color: #fff; }
+.top a:focus-visible { outline: 3px solid #835110; outline-offset: 3px; }

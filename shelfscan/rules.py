@@ -4,6 +4,7 @@ Each book gets a decision ('pull', 'not pulled', or 'skip' for books left out si
 value from the price file when there is one, and the text for the results page."""
 import difflib, json, os, re
 from urllib.parse import quote_plus
+from . import decision_log
 from .refdata import DATA, SIGNED_SALE, median, name_words, same_person, surnames, tokens, words
 
 CATEGORIES = {'thrift': 'Thrift store', 'cheap': 'Cheap bookshop', 'rare': 'Rare bookshop', 'extreme': 'Extremely rare', 'signed': 'Signed shelf'}
@@ -260,14 +261,14 @@ def relevant_comps(hits, fmt, signed_ok, house=None):
     """Narrow sold listings to ones like this copy: the same leather publisher or none, same format, unsigned unless
     signatures count, no lots or reprints. Sales from the paperback and book-club list are of their kind whatever they say."""
     hits = [h for h in same_house(hits, house) if not several_books(h['title']) and not FACSIMILE_LIBRARY.search(h['title'])]
-    hits = [h for h in hits if h.get('kind') or not LOT_WORDS.search(h['title'])] or hits
-    if fmt == 'paperback':
+    hits = decision_log.answer('g_clean_sales?', [h for h in hits if h.get('kind') or not LOT_WORDS.search(h['title'])]) or hits
+    if decision_log.answer('g_sales_format?', fmt == 'paperback'):
         hits = [h for h in hits if h.get('kind') == 'paperback' or PAPERBACK_WORDS.search(h['title']) or PAPERBACK_HOUSES.search(h['title'])]
     else:
         hc = [h for h in hits if not PAPERBACK_WORDS.search(h['title'])]
-        hits = hc or hits
+        hits = decision_log.answer('g_hardcover_sales?', hc) or hits
     only_signed = bool(hits) and all(is_signed(h) for h in hits)
-    if not signed_ok:
+    if decision_log.answer('g_sales_unsigned?', not signed_ok):
         hits = [h for h in hits if not is_signed(h)]
     return hits, only_signed
 
@@ -295,16 +296,22 @@ def wants_author(b, ref):
     was read but no author, not even a surname, that the notes haven't named one for and that hasn't been looked up yet,
     and whose title finds no sales on its own, the whole-title match included."""
     title = clean(b.get('title'))
-    if not bare_title(title) or PARTIAL.search(b.get('title') or '') or (b.get('format') or '').lower() == 'paperback': return False
-    if 'lookup' in b or name_words(clean(b.get('author'))): return False
+    if not bare_title(title) or PARTIAL.search(b.get('title') or '') or (b.get('format') or '').lower() == 'paperback':
+        decision_log.visit('catalog_sales?', 'ineligible')
+        return False
+    if 'lookup' in b or name_words(clean(b.get('author'))):
+        decision_log.visit('catalog_sales?', 'ineligible')
+        return False
     notes = b.get('notes') or {}
-    if clean(notes.get('author')) and notes.get('confidence') in ('high', 'medium'): return False
+    if clean(notes.get('author')) and notes.get('confidence') in ('high', 'medium'):
+        decision_log.visit('catalog_sales?', 'ineligible')
+        return False
     year = spine_year(b.get('spine_text'), title)
     old = (b.get('look') or '').lower() in ('old', 'antique') or bool(year and year < 1970)
     foot = b.get('foot') or {}
     imprint = clean(b.get('imprint'))
     if clean(foot.get('imprint')) and (not imprint or '?' in imprint): imprint = clean(foot['imprint'])
-    return not ref.comps('', title, old, imprint=imprint)[0]
+    return not decision_log.answer('catalog_sales?', ref.comps('', title, old, imprint=imprint)[0])
 
 
 def assess(b, category, ref, minimum):
@@ -334,13 +341,15 @@ def assess(b, category, ref, minimum):
         out['identified'] = author
         out['signals'].append(f"author found in {found.get('source') or 'a catalog'} as {author}")
     if (not imprint or '?' in imprint) and clean(notes.get('publisher')): imprint = clean(notes['publisher'])
-    if unreadable(b):
-        if category == 'rare' and look == 'antique' and b.get('legibility') != 'unreadable':
+    decision_log.visit('g_identify', out.get('identified'))
+    if decision_log.answer('g_unread', unreadable(b)):
+        if decision_log.answer('g_antique?', category == 'rare' and look == 'antique' and b.get('legibility') != 'unreadable'):
             out['decision'], out['reason'] = 'not pulled', 'title unreadable; an antique on a rare shelf, so check it in person'
             return out
         out['reason'] = 'unreadable'
         return out
     year = spine_year(b.get('spine_text'), title)
+    decision_log.visit('g_age', str(year) if year else None)
     if year and year < 1970:            # a date printed on the spine beats the model's guess at how old the book looks
         look = 'antique' if year < 1925 else 'old'
     old = look in ('old', 'antique')
@@ -351,13 +360,14 @@ def assess(b, category, ref, minimum):
     # on its spine, a sticker or a tag (the bookshop, 8 November 2026). It is valued from signed sales of its title; other
     # copies never are. A book the note says isn't signed isn't, whatever its shelf.
     said = b.get('from_note') or ''
-    signed_copy = (signed_shelf or said == 'signed' or signed_label(marks)) and said != 'not signed'
+    signed_copy = decision_log.answer('g_signed_copy?', (signed_shelf or said == 'signed' or signed_label(marks)) and said != 'not signed')
 
     # paperbacks are skipped silently unless whitelisted, sold as first-edition paperbacks on the bookshop's paperback and
     # book-club list, or by an always-check author; an unclear format is treated as a hardcover
-    wl = whitelist_match(ref, author, title, imprint, look, text) if fmt == 'paperback' else []
-    listed_pb = ref.comps(author, title, old, kind='paperback')[0] if fmt == 'paperback' else []
-    if fmt == 'paperback' and not wl and not listed_pb and not ref.always_pb.search(author + ' ' + b.get('spine_text', '')):
+    wl = whitelist_match(ref, author, title, imprint, look, text) if decision_log.answer('g_paperback', fmt == 'paperback') else []
+    listed_pb = decision_log.answer('g_pb_sales?', ref.comps(author, title, old, kind='paperback')[0]) if fmt == 'paperback' else []
+    if fmt == 'paperback' and decision_log.answer('g_pb_eligible?',
+            not wl and not listed_pb and not ref.always_pb.search(author + ' ' + b.get('spine_text', ''))):
         out['reason'] = 'paperback not on the whitelist'
         return out
 
@@ -367,10 +377,12 @@ def assess(b, category, ref, minimum):
     coll_ok = ref.collections.whitelisted(b) if kind else None
     if kind and not coll_ok:
         imp0 = ref.rx['collectible_imprints'].search(' '.join([imprint, b.get('spine_text') or '', foot_text]))
-        if not (ref.rx['illustrators'].search(text) or imp0 or LIMITED_MARK.search(marks)):
+        if decision_log.answer('g_collection', not (ref.rx['illustrators'].search(text) or imp0 or LIMITED_MARK.search(marks))):
             out['reason'] = 'collection or anthology not on the whitelist'
             out['collection'] = dict(kind=kind, how=how)
             return out
+    else:
+        decision_log.visit('g_collection', 'no')
 
     sig = out['signals']
     if said in ('signed', 'not signed'): sig.append(f"{said}, as the scan's note says")
@@ -386,12 +398,14 @@ def assess(b, category, ref, minimum):
     # a book about a person, by someone else (Mark Schorer's Sinclair Lewis): valued only from sales of the book itself
     subject = clean(notes.get('about')) or (title if ref.is_author_name(title) else '')
     about = bool(subject) and not (author and same_person(subject, author, ref.single_names))
-    if about: sig.append(f'about {subject}, so valued only from its own sales')
+    if decision_log.answer('g_about?', about): sig.append(f'about {subject}, so valued only from its own sales')
 
     # evidence from the reference data
     adaptation = ADAPTATION.search(' '.join([title, marks, b.get('spine_text') or '']))
-    hits, author_known = ref.comps(author, title, old, about=about, imprint=imprint, alone=from_catalog) if not adaptation else ([], bool(author))
+    hits, author_known = decision_log.lookup(ref.comps, author, title, old, about=about, imprint=imprint,
+                                               alone=from_catalog) if not decision_log.answer('g_adapt_sales?', adaptation) else ([], bool(author))
     if listed_pb: hits = listed_pb + hits
+    decision_log.visit('g_sales_route')
     title_hits = hits                   # before a book-club copy's or a leather edition's narrowing
     # a publisher whose sales value only its own copies must be read as text, on the spine or at its foot: the foot
     # close-up's guess from an emblem ("gold circular emblem": Easton Press) has been wrong. The user can name it too, in
@@ -406,16 +420,19 @@ def assess(b, category, ref, minimum):
         named = re.sub(r'[?\s]', '', read_imprint + clean(foot.get('imprint')))      # some other publisher read on it
         house = ANY_LEATHER if old or named else EASTON_OR_FRANKLIN
     ef_title = house == EASTON_OR_FRANKLIN and any(house_of_sale(h) in LEATHER for h in hits)     # they sold this title
-    if house == EASTON_OR_FRANKLIN:
+    decision_log.visit('g_house', house or 'ordinary')
+    if decision_log.answer('g_leather?', house == EASTON_OR_FRANKLIN):
         check = b.get('edition_check')
         if check is None:                   # not compared yet: the pipeline compares it, then the rules run again
             out['edition_candidates'] = edition_candidates(hits)
+            decision_log.visit('g_leather_sales', 'queued' if out['edition_candidates'] else 'no candidate photos')
             hits = []
             out['quick'].append('Leatherbound with no publisher on the spine: check whether it is Easton Press or Franklin Library, and which edition')
         else:
             same = set(check.get('matched') or [])
             hits = [h for h in hits if photo_id(h) in same]
             n = len(check.get('compared') or [])
+            decision_log.visit('g_leather_sales', 'matched' if hits else 'no matching photos')
             if hits:
                 houses = {house_of_sale(h) for h in hits}
                 house = houses.pop() if len(houses) == 1 and None not in houses else ANY_LEATHER
@@ -432,11 +449,14 @@ def assess(b, category, ref, minimum):
             else 'book-club copy (club logo at the foot of the spine)' if (foot.get('book_club') or '').lower().startswith('yes') and not imp
             else 'book-club copy' if ref.rx['book_club_sure'].search(bc_text) and '?' not in marks else '')
     sells = bool(hits)                  # the title's ordinary sales: a book-club copy of a title that sells is said to be left out
-    if club: hits, author_known = ref.comps(author, title, old, about=about, kind='book club', imprint=imprint, alone=from_catalog)
+    if decision_log.answer('g_club_lookup?', club):
+        decision_log.visit('g_club_sales')
+        hits, author_known = ref.comps(author, title, old, about=about, kind='book club', imprint=imprint, alone=from_catalog)
+    decision_log.visit('g_price_filters')
     comps, only_signed = relevant_comps(hits, fmt, signed_copy, house)
     later = LATER_EDITION.search(' '.join([b.get('spine_text') or '', marks, foot_text]))
     def first_of_later(h): return bool(later) and bool(FIRST_EDITION_SALE.search(h['title']))
-    if later and any(map(first_of_later, comps)):
+    if decision_log.answer('g_later_printing?', later and any(map(first_of_later, comps))):
         comps = [h for h in comps if not first_of_later(h)]
         sig.append(f'the spine says {later.group(0)}, so first-edition sales are left out')
 
@@ -446,7 +466,7 @@ def assess(b, category, ref, minimum):
     # a sale dated long before the work was first published is another book with its title (a leaf of a 15th-century
     # book for a 20th-century novel): the bookshop, "year on sold listing should have told you it was a different book"
     older = [h for h in comps if first_year and (listing_year(h['title'], title) or 9999) < first_year - 10]
-    if older:
+    if decision_log.answer('g_sales_predate?', older):
         comps = [h for h in comps if h not in older]
         sig.append(f"first published {first_year}, so {len(older)} sale{'s' if len(older) != 1 else ''} dated long before then left out")
     printed = b.get('printed') if not year else None
@@ -458,7 +478,7 @@ def assess(b, category, ref, minimum):
     out_of_years = [h for h in comps if h.get('year') and not lo <= h['year'] <= hi]
     own_years = bool(year) or bool(printed and printed.get('from')) or bool(modern)
     undated_out = [h for h in comps if not h.get('year')] if own_years and any(h.get('year') for h in comps) else []
-    if own_years and (out_of_years or undated_out):
+    if decision_log.answer('g_copy_years?', own_years and (out_of_years or undated_out)):
         n = len(out_of_years) + len(undated_out)
         left = f"{n} sale{'s' if n != 1 else ''} not dated to those years left out"
         if year: sig.append(f'the spine says {year}, so {left}')
@@ -486,17 +506,18 @@ def assess(b, category, ref, minimum):
     whole_sets = [h for h in comps if is_set(h)] if not SET_LISTING.search(title) else []   # "A Set of Six" is one book
     only_sets = bool(whole_sets) and len(whole_sets) == len(comps)
     own_sets = [h for h in whole_sets if not other_edition(h)]
+    decision_log.visit('g_set_sales', 'set only' if only_sets else 'mixed' if whole_sets else 'single volumes')
     if whole_sets and not only_sets: comps = [h for h in comps if h not in whole_sets]
     elif own_sets:
         out['checks'].append(f"Complete sets sold for a median of {fmt_money(median([h['price'] for h in own_sets]))}; a partial set is worth much less")
-    elsewhere = [h for h in comps if other_edition(h)]
+    elsewhere = decision_log.answer('g_other_editions?', [h for h in comps if other_edition(h)])
     comps = [h for h in comps if not other_edition(h)]
     # a signed copy is valued from signed sales of its title, or from its unsigned ones where there are none or they sold for
     # more: a signed copy always outsells an unsigned one (the bookshop, 8 November 2026)
     st = [h for h in comps if is_signed(h)] if signed_copy else []
     unsigned = [h for h in comps if not is_signed(h)]
     if st and unsigned and median([h['price'] for h in unsigned]) > median([h['price'] for h in st]): st = []
-    if st: comps = st
+    if decision_log.answer('g_signed_value?', st): comps = st
     elif signed_copy: comps = unsigned
     if comps:
         out['value'] = median([h['price'] for h in comps])
@@ -547,7 +568,8 @@ def assess(b, category, ref, minimum):
         return out
 
     # on shelves read in check order, an author with several sales in the price file is enough to list the book
-    ac = same_house(ref.author_comps(author), house) if check_order and not about and not late else []     # about someone: its own sales only
+    ac = same_house(ref.author_comps(author), house) if decision_log.answer(
+        'g_author_sales?', check_order and not about and not late) else []     # about someone: its own sales only
     any_signal = bool(comps or freq or watch or ill or imp or mk or wl or len(ac) >= 3)
     # a leatherbound copy whose edition no sale photo matched (or that wasn't compared) is listed to check: on rare shelves
     # always, elsewhere when Easton or Franklin sold its title, so leather bibles and albums on thrift shelves stay out
@@ -580,24 +602,26 @@ def assess(b, category, ref, minimum):
             out['first_candidates'] = first_candidates(title_hits, club_sales)
         elif first_photo_line(b['first_photos'].get('compared') or []):
             out['quick'].append(first_photo_line(b['first_photos']['compared']))
-    if not any_signal and not signed_shelf and not lead_only:
+    if decision_log.answer('g_signal', not any_signal and not signed_shelf and not lead_only, invert=True):
         if club and sells: return no(club)
         out['reason'] = 'no signal'
         return out
     # a copy not clearly signed, of a title that sold only signed, is not a pull, whatever else it shows (the bookshop,
     # 8 November 2026)
-    if only_signed and not comps and not signed_copy and not wl: return no('this title sold for over $50 only when signed')
+    if decision_log.answer('g_onlysigned', only_signed and not comps and not signed_copy and not wl): return no('this title sold for over $50 only when signed')
     if cue: sig.append(f'"{cue.group(0).lower()}" on the spine')
 
     # exclusions
-    if club and not (comps or first_check): return no(club)
+    if decision_log.answer('g_club', club and not (comps or first_check)): return no(club)
     if ref.rx['book_club_possible'].search(marks): out['quick'].append('Possibly a book-club copy')
     rp = ref.rx['reprint_publishers'].search(' '.join([imprint, b.get('spine_text') or '', foot_text]))
-    if rp: return no(f'modern reprint ({rp.group(0).title()})')
-    if adaptation and not (ill or imp or mk):
+    if decision_log.answer('g_reprint', rp): return no(f'modern reprint ({rp.group(0).title()})')
+    if decision_log.answer('g_adapt', adaptation and not (ill or imp or mk)):
         return no('retold or abridged edition, without an illustrator or collectible publisher')
     own_house = house not in (None, ANY_LEATHER, EASTON_OR_FRANKLIN) or ef_title     # Easton's Dickens isn't an ordinary old copy
-    if ref.rx['false_friend_authors'].search(author + ' ' + title) and not own_house and not signed_copy and (lead_only or (not (matched and old) and not (look == 'antique' and hard))):
+    if decision_log.answer('g_falsefriend', ref.rx['false_friend_authors'].search(author + ' ' + title)
+                           and not own_house and not signed_copy
+                           and (lead_only or (not (matched and old) and not (look == 'antique' and hard)))):
         return no('common author whose old copies are usually ordinary')
     if re.search(r'ex-?lib|library (label|stamp|sticker|mark)', marks, re.I):
         out['quick'].append('Ex-library copy')
@@ -612,23 +636,25 @@ def assess(b, category, ref, minimum):
 
     # the category's rule
     val = out['value']
-    if check_order:
+    if decision_log.answer('g_category', check_order):
+        decision_log.visit('g_check_order')
         # no minimum: every candidate is listed, ordered by the likeliest value the evidence gives. A copy whose title has no
         # sales: a signed one from its author's signed sales, else from the author's other books, both rough guides (an
         # author's signed sales can be letters or paintings)
-        sc = same_house(ref.signed_comps(author), house) if signed_copy and not comps and not about else []
+        sc = same_house(decision_log.unrecorded(ref.signed_comps, author), house) if signed_copy and not comps and not about else []
         if sc: estimate(sc, 'signed copies by this author (a rough guide)', rough=True)
         elif not comps and len(ac) >= 3: estimate(ac, "this author's other books (a rough guide)", rough=True)
         ok = True
-    elif first_check: ok = True                 # a possible first edition or collectable printing: a lead to check
-    elif unmatched: ok, lead_only = True, True
-    elif val is not None and val < minimum and not wl:
+    elif decision_log.answer('g_first_lead?', first_check): ok = True                 # a possible first edition or collectable printing: a lead to check
+    elif decision_log.answer('g_leather_lead?', unmatched): ok, lead_only = True, True
+    elif decision_log.answer('g_minimum?', val is not None and val < minimum and not wl):
         return no(f'matching sales median {fmt_money(val)}, under the {fmt_money(minimum)} minimum')
-    elif not old and not matched and not (ill or imp or mk or wl) and category != 'extreme':
-        if category != 'rare': return no('modern copy by a collected author, with no sales of this title')
+    elif decision_log.answer('g_modern_no_sales?', not old and not matched and not (ill or imp or mk or wl) and category != 'extreme'):
+        if decision_log.answer('g_modern_rare?', category != 'rare', invert=True):
+            return no('modern copy by a collected author, with no sales of this title')
         ok, lead_only = True, True          # on a rare shelf, a lead to check rather than a pull
         sig.append('no sales of this title')
-    elif not old and matched and len(comps) < 2 and category in ('thrift', 'cheap') and not (imp or mk or wl or listed_pb):
+    elif decision_log.answer('g_one_sale?', not old and matched and len(comps) < 2 and category in ('thrift', 'cheap') and not (imp or mk or wl or listed_pb)):
         return no('only one sale of this title, and this looks like a later modern copy')
     elif category == 'thrift':
         ok = bool(wl or (listed_pb and matched)) or (bool(matched or freq or watch) and old and hard) or (matched and author_known and old and val is not None)
@@ -636,6 +662,7 @@ def assess(b, category, ref, minimum):
         ok = bool(wl or (listed_pb and matched)) or ((matched or freq or watch or ill or imp) and old) or bool(imp or mk) or (matched and author_known and fmt != 'paperback')
     else:   # rare: everything plausible, ranked by value
         ok = True
+    decision_log.visit('g_shelf_evidence', category, when=not check_order)
     if not ok:
         if matched and not old: return no('title sells, but this looks like a later modern copy')
         return no('not enough evidence for this shelf category')
@@ -713,7 +740,7 @@ def evaluate(books, shelf_category, ref, minimum_for, wants=None, firsts=None):
     for b in books:
         # a book in a section the scan's note calls signed is on a signed shelf (the bookshop: "a book section or shelf")
         cat = 'signed' if b.get('from_note') == 'signed' else shelf_category(b['shelf'])
-        a = assess(b, cat, ref, minimum_for(cat))
+        a = decision_log.assess(assess, b, cat, ref, minimum_for(cat))
         candidates = a.pop('edition_candidates', None)
         if candidates and wants is not None: wants.append((b, candidates))
         candidates = a.pop('first_candidates', None)

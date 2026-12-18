@@ -5,7 +5,9 @@ A proof of concept that spots the books worth pulling in bookshelf photos.
 A small web app that follows automation plan v4. You upload shelf photos and pick the shelf category, and it returns the books worth pulling. Each pull comes with a numbered box on the photo, a crop of its spine, where to find it, why it's flagged, what to check in hand, matching sales from the price file, and Terapeak, eBay and AbeBooks lookup links.
 
 ## How it works
-Each upload is a **capture**: the photos and the settings given with them. Each pass of the pipeline over a capture is a **run**, which records the **baseline** it ran on (the code's git commit and its time, from `version.json` written by deploy.sh, or empty for runs from before the code was in git). A capture's page lists its runs and shows any one of them; "Run against the current baseline" starts a new run on the same photos after the rules change, and saved responses mean it only pays for calls the new code makes that the old one didn't. Marks belong to the capture, so they carry over to its new runs (see DESIGN.md).
+A **Capture** keeps the shelf photos and their settings. Each **Run** reads one Capture and records the flowchart
+**Version** it used. Repeated uploads with identical photos and settings reuse a finished Run on that Version.
+The Run button starts a fresh read.
 
 The worker copies a capture's photos into a temporary folder on the app's disk, runs the steps below there, then saves the run's results and images to the store and deletes the folder.
 
@@ -21,7 +23,7 @@ The worker copies a capture's photos into a temporary folder on the app's disk, 
    - **a book with no author on the spine** (the SME's note of 29 October 2026, settled 8 November) is found by its whole title alone when it has two distinctive words or more, the title stands alone in the listings ("The Red Barn" isn't "The Red Barn Mystery"), they agree on another word, it isn't a common phrase (more than 20 listings), and a publisher the spine shows clearly is in them. If its title still finds nothing, `shelfscan/catalogs.py` looks it up in **Open Library**, then the **Internet Archive** (free, about a second a book), before the rules run: a record counts when it has the same title, a person as author, the spine's publisher if it shows one and the record names any, and a year that fits the spine's look; most of the records must agree. The author found is used like one read on the spine, the card says where it came from, and it's kept with the reading so replays don't ask again. Sales found with it count only where the title stands alone in the listing. Chosen over the Library of Congress (about 7 seconds a title), Wikidata (almost no books) and a web search (about a cent a book): on 145 hand-checked authorless books from the shop's photos, it named the right author for 47 and a wrong one for 4. `tests/catalogs_check.py` checks it offline;
    - on rare and extremely rare shelves, antique books, and old ones whose spine shows illustrations, a translation or a small press, are listed as **lesser-known leads** (blue) when the price file has nothing on them;
    - several copies of one title share a single entry and number, the most promising copy first;
-   - **story collections, anthologies and omnibuses** are treated like paperbacks: left out unless their title is on the whitelist (the SME's rule, since most sell for little). A book is recognised by its title ("stories", "novels", "anthology"...), by the form the notes give it (they have the last word), or, if the notes give none, by the list of collections found in the price file. Illustrated and fine-press editions are kept anyway. The SME keeps the whitelist on the **Collections** page: Keep or Leave out with an optional note for each collection found in the sales data, plus titles added by hand; `data/rules.json` holds the built-in entries (The Bachman Books). `tools/classify_collections.py` rebuilds the list in the store when the price file changes;
+   - **story collections, anthologies and omnibuses** are treated like paperbacks: left out unless their title is on the keep list (the SME's rule, since most sell for little). A book is recognised by its title ("stories", "novels", "anthology"...), by the form the notes give it (they have the last word), or, if the notes give none, by the list of collections found in the price file. Illustrated and fine-press editions are kept anyway. The read-only **Collections** page shows the pinned catalogue and the keep list from the Version's `data/rules.json`. `tools/classify_collections.py` rebuilds the catalogue from sales files;
    - **extremely rare and signed shelves** are priced high already, so they have no minimum value, and age alone (an antique look) doesn't list a book there. Every book with a sign of value is listed in one **check order**, likeliest value first, with a short table at the top of the photo giving each book's place, likely value and the first thing to check. The likely value comes from the best evidence there is: sales of this title, then, for a title with none, the lower quartile of the author's signed sales (for a signed copy) or of the author's other sales (rough guides; an author with three or more sales also counts as a sign of value on these shelves). Books with no price evidence come last, strongest signs first. On these shelves the reading prompt also asks for **signed stickers** on spines and jackets.
    - **Signed copies** (the SME's rules of 8 November 2026): a copy is signed when its shelf is a signed one, the scan's note puts it in a signed section, or its spine, a sticker or a tag says so plainly ("signed?" and "possibly signed" don't count), on any shelf. A signed copy is valued from signed sales of its title; with none, or where they sold for less, from its unsigned sales, which a signed copy always outsells ("a signature adds to it"). Any other copy is valued from unsigned sales only, and one whose title sold only signed is not pulled. A sale counts as signed when its listing says so: the first-editions table's "Signed?" column flags any listing with "sign" in it ("The Sign of the Four"), so it isn't read.
    - **The scan's note** says which books are signed, not signed, book-club copies or one publisher's, by shelf and landmark books, so it can cover part of a shelf ("Top left shelf 1 is signed up until Asimov books, which aren't signed"). Once every photo is read, one text-only Sonnet call (about a cent) sees the note and each photo's books shelf by shelf, left to right, and names the books it covers (`shelfscan/scan_note.py`). A book in a signed section is treated as on a signed shelf; one the note calls not signed isn't signed, whatever its shelf; a book-club copy is valued from book-club sales. Each photo's results say what the note was taken to mean. Anything else in the note isn't used.
@@ -32,29 +34,28 @@ The worker copies a capture's photos into a temporary folder on the app's disk, 
    - **Minimum value:** a book is flagged only if its matching sales clear the shelf's minimum.
    - **Category rules:** each shelf category has its own rule.
 
-   The reference data is in `data/`: the price file, `rules.json` (whitelist, publisher lists and minimums), the frequent authors and the watch list.
+   The rules, frequent authors and watch list live in `data/`. Each Version pins its sales files and catalogue by reference set.
 
    **Bindings:** a hardcover without its dust jacket (pictorial boards, plain cloth) is easily read as a paperback at shelf scale, and a paperback is skipped before any later check could see it. So after a first pass of the rules, on rare and extremely rare shelves, a spine skipped as a paperback is looked at again when its author is known and its title, as a hardcover, would be valued from its own sales at or above the minimum, at least one of them not described as a paperback. Sonnet sees those spines enlarged (up to 24 per photo; under half a cent a photo in testing, plus the usual checks of any book it brings back) and says hardcover, paperback or unclear from how each is bound. A hardcover goes back through the rules as one, and then gets every check below that a pull or lead gets; the reading keeps the answer and the format first read (`binding`). The SME approved it on 23 November 2026.
 
    **Spine feet:** after a first pass of the rules, the feet of the pulls' and leads' spines are read again from enlarged close-ups (up to 36 per photo, about 1–2¢), where publishers, reprint series and book clubs put their names and logos. A book-club logo there (such as Book Club Associates' boxed "bca") or a reprint imprint drops the book, a collectible imprint adds it, and the rules run again. Books lying flat aren't checked.
 6. **Notes:** one Opus call per photo, text only (about 9¢ and 40 seconds for 15 books), writes bibliographic notes for each pull and lead from Claude's own knowledge: the first edition (year, publisher and city, UK and US), the points that identify the first printing or valuable issue, and the lookalikes worth less, with a confidence level. Generic advice is left out: the reader is an expert. Web search improved the notes on local and small-press titles in a test, but cost about 10¢ a book, so it isn't used yet.
 7. **Output:** the results page, plus `results.json` under the run in the store (linked from the page). The photo has numbered red boxes for pulls, blue for leads, and amber "?" boxes for spines where neither a title nor an author could be read; the page counts the spines read and unreadable, per photo and per shelf. The JSON includes every spine as read, so `tests/replay.py` can re-run new rules on old scans for free.
-8. **Feedback:** each pull has "Worth it" and "Not worth it" buttons, and each book in the "not pulled" list has "Should pull". The marks are saved with the capture, a mark can be cleared to leave the book unanswered, and `/marks.json` lists them all; `/eval` scores runs against them, for tuning the rules.
+8. **Feedback.** On Runs, Marked books and an image page, a spine can be marked Should pull or Should not pull,
+   with an optional note. Clear removes the answer and keeps the note. A Book belongs to its Capture, so its Mark
+   and star follow it between Runs.
 
-**How a book is judged** (`/walkthrough`, linked at the top of the scan page as "Walk through the runs", behind the sign-in): a static page that walks one book of a stored run through each paid Claude step (with its cost and whether it covered the whole photo, a crop, a sheet or the book) and each check that can drop it, with the shelf photo, the B-numbered boxes and why the book got its outcome. Each book also has a ▾ editor to mark it "should pull" / "should not pull", with what-went-wrong tags and a note, and shows ✓ / ✗ for whether the app was right. There is no Book card: pointing at a book's row in Books shows, below its outcome, what no other panel does: the sales that value the book and the evidence for a pull or lead, the run's decision at the time where it differs, its shelf, and its mark with when it was saved and the app's earlier marks on it (the ▾ editor can go back to the app's mark). With no book selected (a run opened without one, or a click on the selected book in Books or on the photo) the **Steps** panel shows the same flowcharts with counts in place of one book's results, over the books Books lists (every book, or those its filters keep): how many books reached each step, how many took each ◇ question's yes and no branch, how many a check dropped or set aside, and how many end as each outcome (a made-up run without the close-up gets a table of the counts). On a screen wide enough for the panels side by side, the page fits the window and the Books list, Steps and Step panels scroll inside it. A click on a step picks it: the books that made it there (on a branch, the books that took it) turn bold; a click on a book walks it from there. The **Marks** menu in the header covers every mark: where they are saved, sending marks kept in this browser to the app, a Claude summary prompt and a JSON / CSV download. Its runs are a read-only snapshot of 27 runs (the 8 walked runs from 29 October to 11 November 2026 and every run in `marks.json` as of 13 November) plus made-up edge cases; new runs don't appear on it. Each book's decision is **today's rules** (the code of `5b907b9`, 9 December) re-applied to what its run read and found, with no Claude calls: the route shows the run's own history as it happened, then a last free step, "Today's rules", and the page shows the run's own decision as "at the time" wherever the two differ (a **Changed** filter lists those books). Every real run also carries the binding close-up (its answers paid for once, on 20 November 2026, on the same readings), so the **Steps** panel (the route; it collapses to a strip with « and comes back with ») shows one flowchart, **Today**: the run as today's code decides it. Steps are named S1, S2, … like the books. The first rules step and the close-up branch from a dot and join at the next: a book goes on if the rules pass it, or if the rules set it aside as a paperback and the close-up finds a hardcover; after it come the paid checks a changed book would get. Before each step only some books need (the second read, the close-ups of unclear spines, the scan note, the paid checks), a ◇ question splits into a "yes" path through the step and a "no" path around it, its answer circled in green after the question and on the branch taken, the other branch faded; the "no" branch is a dotted line around the step. A step a run never reached keeps its question and branches, faded and unanswered, so the flowchart always shows the whole route; the ↻ on a step says on hover that the rules step's checks ran again on the whole photo with what it found (nothing is read again). Passing steps are green, failing ones red, and steps a run never reaches are faded. A click on a step opens it, the run's decision at the time is in the book's bubble in Books, and each marked book shows ✓ or ✗ for whether today's code agrees with the mark. Paid checks a book only gets as a pull or lead (spine foot, printing date, notes) are not run again, so a book that today's rules newly pull may still change on a paid re-run. The page code is `pages/walkthrough/` (`walk.html` and its scripts, plus made-up runs); its real data, `pages/walkthrough/data/*-real.js` (sales-derived values, shelf photos and a copy of the marks), is gitignored, built outside this repository and deployed from the working tree. `/walkthrough` inlines the scripts into one page, and answers 503 when the real data is missing; `deploy.sh` stops before touching Azure in that case unless `WALKTHROUGH_DATA=skip`. Its marks are live: it reads them with `/marks/placed.json?run=<capture>/<run>` and saves them with `POST /captures/<cid>/marks` into each capture's `marks.json`, the same marks the capture pages and `/eval` use (tags are stored as the mark's `tags`). Two stacked books that share a shelf and left edge share one mark key, so only the one the app keys it to can be marked. Opened as a file, it falls back to the 13 November copy of the marks and keeps edits in the browser. The ☆ next to the Run drop-down stars a run: starred runs come first in the drop-down, marked ★. On the app the stars are one set shared by everyone signed in, read with `/walkthrough/stars.json` and set with `POST /walkthrough/stars` (JSON `{capture, run_id, starred}`; only a stored run can be starred) into `walkthrough/stars.json` in the store; opened as a file, or for the made-up runs, they stay in the browser. `/walkthrough/marks`, its old address, redirects here. `tests/walkthrough_check.py` checks how it is assembled and served.
-
-*Rebuilding the walkthrough's data.* The tools live in a private build workspace (`<build>`), not in this public repository, because they read private copies of the store. Their inputs are `<build>/walk-marks/store-YYYYMMDD/` (a read-only copy of the walkthrough runs' `capture.json`, `marks.json`, `runs/*/run.json` and `runs/*/results.json`, plus `reference/collections.json`), earlier read-only extracts of those runs and their photos, and this repository's rules and price files (`data/`). From `<build>`, run these in order:
-1. `python3 -I walk-marks/tools/build_data.py` writes each run's own decisions.
-2. `python3 -I walk-marks/tools/replay_data.py <this repo>` re-applies today's rules. It stops if the rules changed since the commit it names.
-3. `python3 -I walk-marks/tools/newrun_data.py <this repo> <newrun.json>` adds the binding close-up from its paid answers, then `python3 -I walk-marks/tools/today_data.py` words the data's source line for the one flowchart.
-4. `python3 -I walk-marks/tools/patch_today.py`, then `patch_next.py`, `patch_route2.py`, `patch_cand.py`, `patch_card.py`, `patch_overview.py`, `patch_layout.py`, `patch_ovfilter.py` and `patch_today_only.py`, each once, in that order, on a fresh copy of the template (each after the first takes IN OUT).
-5. `python3 -I walk-marks/tools/build_page.py` builds a self-contained preview in `walk-marks/dist/`.
-
-Then copy `walk-marks/walk.html` to `pages/walkthrough/`, `walk-marks/data/{model,runs-fake}.js` to `pages/walkthrough/data/` (committed), and `walk-marks/data/{runs,photos,marks}-real.js` to `pages/walkthrough/data/` (ignored). The browser tests are `walk-marks/tools/test_today.js`, `test_marks.js`, `test_inline.js`, `test_inrow.js`, `test_next.js` and `test_stars.js`, which run against the preview file; `test_stars.js` can also take a local app served over a copy of the store (never the live app: starring writes to its store).
+**Runs** lists every Run. Open one to see its photos, spine scans and frozen flowchart. **Flowcharts** lists Versions,
+what changed in each, and links to the Runs and marked Books they read. **Compare** uses one Before and After pair to view
+any two version drawings and the changes between them. It scores As it ran, the latest version, the version it replaced,
+and candidates against the SME's marks, including unmarked moves within marked Captures. A replay applies the rules to
+saved spine scans and can flag a newly reached paid step. A paid reread reads the photos again.
 
 Photos in one capture are read in parallel. If the app restarts in the middle of a run, the run starts again, and the crops already read cost nothing the second time.
 
-Saved responses are cached by a hash of the image and prompt, so running the same photo again costs nothing.
+Saved responses are keyed by image and prompt. An interrupted Run can reuse responses from the same attempt.
+A Run's Path records edition comparisons attempted through the reader, including cached responses and attempts that stop
+during the reader's preflight checks. The spend ledger records charges.
 
 ## Cost
 - **Claude**, billed to the personal Anthropic key:
@@ -66,32 +67,101 @@ Saved responses are cached by a hash of the image and prompt, so running the sam
   - F1 limits: 60 CPU minutes a day, 1 GB of disk, and the app sleeps after about 20 idle minutes, so the first page after a sleep takes 30–60 seconds.
 
 ## Storage
-Captures, runs and marks (see DESIGN.md) are kept in the private Blob container `shelfscan` of a Standard locally redundant storage account in `norris-bookshelf`, so they don't share the app's 1 GB disk and survive redeploys, restarts and even deleting the app. Deleted or overwritten blobs and containers can be recovered for 30 days (soft delete), and nothing is deleted automatically. The app finds the container through `AZURE_STORAGE_CONNECTION_STRING` (from `../azure-storage.md`, set by deploy.sh); without it, the same layout is kept in `var/store`. Only things that can be rebuilt stay on the app's disk: the Claude response cache, the spend ledger and the credit balance. Old scans from the `jobs` folder are copied into captures, each with one run whose baseline is empty, by `tools/migrate_jobs.py` (`python tools/migrate_jobs.py JOBS_DIR [--local DIR]`, or once at app start); it is safe to run again. `tests/store_check.py` checks the store, the index and the migration (`--live` also checks the real container, under a throwaway prefix).
 
-**Like captures are one capture.** Each photo's SHA-256 is kept with the capture, and an upload of the same photos (byte for byte, in the same order) adds a run to the existing capture instead of making a new one. Each run keeps the settings it ran with (category, overrides, minimum, note, second read), so the same photos can be run as different shelf categories; the capture keeps the latest settings for its next run. `tools/consolidate.py` merges captures that already share their photos into the oldest: their runs and marks move across, and the merged ids redirect (`captures/aliases.json`). Run it with `--apply` to change anything; it also fingerprints older captures so repeat uploads find them.
+Captures, Runs, Books, marks, stars, reference sets and Compare use tables. Uploaded photos, results, frozen paths,
+generated images and reference files use the paired blob store. See [DESIGN.md](DESIGN.md) for row keys and ownership.
+
+With `AZURE_STORAGE_CONNECTION_STRING`, both backends use the same account and `SHELFSCAN_CONTAINER` selects the blob
+container. A local installation uses the folder `$SHELFSCAN_HOME/store` and its sibling `store-tables`.
 
 ## Run locally
+
+Use Python 3.12 and a scratch store. Keep store copies and reference files outside the public checkout.
+
+```sh
+python3.12 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+unset AZURE_STORAGE_CONNECTION_STRING
+export SHELFSCAN_HOME="$PWD/var/local-review"
+.venv/bin/python -m tools.copy_tables --source /path/to/legacy-copy --local "$SHELFSCAN_HOME/store" --create
+SHELFSCAN_PASSCODE=local-review SHELFSCAN_INSECURE_COOKIE=1 \
+  .venv/bin/gunicorn --bind 127.0.0.1:8765 --workers 1 --threads 8 app:app
 ```
-python -m venv .venv && .venv/bin/pip install -r requirements.txt
-export ANTHROPIC_API_KEY=...   # from ../anthropic.md; never print it
-SHELFSCAN_PASSCODE=pick-one SHELFSCAN_INSECURE_COOKIE=1 .venv/bin/gunicorn --bind 127.0.0.1:8765 --workers 1 --threads 8 app:app
-# or one-off from the command line: a capture and one run in a folder store under --out (out/store), plus results.json
-# and a static report.html in --out:
-.venv/bin/python cli.py photo.jpg --category rare --out /tmp/scan
+
+A migrated store is read-only until you finish the launch replay and activation steps below. Browsing and free replay work
+without an Anthropic key. To run a photo from the CLI, supply the Version's local reference store and a separate output
+directory. The CLI uses listing photos from the selected local archive. It skips a comparison when the archive has no
+usable listing photos.
+
+```sh
+.venv/bin/python cli.py photo.jpg --category rare --reference-store "$SHELFSCAN_HOME/store" --out var/scan
+.venv/bin/python -m tools.replay --local "$SHELFSCAN_HOME/store"
 ```
-Without `AZURE_STORAGE_CONNECTION_STRING` the app keeps captures in `var/store`. `tests/captures_check.py` checks uploads, runs, baselines, files, marks and the migration through the app with a fake pipeline, offline. `tests/replay.py results.json` re-runs the current rules on a finished scan's readings without any API calls. `tests/dry_rules.py` does the same for the TSV readings from the earlier API test.
 
-## Deploy
-`AZURE_CONFIG_DIR=<isolated az profile> ./deploy.sh` signs in with the service principal in `../azure.md` and refuses the ParcelShield tenant. It then:
-- creates the F1 plan and the web app in resource group `norris-bookshelf` if they're missing;
-- sets the app settings from `../anthropic.md` and `../shelfscan.md`;
-- deploys the code.
+## Versions, reference sets and deployments
 
-`../shelfscan.md` is created on the first run. It holds the app name, the sign-in passcode and the session secret.
+- Append a Version in `data/versions.json` when decisions can change. A new or removed flowchart box increments the
+  whole number. Changes inside a box increment the minor number. Restore earlier rules by giving them a new Version.
+- Store reference files under new names, register their roles and order using
+  `python -m tools.reference_set SET --file sales:NAME --file supplementary:NAME --file catalogue:NAME`,
+  and point the Version at the resulting set. Published drawings, version ids and reference assignments are immutable.
+- Use `python -m tests.versions_check` to verify the rule fingerprint. The check prints the new fingerprint for a
+  version entry when the rules change. A comment-only tidy-up can update the newest entry’s fingerprint.
+- Run `python -m tools.replay --candidate BRANCH` from the candidate's checkout to publish a free comparison.
+  For a paid candidate, `python -m tools.replay --paid BRANCH` prints the estimate first. Add `--confirm-paid --quote QUOTE` using the returned quotation to start the priced work. Resume a saved job with
+  `--confirm-paid` and its original limits. The Mac uses its separate daily ledger.
+- `deploy.sh` expects the resources to exist. It checks committed code, verifies a free replay against the pinned
+  reference set, and publishes the replay before sending the archive. It promotes compatible Mac rereads only after
+  the code deploy succeeds. The existing isolated Azure profile and private app settings files are required.
 
-- **After rotating the Anthropic key:** update `../anthropic.md`, then run `./deploy.sh --settings-only`.
-- **Credit left:** put an Admin API key (`sk-ant-admin01-...`, from the Console's Admin keys page) in `../admin-claude-key.md`, then run `./deploy.sh --settings-only`. The app only reads the account's spending with it, but the key itself has full admin rights over the Anthropic organization, so revoke it in the Console if the app is ever compromised.
-- **To use a new price file:** put it in `data/` with the same column names, or list it in `SHELFSCAN_PRICE_FILES`, then redeploy. Each result records which file version priced it.
+Rehearse against a local copy or Azurite first. For a local destination, replace `--azure` with
+`--local "$SHELFSCAN_HOME/store"` and add `--source /path/to/legacy-copy` to the copy and snapshot commands.
+Refresh the source copy after draining the legacy writers wherever those writers were running. Use the same source
+and destination throughout.
+
+For the v5 and v5.1 launch, use the copy, replay, activation, and deploy commands from the same launch checkout.
+For an approved in-place Azure switch, configure `AZURE_STORAGE_CONNECTION_STRING` and `SHELFSCAN_CONTAINER`
+for the same account and container. Start with the first copy. Then stop accepting legacy writes, drain queued and running
+Runs, and keep legacy writers stopped through activation and startup of the table app.
+
+```sh
+python -m tools.copy_tables --azure --create
+# Run the following commands after the legacy app has drained.
+python -m tools.copy_tables --azure --final-copy
+python -m tools.replay --azure --version binding-closeup --verify-own
+python -m tools.replay --azure --version specialty-genres-always
+python -m tools.copy_tables --azure --activate
+```
+
+Check the destination counts from the final copy. Activation verifies the Run artifacts and reads back both replay
+generations against that copy. After an interrupted activation, repeat the replay commands and activation.
+Repeat the final copy first if legacy writers resumed.
+
+For rollback, stop table writers and drain their active work. Save an inventory outside the checkout before starting
+the legacy build. The rollback launcher packages the pinned legacy revision `7ed136200708c814609c15ec70cfdf6d3b784bbf`.
+That build opens the legacy files left at the switch and writes rollback edits there. Table-only records become available
+again after returning to the table app.
+
+```sh
+inventory=/private/path/to/inventory.json
+python -m tools.copy_tables --azure --snapshot "$inventory"
+# From this shell, AZURE_CONFIG_DIR points to the approved isolated Azure profile.
+./deploy.sh --rollback "$inventory"
+```
+
+When returning to the table app, stop and drain the legacy writers again. Run these commands from the table checkout
+with the same paired store configuration and the saved inventory.
+
+```sh
+python -m tools.copy_tables --azure --since "$inventory" --final-copy
+python -m tools.replay --azure --version binding-closeup --verify-own
+python -m tools.replay --azure --version specialty-genres-always
+python -m tools.copy_tables --azure --activate
+./deploy.sh
+```
+
+Set `SHELFSCAN_CANDIDATE` when releasing a chosen candidate. The release promotes only that candidate after the
+expected build reports ready.
 
 ## Known limits
 - **Settings apply to the whole scan:** all photos in one scan share the category settings. Use "Different shelves in the photo" (for example `3=signed`) for mixed photos.

@@ -1,9 +1,9 @@
 {% extends 'base.html' %}
-{% from '_marks.html' import mark_buttons, marks_script %}
+{% set show_tabs = true %}
+{% from '_flowchart_link.html' import flowchart_link %}
 {% block title %}Image {{ n }} · Capture {{ capture.created[:16].replace('T', ' ') }} · Tome Raider{% endblock %}
-{% block head %}{% if busy %}<meta http-equiv="refresh" content="4">{% endif %}{% endblock %}
+{% block head %}<script type="module" src="/review-assets/image.js"></script>{% endblock %}
 {% block body %}
-{% macro baseline_text(b, latest=False) %}{% if latest and is_current_baseline(b) %}<span title="{{ commit_time(b) }} UTC, commit {{ b.sha }}">latest</span> (<code class="small" title="{{ b.sha }}">{{ b.sha[:7] }}</code>){% elif b and b.sha %}<span title="commit {{ b.sha }}">{{ commit_time(b) }}</span> (<code class="small" title="{{ b.sha }}">{{ b.sha[:7] }}</code>){% if b.dirty %} <span class="muted small">with uncommitted changes</span>{% endif %}{% else %}<span class="muted">before git</span>{% endif %}{% endmacro %}
 {% macro where(b) %}Shelf {{ b.shelf }} from the top, {{ ordinal(b.pos) }} of {{ b.of }} from the left{% if 'flat' in (b.marks or '')|lower %}, lying flat{% endif %}{% endmacro %}
 {% macro look_for(b) %}{{ b.appearance or '—' }}{% if b.format and b.format != 'unclear' %}; {{ b.format }}{% endif %}{% if b.jacket == 'yes' %}, in jacket{% endif %}{% if b.imprint and 'unreadable' not in b.imprint and b.imprint.strip('?. ') %}; {{ b.imprint }}{% endif %}{% endmacro %}
 {% macro card(x, pi, kind, listed=False) %}{# listed: its check lines are in the check-order table above #}
@@ -28,7 +28,6 @@
       {% if a.comps %}<dt>Sales</dt><dd>{% for c in a.comps %}<div class="small">{% if c.url %}<a href="{{ c.url }}" rel="noopener" target="_blank">${{ '{:,.0f}'.format(c.price) }}</a>{% else %}${{ '{:,.0f}'.format(c.price) }}{% endif %}{% if c.date %} ({{ c.date[:7] }}){% endif %}: {{ c.title[:110] }}</div>{% endfor %}</dd>{% endif %}
       <dt>Read as</dt><dd class="small muted">“{{ b.spine_text or '—' }}” · {{ b.look }} · {{ b.legibility }}{% if b.source == 'second read' %} · found by the second read{% endif %}{% if b.foot and (b.foot.foot_text or b.foot.logo) %} · foot: {{ b.foot.foot_text }}{% if b.foot.logo %} ({{ b.foot.logo }}){% endif %}{% endif %}</dd>
     </dl>
-    {% if marks_url %}{% set key = pi ~ ':' ~ b.shelf ~ ':' ~ b.x0 %}{{ mark_buttons(key, x, marks.get(key), 'pull') }}{% endif %}
     <p class="links small"><a href="{{ x.links.terapeak }}" target="_blank" rel="noopener">Terapeak</a><a href="{{ x.links.ebay_sold }}" target="_blank" rel="noopener">eBay sold</a><a href="{{ x.links.abebooks }}" target="_blank" rel="noopener">AbeBooks</a></p>
   </div>
 </div>
@@ -42,18 +41,18 @@
 {% if runs|length > 1 and not single %}
 <details class="card small runpick"><summary>Run of {{ run.created[:16].replace('T', ' ') }} UTC{% if run.id == runs[0].id %} (the newest){% endif %} · {{ runs|length }} runs: choose another</summary>
 <div class="scroll"><table class="runs">
-  <tr><th>When (UTC)</th><th>Baseline (UTC)</th><th>Status</th></tr>
+  <tr><th>When (UTC)</th><th>Flowchart</th><th>Status</th></tr>
   {% for r in runs %}
   <tr{% if r.id == run.id %} class="selected"{% endif %}>
     <td>{% if r.id == run.id %}{{ r.created[:16].replace('T', ' ') }}{% else %}<a href="?run={{ r.id }}">{{ r.created[:16].replace('T', ' ') }}</a>{% endif %}</td>
-    <td>{{ baseline_text(r.baseline, latest=True) }}</td><td class="status {{ r.status }}">{{ r.status }}</td>
+    <td>{{ flowchart_link(r, version_labels) }}</td><td class="status {{ r.status }}">{{ r.status }}</td>
   </tr>
   {% endfor %}
 </table></div></details>
 {% endif %}
 {% if run and not single %}
 {% set pc = run.cost.photos[n - 1] if run.cost and run.cost.photos and run.cost.photos|length >= n else none %}
-<div class="runline small">Run of {{ run.created[:16].replace('T', ' ') }} UTC: <span class="status {{ run.status }}">{{ run.status }}</span> · baseline {{ baseline_text(run.baseline) }}
+<div class="runline small">Run of {{ run.created[:16].replace('T', ' ') }} UTC: <span class="status {{ run.status }}">{{ run.status }}</span> · {{ flowchart_link(run, version_labels) }}
   {%- if run.progress and busy %} · {{ run.progress }}{% endif %}{% if pc %} · ${{ '%.2f' % pc.spent }} spent on this image{% endif %}</div>
 {% if run.error %}<p class="error">{{ run.error }}</p>{% endif %}
 {% endif %}
@@ -108,19 +107,26 @@
 {% if ph.not_pulled %}
 <h3 style="margin-top:1.25rem">Checked and not pulled ({{ ph.not_pulled|length }})</h3>
 <div class="scroll"><table class="wide">
-  <tr><th>Book</th><th>Where</th><th>Evidence</th><th>Why not</th>{% if marks_url %}<th></th>{% endif %}</tr>
+  <tr><th scope="col">Book</th><th scope="col">Where</th><th scope="col">Signals</th><th scope="col">Why</th></tr>
   {% for x in ph.not_pulled %}
   <tr><td>{{ x.label }}</td><td>Shelf {{ x.book.shelf }}, {{ ordinal(x.book.pos) }}</td><td class="small">{{ x.assessment.signals|join('; ') }}</td><td>{{ x.assessment.reason }}</td>
-    {% if marks_url %}{% set key = pi ~ ':' ~ x.book.shelf ~ ':' ~ x.book.x0 %}<td>{{ mark_buttons(key, x, marks.get(key), 'not_pulled') }}</td>{% endif %}</tr>
   {% endfor %}
 </table></div>
 {% endif %}
 <p class="small muted">The Terapeak link needs an eBay seller sign-in, and its search format hasn't been checked yet. Boxes come from the model's estimate of each spine's position, so one can sit a spine or two off.</p>
+<h2>Spine scans and feedback</h2>
+{% for spine in spines %}
+<details class="card">
+  <summary>{{ spine.title or 'Unreadable spine' }} · {{ spine.outcome }}<span data-marked>{% if spine.feedback.mark %} · Marked{% endif %}</span><span data-starred>{% if spine.feedback.star %} · Starred{% endif %}</span></summary>
+  <p><a href="/runs?run={{ run.id }}&amp;spine_scan={{ spine.id }}">See this spine’s flowchart</a></p>
+  <div data-feedback='{{ dict(run=run.id, scan=spine.id, mark=spine.feedback.mark or {}, starred=spine.feedback.star is defined and spine.feedback.star is not none)|tojson }}'></div>
+</details>
+{% endfor %}
 </div>
-{{ marks_script(marks_url) }}
 {% else %}
 <p class="muted">{% if not run %}This capture hasn't been run yet.{% elif busy %}This run hasn't read the photo yet. The page refreshes itself; a dense shelf photo takes about a minute.{% elif results %}This run didn't read this image.{% else %}This run has no results.{% endif %}</p>
 <a href="{{ url_for('capture_photo', cid=capture.id, name=photo.file) }}"><img class="photo" src="{{ url_for('photo_thumb', cid=capture.id, size='md', name=photo.file) }}" alt="Image {{ n }} as uploaded"></a>
 {% endif %}
+{% if busy %}<span id="busy-run" hidden></span>{% endif %}
 {% if single %}{% include '_runs.html' %}{% endif %}
 {% endblock %}

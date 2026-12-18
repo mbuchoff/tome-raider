@@ -6,7 +6,7 @@ os.environ['SHELFSCAN_HOME'] = tempfile.mkdtemp()
 for k in ('AZURE_STORAGE_CONNECTION_STRING',): os.environ.pop(k, None)
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 from PIL import Image
-from shelfscan import edition_check, pipeline, scan_note
+from shelfscan import edition_check, flowchart, pipeline, scan_note, version
 
 
 def check(name, got, want=True):
@@ -65,13 +65,50 @@ check('the spine, then each photo that could be had, lettered in order', [p if i
 check('the answers go with the right sales; a photo that could not be had is not compared',
       [(x['id'], x['same']) for x in b['edition_check']['compared']], [('AAAA1111', 'yes'), ('CCCC3333', 'no')])
 check('and the matches are kept for the rules', b['edition_check']['matched'], ['AAAA1111'])
-b = book(1, 'The Salt Road')
-edition_check.compare(Fake({}), im, b, sales, None, fetch=lambda s: None)
-check('no photos to be had: no call, and nothing compared', b['edition_check'], dict(model='claude-haiku-5-5', compared=[], matched=[]))
 class Broken(Fake):
-    def ask(self, *a, **kw): raise RuntimeError('API down')
-b = book(1, 'The Salt Road')
-check('a failed call leaves the copy uncompared, to be listed to check', (edition_check.run(Broken({}), im, [(b, sales)], None, fetch=fetch), 'edition_check' in b), (0, False))
+    def ask(self, *args, **kwargs):
+        super().ask(*args, **kwargs)
+        raise RuntimeError('API down')
+
+
+def edition_path(reading, *, historical=False):
+    photos = [{'file': 'fixture.jpg'}]
+    photo = {'file': 'fixture.jpg', 'readings': [reading], 'pulls': [{'book': reading}]}
+    frozen = flowchart.freeze(photos, {'photos': [photo]}, version.current()['flowchart'], worked_out=historical)
+    return frozen['spine_scans']['1-1']
+
+
+for name, step, result, comparison, listings in (
+    ('the leather-edition comparison', 'edition', 'edition_check', edition_check.compare, sales),
+    ('the first-edition comparison', 'firsts', 'first_photos', edition_check.compare_first, [('first', sale) for sale in sales]),
+):
+    reader = Fake({})
+    reading = book(1, 'The Salt Road')
+    edition_check.run(reader, im, [(reading, listings)], None, fetch=lambda sale: None, how=comparison)
+    path = edition_path(reading)
+    check(f"A Book's Path skips {name} when the sale listings have no photos",
+          (len(reader.calls), step in path, path[-1]), (0, False, 'pull'))
+
+    reader = Fake({})
+    reading = book(1, 'The Salt Road')
+    edition_check.run(reader, im, [(reading, listings)], None, fetch=fetch, how=comparison)
+    path = edition_path(reading)
+    check(f"A Book's Path includes {name} after the automated reader responds",
+          (len(reader.calls), step in path, path[-1]), (1, True, 'pull'))
+
+    reader = Broken({})
+    reading = book(1, 'The Salt Road')
+    edition_check.run(reader, im, [(reading, listings)], None, fetch=fetch, how=comparison)
+    path = edition_path(reading)
+    attempt = reading.get('edition_attempts', {}).get(result)
+    check(f"A Book's Path includes {name} if the automated reader fails during comparison",
+          (len(reader.calls), step in path, attempt, result in reading, path[-1]),
+          (1, True, {'attempted': True, 'failed': True}, False, 'pull'))
+
+    historical = book(1, 'The Salt Road')
+    historical[result] = {'compared': []}
+    check(f"An archived Run's reconstructed Path includes {name} if the comparison result was saved",
+          step in edition_path(historical, historical=True))
 
 # a copy valued from first editions: the jacket prompt, and each answer keeps its sale's kind
 fake = Fake({'A': {'same': 'no', 'why': 'UK jacket'}, 'B': {'same': 'yes', 'why': 'same jacket'}})

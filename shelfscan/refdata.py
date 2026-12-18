@@ -1,17 +1,13 @@
 """Reference data: the static price file, frequent and watch-list authors, and the rule lists in rules.json.
 
-The price file is one or more spreadsheets (.xlsx) or CSV files of sold listings. Columns are found by header name,
-so a replacement file in the same layout needs no code change. Set SHELFSCAN_PRICE_FILES to a comma-separated list of
-paths to use other files.
-
-The shop's sales spreadsheets aren't in the repository: they live in the private storage container under reference/, and
-are fetched into a local cache the first time they're needed (a copy in data/ is used instead when present).
+The running app pins each version to a reference set. The shop's sold listings stay in the private store.
 
 A sale found in an earlier file with the same title, price and date is loaded once. Files with a Condition column (Easton
 Press and Franklin Library) lose the conditions rules.json leaves out (sold_conditions_left_out); a Signed column marks
 signed sales whose listing title doesn't say so. Lookups go through a word index: each one reads only the sales holding its
 rarest word, never every sale."""
 import collections, csv, datetime, difflib, hashlib, io, json, os, re, statistics, unicodedata
+from . import decision_log
 from .xlsx_read import read as read_xlsx
 
 DATA = os.environ.get('SHELFSCAN_DATA') or os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'data')
@@ -27,23 +23,6 @@ SUPPLEMENTARY = {'specialty_genres.csv'}
 # book-club editions. They value only a copy of their own kind, never an ordinary hardcover (comps(kind=...)).
 KINDS = {'paperback': re.compile(r'paperback', re.I), 'book club': re.compile(r'club', re.I)}
 
-
-def fetch(names, cache=None):
-    """Local paths for these price files: data/<name> if present, else a cached copy of the store's reference/<name>."""
-    cache = cache or os.path.join(os.environ.get('SHELFSCAN_HOME') or os.path.join(DATA, '..', 'var'), 'reference')
-    out = []
-    for n in names:
-        p = os.path.join(DATA, n)
-        if not os.path.exists(p):
-            p = os.path.join(cache, n)
-            if not os.path.exists(p):
-                from .store import open_store
-                os.makedirs(cache, exist_ok=True)
-                data = open_store().get_bytes(f'reference/{n}')        # raises NotFound if the store has no copy
-                tmp = f'{p}.{os.getpid()}.tmp'
-                open(tmp, 'wb').write(data); os.replace(tmp, p)
-        out.append(p)
-    return out
 
 # header names seen in the provided files, lower case; the first one present wins
 COLUMNS = {'title': ['title', 'full title', 'item title'], 'price': ['sale price', 'price', 'sold price'],
@@ -75,7 +54,7 @@ def to_date(v):
 
 
 def _tables(path):
-    if path.lower().endswith('.csv'):
+    if os.fspath(path).lower().endswith('.csv'):
         raw = open(path, 'rb').read()
         try: text = raw.decode('utf-8-sig')
         except UnicodeDecodeError: text = raw.decode('cp1252', errors='replace')     # an export from Excel on Windows
@@ -303,11 +282,11 @@ def title_rx(t, short_ok=False):
 
 
 class Reference:
-    def __init__(self, data_dir=DATA, price_files=None):
+    def __init__(self, data_dir=DATA, price_files=None, *, supplementary=None, title_supplementary=True, catalogue=None):
         self.data_dir = data_dir
-        env = os.environ.get('SHELFSCAN_PRICE_FILES')
-        paths = price_files or ([p.strip() for p in env.split(',') if p.strip()] if env else
-                                [os.path.join(data_dir, f) for f in DEFAULT_PRICE_FILES] if data_dir != DATA else fetch(DEFAULT_PRICE_FILES))
+        paths = price_files if price_files is not None else [os.path.join(data_dir, f) for f in DEFAULT_PRICE_FILES]
+        self.supplementary = SUPPLEMENTARY if supplementary is None else set(supplementary)
+        self.title_supplementary = title_supplementary
         self.rules = json.load(open(os.path.join(data_dir, 'rules.json')))
         rows, self.price_version = load_prices(paths)
         out = {c.lower() for c in self.rules.get('sold_conditions_left_out', [])}
@@ -318,7 +297,8 @@ class Reference:
         self._index = collections.defaultdict(list)          # word -> the positions of the sales whose text holds it
         for i, r in enumerate(self.prices):
             for t in set(tokens(r['text'])): self._index[t].append(i)
-        self._collections = None
+        from .anthologies import Collections
+        self.collections = Collections(self.rules.get('collection_whitelist'), catalogue=catalogue or {})
         self._author_names = None          # built on first use, by is_author_name
         names = open(os.path.join(data_dir, 'given-names.txt')).read()
         self.given_names = set(re.sub(r'#.*', ' ', names).split())
@@ -340,20 +320,8 @@ class Reference:
         self.whitelist = [dict(e, _a=re.compile(e['author'], re.I) if e['author'] else None, _t=re.compile(e['title'], re.I) if e['title'] else None,
                                _p=re.compile(e['publisher'], re.I) if e['publisher'] else None) for e in R['paperback_whitelist']]
 
-    @property
-    def collections(self):
-        """The story-collection catalog and whitelist (shelfscan.anthologies), over the store the app uses."""
-        if self._collections is None:
-            from .anthologies import Collections
-            from .store import open_store
-            home = os.environ.get('SHELFSCAN_HOME')
-            try: store = open_store(os.path.join(home, 'store') if home else None)
-            except Exception: store = None
-            self._collections = Collections(store, self.rules.get('collection_whitelist'))
-        return self._collections
-
     def version(self):
-        return {'prices': self.price_version, 'rules': self.rules['version']}
+        return {'prices': self.price_version, 'rules': self.rules.get('version')}
 
     def having(self, *texts):
         """The sales whose text holds, for any one of these texts, that text's rarest word, in file order: every sale a
@@ -404,10 +372,16 @@ class Reference:
         the whole title alone must agree with. alone: the author came from a catalog, not the spine, so the title must stand
         alone in a listing (see stands_alone)."""
         if kind: return self._comps(author, title, old, about, main_only=False, kind=kind, imprint=imprint, alone=alone)
+        if not self.title_supplementary:
+            decision_log.match('g_match', None)
+            main = self._comps(author, title, old, about, main_only=True, imprint=imprint, alone=alone)
+            if decision_log.match('g_main_match?', main[0], 'yes' if main[0] else 'no'):
+                return main
+        decision_log.match('g_match' if self.title_supplementary else 'g_title_retry', None)
         return self._comps(author, title, old, about, main_only=False, imprint=imprint, alone=alone)
 
     def _pool(self, rows, main_only, kind=''):
-        return [r for r in rows if r.get('kind', '') == kind and not (main_only and r.get('file') in SUPPLEMENTARY)]
+        return [r for r in rows if r.get('kind', '') == kind and not (main_only and r.get('file') in self.supplementary)]
 
     def _comps(self, author, title, old, about, main_only, kind='', imprint='', alone=False):
         """Sold listings for this title, and whether they were matched together with the author.
@@ -427,12 +401,15 @@ class Reference:
             for t in dict.fromkeys([title, main]):
                 trx = title_rx(t, short_ok=True)
                 hits = [r for r in by_author if trx.search(r['text']) and (not alone or self.stands_alone(r['text'], trx))] if trx else []
-                if hits: return hits, True
+                if hits:
+                    return decision_log.match('g_match_strategy', (hits, True),
+                                              'full title and author' if t == title else 'short title and author')
         else:
             trx = title_rx(title)
             if trx and len([w for w in words(title) if w not in STOP]) >= 3 and not about:
                 hits = [r for r in self._pool(self.having(lookup_words(title)), main_only, kind) if trx.search(r['text'])]
-                if hits and one_book(hits, title): return hits, False
+                if hits and one_book(hits, title):
+                    return decision_log.match('g_match_strategy', (hits, False), 'distinctive title')
         # a title read only in part ("…a Little Boy") could be the end of any longer title ("A Little Boy Was Painting")
         partial = bool(re.search(r'^\W*(?:\.\.\.|…)|(?:\.\.\.|…)\W*$', title or ''))
         if old and not about and not partial:
@@ -440,11 +417,12 @@ class Reference:
             for t in title_cores(title):
                 trx = title_rx(t)
                 hits = [r for r in self._pool(self.having(lookup_words(t)), main_only, kind) if trx and trx.search(r['text']) and not (r['year'] and r['year'] >= 1970)]
-                if hits and one_book(hits, t) and (len(hits) > 1 or t == whole): return hits, False      # one sale won't value a trimmed title
+                if hits and one_book(hits, t) and (len(hits) > 1 or t == whole):
+                    return decision_log.match('g_match_strategy', (hits, False), 'old title')      # one sale won't value a trimmed title
         if not surs and not about and not partial:
             hits = self.whole_title(title, imprint, main_only, kind)
-            if hits: return hits, False
-        return [], bool(surs)
+            if hits: return decision_log.match('g_match_strategy', (hits, False), 'standalone title')
+        return decision_log.match('g_match_strategy', ([], bool(surs)), 'none')
 
     def whole_title(self, title, imprint, main_only, kind=''):
         """Listings of a whole title read with no author (the bookshop: "do a check for author ... as that is going to pull
@@ -490,7 +468,8 @@ class Reference:
         rx = name_rx(author, self.single_names) if author else None
         if not rx: return []
         sales = [r for r in self.having(name_key(author)) if rx.search(r['text']) and self.names_fit(author, r['text'])]
-        return self._pool(sales, True) or self._pool(sales, False)
+        return (decision_log.answer('g_author_main?', self._pool(sales, True))
+                or decision_log.reached('g_author_retry', self._pool(sales, False)))
 
     def signed_comps(self, author):
         return [r for r in self.author_sales(author) if r['signed'] or SIGNED_SALE.search(r['text'])]

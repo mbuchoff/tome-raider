@@ -64,7 +64,7 @@ def fake_read(claude, im, budget, wants_second, progress=None, note=None):
 def fake_evaluate(books, shelf_category, ref, minimum_for, wants=None):
     order.append(('assess', books[0]['title'], books[0].get('from_note')))
     return [], [], [], {}
-pipeline._ref = types.SimpleNamespace(version=lambda: 'test', rules={'minimum_value': {'cheap': 50}}, collections=None)
+reference = types.SimpleNamespace(version=lambda: 'test', rules={'minimum_value': {'cheap': 50}}, collections=None)
 images.load, images.annotate = (lambda path: os.path.basename(path)), (lambda im, boxes: b'jpeg')
 reader.read_photo, reader.check_feet, reader.date_copies, notes.add_notes = fake_read, (lambda *a: False), (lambda *a: 0), (lambda *a: 0)
 rules.evaluate = fake_evaluate
@@ -75,7 +75,7 @@ def scan(note, claude):
     d = tempfile.mkdtemp()
     pipeline.save_job(d, dict(id='x', created='2026-11-08T00:00:00+00:00', status='queued', cap=4.0,
                               photos=[dict(file=f, name=f, category='cheap', note=note) for f in ('a.jpg', 'b.jpg')]))
-    return pipeline.run(d, claude)
+    return pipeline.run(d, claude, ref=reference)
 
 
 c = FakeClaude(json.dumps({'books': [{'id': '2.0', 'is': 'signed'}], 'summary': 'Photo 2, shelf 1: all signed.'}))

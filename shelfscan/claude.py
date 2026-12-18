@@ -84,8 +84,9 @@ class Part:
 
 
 class Claude:
-    def __init__(self, cache_dir, api_key=None, ledger=None):
+    def __init__(self, cache_dir, api_key=None, ledger=None, before_charge=None):
         """ledger: a file that gets one JSON line per paid call ({"at": unix time, "cost": dollars}), for the credit figure."""
+        self.before_charge = before_charge
         self.cache_dir, self.ledger, self.ledger_lock = cache_dir, ledger, threading.Lock()
         os.makedirs(cache_dir, exist_ok=True)
         self.client = anthropic.Anthropic(api_key=api_key or os.environ.get('ANTHROPIC_API_KEY'), max_retries=4)
@@ -115,6 +116,8 @@ class Claude:
         budget.reserve(worst)
         t0 = time.time()
         try:
+            if self.before_charge:
+                self.before_charge()
             with self.client.messages.stream(**kw) as s: msg = s.get_final_message()
         except Exception:
             budget.release(worst)

@@ -1,0 +1,76 @@
+name: Checks
+
+on:
+  pull_request:
+  push:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    # Playwright 1.58.0 supports Ubuntu 24.04 for Chromium.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install -r requirements.txt -r requirements-dev.txt
+      - run: |
+          npm install --no-save --prefix var/browser azurite@3.35.0 axe-core@4.10.3
+          python -m playwright install --with-deps chromium
+      - name: Check version history and public repository contents
+        env:
+          BEFORE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ "${GITHUB_REF:-}" = refs/heads/main ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            main="$BEFORE"
+          else
+            git fetch origin main
+            main=$(git merge-base FETCH_HEAD HEAD)
+          fi
+          python -m tests.versions_check --main "$main"
+          if git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            python -m tools.public_check --base "$BEFORE"
+          else
+            python -m tools.public_check --base "$main"
+          fi
+      - name: Run Python checks in separate processes
+        run: |
+          mkdir -p var/test-tmp
+          export TMPDIR="$PWD/var/test-tmp"
+          for file in tests/*_check.py; do
+            module="${file%.py}"
+            python -m "${module//\//.}"
+          done
+      - name: Run Azure emulator and browser journeys
+        run: |
+          demo_key=$(printf 'Disposable Azurite development account' | base64)
+          export AZURITE_ACCOUNTS="checksacct:$demo_key;cutoveracct:$demo_key;donewhenacct:$demo_key"
+          export AZURE_STORAGE_CONNECTION_STRING="DefaultEndpointsProtocol=http;AccountName=checksacct;AccountKey=$demo_key;BlobEndpoint=http://127.0.0.1:10000/checksacct;TableEndpoint=http://127.0.0.1:10002/checksacct"
+          export SHELFSCAN_CONTAINER=checks-fixtures
+          mkdir -p var/azurite
+          var/browser/node_modules/.bin/azurite --location var/azurite --skipApiVersionCheck --silent >var/azurite.log 2>&1 &
+          emulator=$!
+          trap 'kill "$emulator" 2>/dev/null || true' EXIT
+          for try in $(seq 1 30); do
+            if curl -sS http://127.0.0.1:10000/ >/dev/null && curl -sS http://127.0.0.1:10002/ >/dev/null; then break; fi
+            kill -0 "$emulator"
+            sleep 1
+          done
+          export SHELFSCAN_TEST_AZURITE=1
+          python -m tests.browser_journey --axe var/browser/node_modules/axe-core/axe.min.js
+          # Its own account, because Azure Tables are shared by every container in one account.
+          AZURE_STORAGE_CONNECTION_STRING="DefaultEndpointsProtocol=http;AccountName=donewhenacct;AccountKey=$demo_key;BlobEndpoint=http://127.0.0.1:10000/donewhenacct;TableEndpoint=http://127.0.0.1:10002/donewhenacct" \
+            SHELFSCAN_CONTAINER=done-when-fixtures python -m tests.browser_done_when --axe var/browser/node_modules/axe-core/axe.min.js
+          python -m tests.store_check
+          python -m tests.tables_check
+          python -m tests.consolidate_check
+          AZURE_STORAGE_CONNECTION_STRING="DefaultEndpointsProtocol=http;AccountName=cutoveracct;AccountKey=$demo_key;BlobEndpoint=http://127.0.0.1:10000/cutoveracct;TableEndpoint=http://127.0.0.1:10002/cutoveracct" \
+            SHELFSCAN_CONTAINER=cutover-fixtures SHELFSCAN_CUTOVER_AZURITE=1 python -m tests.copy_tables_check

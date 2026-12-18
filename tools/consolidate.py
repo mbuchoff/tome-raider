@@ -1,94 +1,155 @@
-"""Merges captures whose photos are the same (byte for byte, in order) into the oldest of them: their runs and marks move
-across, and the merged ids redirect to it. Also fills in the photo fingerprints of captures made before they were kept.
+"""Merge captures with the same ordered photos into their oldest capture."""
+import argparse
+from collections import defaultdict
 
-usage: python tools/consolidate.py [--apply] [--local DIR]     (without --apply it only reports what it would do)"""
-import argparse, os, sys
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
-from shelfscan import index, repo
-from shelfscan.store import Conflict, NotFound, LocalStore, open_store
+from shelfscan import books, repo, reread
+from shelfscan.store import CONSOLIDATION, NotFound, open_store
 
 
 def backfill(store, write=True, log=print):
-    """Fingerprints the photos of every capture that lacks them, saving them when write is set. Returns {capture id:
-    fingerprint}."""
     out = {}
-    for cid in repo.capture_ids(store):
-        try: capture, etag = store.get_json(repo.capture_key(cid))
-        except NotFound: continue
-        if not all(p.get('sha256') for p in capture['photos']):
-            prints = repo.fingerprint([repo.get_photo(store, cid, p['file']) for p in capture['photos']])
-            for p, h in zip(capture['photos'], prints): p['sha256'] = h
-            if write: store.put_json(repo.capture_key(cid), capture, if_match=etag)
-            log(f'{cid}: fingerprinted {len(prints)} photo(s)' + ('' if write else ' (not saved: dry run)'))
-        out[cid] = [p['sha256'] for p in capture['photos']]
+    for capture in repo.captures(store):
+        cid = capture['id']
+        photos = capture['photos']
+        if not all(p.get('sha256') for p in photos):
+            prints = repo.fingerprint([repo.get_photo(store, cid, p['file']) for p in photos])
+            for photo, fingerprint in zip(photos, prints):
+                photo['sha256'] = fingerprint
+            if write:
+                repo.save_capture(store, capture)
+            log(f'{cid}: fingerprinted {len(prints)} photo(s)' + ('' if write else ' (dry run)'))
+        out[cid] = [p['sha256'] for p in photos]
     return out
 
 
 def groups(store, write=True, log=print):
-    """[[capture ids, oldest first]] for every set of captures with the same photos."""
-    by_print = {}
-    for cid, prints in backfill(store, write, log).items(): by_print.setdefault(tuple(prints), []).append(cid)
-    def age(cid):        # capture times only go to the second; the first run's time breaks ties
-        runs = repo.list_runs(store, cid)
-        return repo.load_capture(store, cid).get('created') or '', repo._when(runs[-1]) if runs else repo._when({})
-    return [sorted(ids, key=age) for ids in by_print.values() if len(ids) > 1]
+    by_print = defaultdict(list)
+    captures = {c['id']: c for c in repo.captures(store)}
+    runs = defaultdict(list)
+    for run in reversed(repo.all_runs(store)):
+        runs[run['capture_id']].append(run)
+    for cid, prints in backfill(store, write, log).items():
+        if prints:
+            by_print[tuple(prints)].append(cid)
+    return [sorted(ids, key=lambda cid: (repo._when({'created': captures[cid].get('created'), 'id': cid}),
+                                         repo._when(runs[cid][0] if runs[cid] else {}), cid))
+            for ids in by_print.values() if len(ids) > 1]
+
+
+def _date(record):
+    return max(repo._when({'created': (row or {}).get('at')}) for row in (record.get('mark'), record.get('star')))
+
+
+def _plan(store, keep, dup):
+    for partition, about in reread.partitions(store).items():
+        if any(group['state'] != 'done' and group['capture'] in (keep, dup)
+               for group in reread.rows(store, partition, about).values()):
+            raise ValueError('Finish pending rereads for both Captures before consolidation')
+    books.recover_feedback(store, keep)
+    books.recover_feedback(store, dup)
+    kept, gone = books.feedback(store, keep), books.feedback(store, dup)
+    runs = {run['id']: run for run in repo.all_runs(store)}
+    if any(not repo.readable(run) and run['capture_id'] in (keep, dup) for run in runs.values()):
+        raise ValueError('Finish pending Runs for both Captures before consolidation')
+    old = books.sources(store, keep, kept, runs)
+    new = books.sources(store, dup, gone, runs)
+    targets = [dict(scan, id=book) for book, (scan, _) in old.items()]
+    used, _ = books.match({book: (scan, False) for book, (scan, _) in new.items()}, targets)
+    feedback = {}
+    for (_, book), record in gone.items():
+        target = used.get(book, book)
+        existing = kept.get((keep, target), {})
+        anchor = max((record, existing), key=_date)
+        feedback[book] = dict(target=target, anchor={k: anchor[k] for k in ('run_id', 'spine_scan')})
+        for name in ('mark', 'star'):
+            feedback[book][name] = max((existing.get(name) or {}, record.get(name) or {}),
+                                        key=lambda row: repo._when({'created': row.get('at')}))
+    return dict(keep=keep, duplicate=dup, feedback=feedback,
+                runs=[run['id'] for run in runs.values() if run['capture_id'] == dup],
+                source_photos=repo.load_capture(store, dup)['photos'],
+                target_photos=repo.load_capture(store, keep)['photos'])
+
+
+def _complete(store, plan, log):
+    keep, dup = plan['keep'], plan['duplicate']
+    for rid in plan['runs']:
+        prefix = f'captures/{dup}/runs/{rid}/'
+        destination = f'captures/{keep}/runs/{rid}/'
+        # Keep legacy copies available for rollback, including their original upload names.
+        for name in store.list(prefix):
+            if name == repo.run_key(dup, rid):
+                continue
+            key = destination + name[len(prefix):]
+            if not store.exists(key):
+                store.put_bytes(key, store.get_bytes(name))
+        result = repo.load_results(store, dup, rid)
+        if result:
+            store.put_json(repo.results_key(keep, rid),
+                           repo.rename_result_photos(result, plan['source_photos'], plan['target_photos']))
+        run = repo.get_run(store, rid)
+        repo.save_run(store, dict(run, capture_id=keep), transfer_from=dup)
+        log(f'{dup}: run {rid} moved to {keep}')
+    for book, record in plan['feedback'].items():
+        store.tables.put('books', keep, record['target'], record['anchor'])
+        for name, table, partition in (('mark', 'marks', 'mark'), ('star', 'stars', 'book')):
+            if record[name]:
+                store.tables.put(table, partition, f"{keep}_{record['target']}", record[name])
+    for book in plan['feedback']:
+        store.tables.delete('marks', 'mark', f'{dup}_{book}')
+        store.tables.delete('stars', 'book', f'{dup}_{book}')
+        store.tables.delete('books', dup, book)
+    for _, cid, fields in list(store.tables.rows('captures', 'capture')):
+        if fields.get('merged_into') == dup:
+            repo.save_capture(store, {'id': cid, 'created': fields.get('created'), 'merged_into': keep})
+    repo.save_capture(store, {'id': dup, 'merged_into': keep})
+    store.delete(CONSOLIDATION)
+    log(f'{dup}: merged into {keep}')
+
+
+def _merge(store, keep, dup, log):
+    plan = _plan(store, keep, dup)
+    store.put_json(CONSOLIDATION, plan, if_none_match=True)
+    _complete(store, plan, log)
+
+
+def _resume(store, log):
+    try:
+        plan = store.get_json(CONSOLIDATION)[0]
+    except NotFound:
+        return
+    _complete(store, plan, log)
 
 
 def merge(store, keep, dup, log=print):
-    """Moves dup's runs and marks into keep, points dup at keep, and deletes dup."""
-    kept, gone = repo.load_capture(store, keep), repo.load_capture(store, dup)
-    repo.freeze_settings(store, kept)
-    repo.freeze_settings(store, gone)                   # each moved run keeps the settings it ran with
-    for run in repo.list_runs(store, dup):
-        rid = run['id'] if not store.exists(repo.run_key(keep, run['id'])) else repo.new_run_id()
-        old_prefix, new_prefix = f'captures/{dup}/runs/{run["id"]}/', f'captures/{keep}/runs/{rid}/'
-        for key in store.list(old_prefix):
-            if not key.endswith('/run.json'): store.put_bytes(new_prefix + key[len(old_prefix):], store.get_bytes(key))
-        repo.save_run(store, dict(run, id=rid, capture_id=keep, merged_from=dup))
-        log(f'{dup}: run {run["id"]} moved to {keep}' + (f' as {rid}' if rid != run['id'] else ''))
-    for _ in range(8):                                  # marks: the union; the photos are the same, so boxes still match
-        try: theirs, _ = store.get_json(repo.marks_key(dup))
-        except NotFound: theirs = {}
-        try: ours, etag = store.get_json(repo.marks_key(keep))
-        except NotFound: ours, etag = {}, None
-        if not theirs: break
-        merged = dict(theirs, **ours)
-        try:
-            if etag is None: store.put_json(repo.marks_key(keep), merged, if_none_match=True)
-            else: store.put_json(repo.marks_key(keep), merged, if_match=etag)
-            log(f'{dup}: {len(theirs)} mark(s) moved to {keep}')
-            break
-        except Conflict: continue
-    for _ in range(8):
-        try: aliases, etag = store.get_json(repo.ALIASES_KEY)
-        except NotFound: aliases, etag = {}, None
-        aliases = {k: (keep if v == dup else v) for k, v in aliases.items()}       # earlier merges into dup follow it
-        aliases[dup] = keep
-        try:
-            if etag is None: store.put_json(repo.ALIASES_KEY, aliases, if_none_match=True)
-            else: store.put_json(repo.ALIASES_KEY, aliases, if_match=etag)
-            break
-        except Conflict: continue
-    store.delete_prefix(f'captures/{dup}/')
-    index.rebuild(store)
-    log(f'{dup}: merged into {keep} (created {gone.get("created")} -> {kept.get("created")})')
+    with store.mutate(maintenance=True):
+        _resume(store, log)
+        if repo.resolve_alias(store, dup) != keep:
+            _merge(store, keep, dup, log)
 
 
 def consolidate(store, apply=False, log=print):
-    """Merges every group of like captures into its oldest; returns the groups found."""
+    if apply:
+        with store.mutate(maintenance=True):
+            _resume(store, log)
+            return _consolidate(store, apply, log)
+    return _consolidate(store, apply, log)
+
+
+def _consolidate(store, apply, log):
     found = groups(store, apply, log)
     for ids in found:
         log(('merging ' if apply else 'would merge ') + ', '.join(ids[1:]) + f' into {ids[0]}')
         if apply:
-            for dup in ids[1:]: merge(store, ids[0], dup, log)
-    if not found: log('no captures share their photos')
-    if apply: index.rebuild(store)                    # picks up new fingerprints, so repeat uploads find their capture
+            for dup in ids[1:]:
+                _merge(store, ids[0], dup, log)
+    if not found:
+        log('no captures share their photos')
     return found
 
 
 if __name__ == '__main__':
-    ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    ap.add_argument('--apply', action='store_true')
-    ap.add_argument('--local')
-    a = ap.parse_args()
-    consolidate(LocalStore(a.local) if a.local else open_store(), a.apply)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--apply', action='store_true')
+    parser.add_argument('--local')
+    args = parser.parse_args()
+    consolidate(open_store(args.local), args.apply)
