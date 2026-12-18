@@ -79,7 +79,14 @@ def paid_panel(browser, store, home, passcode):
         start = card.get_by_role('button', name='Start paid rerun')
         comparisons, posts = [], []
         changed = re.compile(r'/compare\.json\?before=asran&after=asran$')
-        page.route(changed, lambda route: comparisons.append(route))
+
+        def hold_first_comparisons(route):
+            if len(comparisons) < 2:
+                comparisons.append(route)
+            else:
+                route.continue_()
+
+        page.route(changed, hold_first_comparisons)
 
         def refuse_old_quote(route):
             posts.append(route.request.post_data)
@@ -99,6 +106,30 @@ def paid_panel(browser, store, home, passcode):
         expect(start).to_be_enabled()
         assert not posts
         page.unroute('**/compare/rerun', refuse_old_quote)
+
+        page.evaluate("""() => {
+          const json = Response.prototype.json;
+          Response.prototype.json = async function () {
+            const data = await json.call(this);
+            if (data.error === 'Earlier comparison failed') setTimeout(() => { window.earlierFailureRead = true; });
+            return data;
+          };
+        }""")
+        selection = page.get_by_role('combobox', name='After')
+        with page.expect_request(changed):
+            selection.select_option('asran')
+        selection.select_option(entry['id'])
+        expect(start).to_be_enabled()
+        with page.expect_request(changed):
+            selection.select_option('asran')
+        status = page.locator('#compare-status')
+        expect(status).to_contain_text('Comparison updated')
+        comparisons[1].fulfill(status=503, json={'error': 'Earlier comparison failed'})
+        page.wait_for_function('window.earlierFailureRead === true')
+        expect(status).to_contain_text('Comparison updated')
+        selection.select_option(entry['id'])
+        expect(start).to_be_enabled()
+
         card.get_by_role('button', name='Start paid rerun').click()
         expect(card.get_by_text('Reread so far: 1 of 2 captures · paused: limit')).to_be_visible(timeout=10000)
         expect(card.get_by_role('button', name='Resume paid rerun')).to_be_enabled()
@@ -173,6 +204,19 @@ def candidate_promotion(page, store, home):
     prefix = reread._candidate_prefix(partition, job, rid)
     completion_key = f'{prefix}/completion.json'
     receipt = store.get_json(completion_key)[0]
+    saved_job = store.tables.get('compare', partition, key)
+    inline_artifacts = {name: value for name, value in receipt['artifacts'].items()
+                        if not name.startswith('files/fixture-photo-thumbnail-')}
+    inline_job = dict(saved_job, run=json.dumps(dict(receipt, artifacts=inline_artifacts)))
+    inline_job.pop('receipt')
+    store.tables.put('compare', partition, key, inline_job)
+    store.delete(completion_key)
+    promote(store, branch)
+    assert len(repo.list_runs(store, cid)) == 1
+    store.put_json(completion_key, receipt)
+    promote(store, branch)
+    assert len(repo.list_runs(store, cid)) == 1
+    store.tables.put('compare', partition, key, saved_job)
     store.put_json(completion_key, dict(receipt, cap=0))
     promote(store, branch)
     assert len(repo.list_runs(store, cid)) == 1

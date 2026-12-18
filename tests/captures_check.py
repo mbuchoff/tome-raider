@@ -88,7 +88,7 @@ class CaptureRoutes(unittest.TestCase):
         self.assertIs(saved.json['should_pull'], False)
         self.assertEqual(self.client.get(f'/captures/{self.cid}/thumbs/md/upload2.jpg').mimetype, 'image/jpeg')
 
-    def test_restart_queues_an_ordinary_rerun_on_its_own_and_a_reserved_paid_rerun_through_its_batch(self):
+    def test_worker_restart_queues_the_waiting_rerun_and_running_paid_batch_once_each(self):
         store = self.web.store
         partition = 'rerun:' + version.current()['id']
         ordinary = repo.start_run(store, self.cid, 2, reread=True)

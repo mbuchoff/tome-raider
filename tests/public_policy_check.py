@@ -43,16 +43,27 @@ class PublicPolicy(unittest.TestCase):
             (root / 'public-view.js').write_text('window.fixture = ' + json.dumps(feedback))
             (root / 'view.log').write_text('Run output ' + json.dumps(comparison))
             star_export = json.dumps({'marks': [], 'stars': [{'capture': 'demo', 'book': 'made-up', 'at': '2026-12-01'}]})
-            (root / 'star-view.js').write_text('window.demo = ' + star_export)
-            (root / 'star-view.html').write_text('<script type="application/json">' + star_export + '</script>')
+            variants = {'star-view': star_export, 'quoted-stars': star_export.replace('"', "'"),
+                        'trailing-comma-stars': star_export[:-1] + ',}'}
+            exports = []
+            for name, payload in variants.items():
+                script = 'window.demo = ' + payload + ';'
+                for suffix, content in (('.js', script), ('.html', '<script>' + script + '</script>')):
+                    filename = name + suffix
+                    (root / filename).write_text(content)
+                    exports.append(filename)
+            (root / 'benign-view.js').write_text("const display = {'marks': [], 'stars': []}; "
+                                                "const label = {'capture': 'Photo', 'book': 'Title', 'at': 'Date',};")
             git('add', '.')
             git('commit', '-qm', 'Add disposable examples')
-            git('rm', 'generated-real.js', 'sheet.xlsx', 'render.js', 'render.html', 'azure.log', 'catalogue.json', 'thumbnail.bin', 'output.log', 'local.html', 'public-view.json', 'public-view.js', 'view.log', 'star-view.js', 'star-view.html')
+            git('rm', 'generated-real.js', 'sheet.xlsx', 'render.js', 'render.html', 'azure.log', 'catalogue.json', 'thumbnail.bin',
+                'output.log', 'local.html', 'public-view.json', 'public-view.js', 'view.log', *exports, 'benign-view.js')
             git('commit', '-qm', 'Remove the examples')
             original = Path.cwd()
             try:
                 os.chdir(root)
-                expected = ['azure.log', 'catalogue.json', 'generated-real.js', 'local.html', 'output.log', 'public-view.js', 'public-view.json', 'render.html', 'render.js', 'sheet.xlsx', 'star-view.html', 'star-view.js', 'thumbnail.bin', 'view.log']
+                expected = sorted(['azure.log', 'catalogue.json', 'generated-real.js', 'local.html', 'output.log', 'public-view.js',
+                                   'public-view.json', 'render.html', 'render.js', 'sheet.xlsx', 'thumbnail.bin', 'view.log', *exports])
                 self.assertEqual(public_check.check(base, 'HEAD'), expected)
                 self.assertEqual(public_check.check(None, 'HEAD'), expected)
             finally:

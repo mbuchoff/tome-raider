@@ -92,8 +92,10 @@ export async function renderCompare(view, versions, drawing) {
       const outgoing = view.querySelector('#reread');
       if (outgoing) outgoing.disabled = true;
       view.querySelector('#compare-status').textContent = 'Updating comparison…';
-      renderCompare(view, versions, drawing).catch(error => {
-        if (location.search === '?' + selection) view.querySelector('#compare-status').textContent = error.message;
+      const request = renderCompare(view, versions, drawing);
+      const requestedRevision = comparisons.get(view);
+      request.catch(error => {
+        if (comparisons.get(view) === requestedRevision) view.querySelector('#compare-status').textContent = error.message;
       });
     }
     form.addEventListener('change', choose);

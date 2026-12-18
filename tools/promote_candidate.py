@@ -78,12 +78,9 @@ def _promote_reads(store, partition, entry, metadata):
         cid, rid = group['capture'], group['new_run']
         prefix = reread._candidate_prefix(partition, group, rid)
         try:
-            if group.get('receipt'):
-                completed = store.get_json(f'{prefix}/completion.json')[0]
-                if replay.digest(completed) != group['receipt']:
-                    raise Conflict('A candidate Run completion receipt has changed')
-            else:
-                completed = group['run']
+            completed = store.get_json(f'{prefix}/completion.json')[0]
+            if replay.digest(completed) != group.get('receipt'):
+                raise Conflict('A candidate Run completion receipt is missing or has changed')
             receipt = completed.get('artifacts') or {}
             result = store.get_json(f'{prefix}/results.json')[0]
             paths = store.get_json(f'{prefix}/paths.json')[0]

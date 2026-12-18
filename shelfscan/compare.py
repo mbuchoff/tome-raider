@@ -146,14 +146,10 @@ class Side:
             }))
             for key in ordered:
                 values, group = results[key], groups[key]
-                observed_at = group.get('observed_at') or (group.get('run') or {}).get('created') or group.get('created')
-                for row in values.values():
-                    if not row.get('observed_at'):
-                        row['observed_at'] = observed_at
                 self.data.update({row: value for row, value in values.items() if not row.startswith('book_')})
                 self.new_spines.extend(value for value in values.values() if value.get('match_state') == 'new')
                 for book, rid in group['sources'].items():
-                    self.assignments[(group['capture'], book)] = (rid, group['new_run'], observed_at, values)
+                    self.assignments[(group['capture'], book)] = (rid, group['new_run'], group.get('observed_at'), values)
         elif side != AS_RAN:
             self.metadata, self.data = replay.read(scope.store, side, draw=draw)
         else:

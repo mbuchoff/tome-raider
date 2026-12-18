@@ -209,8 +209,10 @@ def publish(store, entry, rows, *, branch=None, by='replay tool', inputs=None, e
 
 def schedule_cleanup(store, partition, made, prefixes, *, drawing=None, artifacts=()):
     key = digest([partition, made])
-    cleanup = dict(partition=partition, made=made, prefixes=json.dumps(prefixes), drawing=drawing,
-                   artifacts=json.dumps(artifacts))
+    inventory = dict(prefixes=prefixes, drawing=drawing, artifacts=artifacts)
+    manifest = f'reclamation/{key}.json'
+    store.put_json(manifest, inventory)
+    cleanup = dict(partition=partition, made=made, manifest=manifest, digest=digest(inventory))
     store.tables.put('compare', 'reclamation', key, encode(cleanup))
 
 
@@ -220,13 +222,26 @@ def _clean_retired(store, partition, guard):
         if current.get('made') == cleanup['made']:
             continue
         guard()
-        for prefix in json.loads(cleanup['prefixes']):
-            keys = [row for _, row, _ in store.tables.rows('compare', partition, prefix=prefix)]
-            store.tables.delete_batch('compare', partition, keys)
-        if cleanup.get('drawing'):
-            store.delete(cleanup['drawing'])
-        for prefix in json.loads(cleanup['artifacts']):
-            store.delete_prefix(prefix)
+        manifest = cleanup.get('manifest')
+        if not cleanup.get('reclaimed'):
+            if manifest:
+                inventory = store.get_json(manifest)[0]
+                if digest(inventory) != cleanup['digest']:
+                    raise Conflict('The replay cleanup inventory has changed')
+            else:
+                inventory = dict(prefixes=json.loads(cleanup['prefixes']), drawing=cleanup.get('drawing'),
+                                 artifacts=json.loads(cleanup['artifacts']))
+            for prefix in inventory['prefixes']:
+                keys = [row for _, row, _ in store.tables.rows('compare', partition, prefix=prefix)]
+                store.tables.delete_batch('compare', partition, keys)
+            if inventory['drawing']:
+                store.delete(inventory['drawing'])
+            for prefix in inventory['artifacts']:
+                store.delete_prefix(prefix)
+            if manifest:
+                store.tables.put('compare', 'reclamation', key, dict(cleanup, reclaimed=True))
+        if manifest:
+            store.delete(manifest)
         store.tables.delete('compare', 'reclamation', key)
 
 

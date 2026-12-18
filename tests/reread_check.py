@@ -6,9 +6,10 @@ import time
 import unittest
 from unittest.mock import patch
 
-from shelfscan import books, flowchart, pipeline, refsets, repo, reread, version
+from shelfscan import books, flowchart, pipeline, refsets, replay, repo, reread, version
 from shelfscan.refdata import DATA
 from shelfscan.store import Conflict, LocalStore
+from tools.promote_candidate import promote
 
 
 class RereadTests(unittest.TestCase):
@@ -139,6 +140,77 @@ class RereadTests(unittest.TestCase):
             reread.work(self.store, self.partition, self.home, 10, 2, None, self.home / 'work')
             self.assertEqual((self.status()['state'], reader.call_count), ('done', 3))
             self.assertEqual(repo.list_runs(self.store, cid)[0]['cap'], 1.25)
+
+    def test_retrying_promotion_deletes_temporary_files_and_results_for_two_500_read_candidate_batches(self):
+        branch = 'cleanup-fixture'
+        partition = 'rerun:' + replay.candidate_key(branch)
+        entry = version.current()
+        inputs = version.inputs(self.store, entry, verify_bytes=True)
+        replay.publish(self.store, entry, {}, inputs=inputs)
+        inventories = {}
+        for made, pointer in (('old', 'previous_old'), ('current', 'about')):
+            reread._set(self.store, partition, pointer, dict(made=made, state='ready', version=entry['id'],
+                        inputs=inputs, generations=[made], drawing=f'candidates/{made}/drawing.json'))
+            self.store.put_json(f'candidates/{made}/drawing.json', {})
+            artifacts = []
+            offset = 1000 if made == 'current' else 0
+            for number in range(500):
+                cid = f'{number:012x}'
+                rid = f'20261217T120000Z-{offset + number:04x}'
+                group = dict(capture=cid, state='running', new_run=rid, result=f'{made}-{number}')
+                reread._set(self.store, partition, f'job_{made}_{number}', group)
+                self.store.tables.put('compare', partition, f'result_{made}-{number}_1', {'outcome': 'skipped'})
+                prefix = f'candidates/candidate:{branch}/{cid}/{rid}/'
+                self.store.put_bytes(prefix + 'sample.jpg', b'fixture')
+                artifacts.append(prefix)
+            inventories[made] = artifacts
+
+        delete = self.store.tables.delete
+        delete_prefix = self.store.delete_prefix
+        current_journal = replay.digest([partition, 'current'])
+        fail_journal_deletion = False
+
+        def verify_before_retirement(table, part, key, **options):
+            if fail_journal_deletion and (table, part, key) == ('compare', 'reclamation', current_journal):
+                raise InterruptedError('Stopped after removing the cleanup manifest')
+            if (table, part) == ('compare', partition) and key in ('previous_old', 'about'):
+                made = 'old' if key == 'previous_old' else 'current'
+                journal, = [record for _, _, record in self.store.tables.rows('compare', 'reclamation',
+                            field=('partition', partition)) if record['made'] == made]
+                manifest = self.store.get_json(journal['manifest'])[0]
+                self.assertEqual(set(manifest['artifacts']), set(inventories[made]))
+                self.assertEqual(set(manifest['prefixes']), {f'job_{made}_',
+                                 *(f'result_{made}-{number}_' for number in range(500))})
+            delete(table, part, key, **options)
+
+        with patch.object(self.store.tables, 'delete', side_effect=verify_before_retirement):
+            for made, pointer in (('old', 'previous_old'), ('current', 'about')):
+                last = inventories[made][-1]
+
+                def interrupted(prefix):
+                    if prefix == last:
+                        raise InterruptedError('Stopped during candidate artifact cleanup')
+                    delete_prefix(prefix)
+
+                with patch.object(self.store, 'delete_prefix', side_effect=interrupted):
+                    with self.assertRaises(InterruptedError):
+                        promote(self.store, branch)
+                self.assertIsNone(reread._get(self.store, partition, pointer))
+                self.assertTrue(self.store.exists(last + 'sample.jpg'))
+            fail_journal_deletion = True
+            with self.assertRaises(InterruptedError):
+                promote(self.store, branch)
+            journal = self.store.tables.get('compare', 'reclamation', current_journal)
+            self.assertFalse(self.store.exists(journal['manifest']))
+            fail_journal_deletion = False
+            promote(self.store, branch)
+            promote(self.store, branch)
+
+        self.assertEqual(list(self.store.tables.rows('compare', partition)), [])
+        self.assertEqual(list(self.store.tables.rows('compare', 'reclamation', field=('partition', partition))), [])
+        for made in ('old', 'current'):
+            self.assertFalse(self.store.exists(f'reclamation/{replay.digest([partition, made])}.json'))
+        self.assertEqual(self.store.list('candidates/'), [])
 
 
 if __name__ == '__main__':

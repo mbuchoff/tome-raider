@@ -11,7 +11,7 @@ from . import books, compare, credit, flowchart, pipeline, repo, replay, version
 from .store import Conflict, NotFound
 from .tables import decode, encode
 
-JOB_JSON = ('settings', 'source_runs', 'photos', 'run', 'sources', 'inputs', 'generations')
+JOB_JSON = ('settings', 'source_runs', 'photos', 'sources', 'inputs', 'generations')
 _job_lock = threading.RLock()
 
 

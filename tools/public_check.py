@@ -9,6 +9,7 @@ RESTRICTED = {'apikey.md', 'anthropic.md', 'azure.md', 'azure-storage.md', 'shel
 SECRET = re.compile(
     rb'sk-ant-(?:api|admin)[0-9]{2}-[A-Za-z0-9_-]{35,}|AccountKey=[A-Za-z0-9+/]{44,}={0,2}'
 )
+SCRIPT_DATA_TOKEN = re.compile(r""" "(?:\\.|[^"\\])*" | '(?:\\.|[^'\\])*' | ,(?=\s*[}\]]) """, re.X)
 
 
 PRIVATE_PAYLOADS = (
@@ -31,6 +32,15 @@ def private_payload(value):
     if isinstance(value, list):
         return any(map(private_payload, value))
     return False
+
+
+def _json_token(match):
+    token = match[0]
+    if token == ',':
+        return ''
+    if token.startswith("'"):
+        return json.dumps(token[1:-1])
+    return token
 
 
 def private_blob(filename, data):
@@ -60,7 +70,7 @@ def private_blob(filename, data):
         keys = set(re.findall(rb'["\']([a-z_]+)["\']\s*:', data))
         if {b'marks', b'stars', b'capture', b'book', b'at'} <= keys:
             decoder = json.JSONDecoder()
-            text = data.decode(errors='replace')
+            text = SCRIPT_DATA_TOKEN.sub(_json_token, data.decode(errors='replace'))
             for start in re.finditer(r'\{(?=\s*")', text):
                 try:
                     payload, _ = decoder.raw_decode(text, start.start())
