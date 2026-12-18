@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import unittest
 import zipfile
 
+from shelfscan import version
 from shelfscan.version import ROLLBACK_REVISION
 from tools import release_check
 import json
@@ -224,6 +225,47 @@ exec "$CHECK_PYTHON" "$@"
             self.assertEqual(after_undo['fixture-change'], before_undo['fixture-change'])
             self.assertEqual(after_undo['fixture-undo'][1], before_undo['fixture-change'][1])
             self.assertNotEqual(after_undo['fixture-undo'][0], after_undo['fixture-change'][0])
+
+    def test_deploy_accepts_a_comment_only_tidy_up_and_refuses_an_outcome_change_without_a_version(self):
+        with self.fixture() as fixture:
+            checkout, git = fixture.checkout, fixture.git
+            rules, revisions = checkout / 'shelfscan' / 'rules.py', checkout / 'data' / 'flowchart-revisions.json'
+            original = rules.read_text()
+
+            def digest(name):
+                return subprocess.check_output([sys.executable, '-c', f'from shelfscan import version; print(version.{name}())'],
+                                               cwd=checkout, text=True, env=dict(os.environ, PYTHONDONTWRITEBYTECODE='1')).strip()
+
+            def revise(**fields):
+                saved = json.loads(revisions.read_text())
+                saved[version.current()['id']].update(fields)
+                revisions.write_text(json.dumps(saved, indent=2) + '\n')
+
+            def deploy(message):
+                git('commit', '-qam', message)
+                completed = fixture.deploy()
+                return completed, 'az webapp deploy' in fixture.trace.read_text()
+
+            rules.write_text(original + '\n# A made-up comment.\n')
+            revise(fingerprint=digest('fingerprint'))
+            git('checkout', '-qb', 'tidy-up')
+            completed, sent = deploy('Tidy up a comment')
+            self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+            self.assertTrue(sent)
+
+            git('checkout', '-qb', 'outcome-change')
+            rules.write_text(original + '\nMADE_UP_LIMIT = 1\n')
+            revise(fingerprint=digest('fingerprint'))
+            completed, sent = deploy('Change the rules without a version')
+            self.assertNotEqual(completed.returncode, 0)
+            self.assertIn('Outcome logic differs from the published replay receipt', completed.stderr)
+            self.assertFalse(sent)
+
+            revise(receipt_logic=digest('outcome_digest'))
+            completed, sent = deploy('Change the published receipt to match')
+            self.assertNotEqual(completed.returncode, 0)
+            self.assertIn('Published replay receipt or source fingerprint changed', completed.stderr)
+            self.assertFalse(sent)
 
     def test_deploy_settings_must_match_the_cutover_account_and_container(self):
         def connection(account):

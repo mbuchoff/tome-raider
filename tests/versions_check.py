@@ -100,8 +100,11 @@ def errors(main=None):
             yield 'Published versions are immutable. Append new versions to the list for logic changes.'
     previous_revisions = json.loads(git_file(main, 'data/flowchart-revisions.json') or '{}')
     for key, former in previous_revisions.items():
-        if former.get('receipt_logic') and any(former.get(field) != flowchart.revisions().get(key, {}).get(field)
-                                               for field in ('receipt_logic', 'fingerprint')):
+        receipt = former.get('receipt_logic')
+        # The current source fingerprint may follow a tidy-up that keeps the published outcome logic.
+        tidy = key == current['id'] and version.outcome_digest() == receipt
+        frozen = ('receipt_logic',) if tidy else ('receipt_logic', 'fingerprint')
+        if receipt and any(former.get(field) != revisions.get(key, {}).get(field) for field in frozen):
             yield f'Published replay receipt or source fingerprint changed for {key}'
     for name in subprocess.check_output(['git', '-C', ROOT, 'ls-tree', '-r', '--name-only', main,
                                          '--', 'data/flowcharts/'], text=True).splitlines():

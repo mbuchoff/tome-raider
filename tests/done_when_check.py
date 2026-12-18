@@ -127,6 +127,28 @@ class DoneWhen(unittest.TestCase):
         self.assertEqual((report['score']['of'], report['score']['unscored']), (2, 0))
         self.assertEqual(report['apart']['awaiting'], [])
 
+    def test_marked_books_shows_a_newer_run_once_it_finishes_without_an_app_restart(self):
+        entry = version.current()
+        book = spine('Read Again', x0=20, pos=1)
+        capture = self.capture()
+        older = self.made_run(capture, entry, [book])
+        books.update(self.store, older, '1-1', mark_fields={'should_pull': True, 'note': 'Kept as marked'})
+
+        def shown():
+            [row] = self.marked('Read Again')
+            self.assertEqual((row['mark']['should_pull'], row['mark']['note']), (True, 'Kept as marked'))
+            self.assertEqual(row['source_run'], older['id'])
+            return row['run_id'], row['now']['run_id'], row['now']['outcome']
+
+        self.assertEqual(shown(), (older['id'], older['id'], 'skipped'))
+        newer = self.made_run(capture, entry, [dict(book)], [pull(book)])
+        finished = newer['finished']
+        for status in ('queued', 'running'):
+            repo.save_run(self.store, dict(newer, status=status, finished=None))
+            self.assertEqual(shown(), (older['id'], older['id'], 'skipped'))
+        repo.save_run(self.store, dict(newer, status='done', finished=finished))
+        self.assertEqual(shown(), (newer['id'], newer['id'], 'pull'))
+
     def test_compare_flags_books_newly_reaching_a_paid_step_apart_from_the_score(self):
         before, after = version.entries()[-2:]
         capture = self.capture()
