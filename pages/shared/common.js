@@ -101,9 +101,3 @@ export function maybeRefresh() {
     if (!document.activeElement.matches('textarea') && !document.querySelector('textarea[data-dirty], form[data-saving]')) location.reload();
   }, 4000);
 }
-
-export function navigation() {
-  for (const link of document.querySelectorAll('.top nav a')) {
-    if (new URL(link.href).pathname === location.pathname) link.setAttribute('aria-current', 'page');
-  }
-}

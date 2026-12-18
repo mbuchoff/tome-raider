@@ -107,7 +107,8 @@ def sides(store, runs, pinned=None):
                 if name:
                     out.append(dict(id=key, label=f"{name} · rerun ({row.get('done', 0)} of {row.get('total', 0)})",
                                     kind='rerun', done=row.get('done', 0), made=row.get('made'), untested=[],
-                                    version=target, flowchart=row.get('flowchart'), drawing=row.get('drawing')))
+                                    version=target, flowchart=row.get('flowchart'),
+                                    drawing=row.get('drawing'), changes=row.get('changes', [])))
         elif key in known or key.startswith('candidate:'):
             name = f"candidate: {row['candidate']}" if row.get('candidate') else labels.get(key)
             if name and row.get('made'):
@@ -115,6 +116,29 @@ def sides(store, runs, pinned=None):
                                 untested=row.get('untested', []), changes=row.get('changes', []), flowchart=row.get('flowchart'),
                                 drawing=row.get('drawing'), version=row.get('version', key)))
     return out
+
+
+def flowchart_changes(before, after):
+    if before['id'] == after['id']:
+        return []
+    entries = version.entries()
+    positions = {entry['id']: i for i, entry in enumerate(entries)}
+    selected = sorted({positions[side['version']] for side in (before, after)
+                       if side.get('version') in positions})
+    if len(selected) == 2:
+        earlier, later = selected
+        changes = [change for entry in entries[earlier + 1:later + 1] for change in entry['changes']]
+    else:
+        changes = []
+    for side, other in ((before, after), (after, before)):
+        index = positions.get(side.get('version'))
+        version_changes = entries[index]['changes'] if index is not None else []
+        if side['id'].startswith(('candidate:', 'rerun:candidate:')):
+            changes.extend(change for change in side['changes']
+                           if other['id'] == AS_RAN or change not in version_changes)
+        elif other['id'] == AS_RAN:
+            changes.extend(version_changes)
+    return list({(change['step'], change['text']): change for change in changes}.values())
 
 
 class Side:
@@ -319,6 +343,9 @@ def compare(scope, before, after):
                 apart['new'].append(dict(side._result(row, rid, sid), side=label))
     pinned = {side.side: side.metadata for side in (left, right) if side.metadata}
     drawings = {key: meta['chart'] for key, meta in pinned.items() if meta.get('chart')}
+    choices = sides(scope.store, scope.runs, pinned)
+    by_id = {side['id']: side for side in choices}
+    changes = flowchart_changes(by_id[before], by_id[after]) if before in by_id and after in by_id else []
     return dict(score=score, marked=marked, moved=moved, apart=apart, counts=own_counts(scope),
-                sides=sides(scope.store, scope.runs, pinned), drawings=drawings,
+                sides=choices, drawings=drawings, changes=changes,
                 reach=dict(books=len(reached), marked=sum('book' in row for row in reached), list=reached))

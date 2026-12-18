@@ -4,6 +4,15 @@ export const escape = value => String(value ?? '').replace(/[&<>"']/g, char =>
 const outcomes = ['pull', 'lead', 'not pulled', 'skipped'];
 const lead = {question: '◇', pay: '$', check: '◆', free: '+'};
 
+export function renderChanges(changes, ...charts) {
+  if (!changes.length) return '';
+  const steps = new Set(charts.flatMap(chart =>
+    [...(chart?.nodes || []), ...(chart?.checks || [])].map(step => step.id)));
+  return `<h3>Changes</h3><ul>${changes.map(change => `<li>${steps.has(change.step)
+    ? `<button type="button" data-jump="${escape(change.step)}">${escape(change.text)}</button>`
+    : escape(change.text)}</li>`).join('')}</ul>`;
+}
+
 export function renderFlowchart(chart, {path = [], answers = {}, counts = {}, changes = [], workedOut = false, omitted = []} = {}) {
   if (!chart) return '<p>This flowchart is unavailable.</p>';
   const changed = new Set(changes.map(change => change.step));
@@ -72,7 +81,7 @@ export function wireFlowchart(section) {
     const selector = `[data-step="${CSS.escape(jump.dataset.jump)}"]`;
     const node = (jump.closest('.chart') || section).querySelector(selector);
     if (!node) return;
-    section.querySelectorAll('.node.selected').forEach(elem => elem.classList.remove('selected'));
+    section.querySelectorAll('.chart [data-step].selected').forEach(elem => elem.classList.remove('selected'));
     node.classList.add('selected');
     node.scrollIntoView({block: 'center', inline: 'nearest'});
     node.querySelector('.box')?.focus({preventScroll: true});

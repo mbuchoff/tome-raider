@@ -1,11 +1,10 @@
-import {date, decision, json, markEditor, navigation, runURL, versionLink, wireFeedback} from './common.js';
+import {date, decision, json, markEditor, runURL, versionLink, wireFeedback} from './common.js';
 import {escape, renderFlowchart, wireFlowchart} from './flowchart.js';
 
 const view = document.querySelector('#view');
 const query = new URLSearchParams(location.search);
 const rid = query.get('run');
 const labels = {thrift: 'Thrift store', cheap: 'Cheap bookshop', rare: 'Rare bookshop', extreme: 'Extremely rare', signed: 'Signed shelf'};
-navigation();
 
 function options(items) {
   return items.map(([value, label]) => `<option value="${escape(value)}">${escape(label)}</option>`).join('');

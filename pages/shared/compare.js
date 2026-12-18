@@ -1,10 +1,35 @@
 import {agreement, date, decision, json, replayWarnings, runURL, versionLink} from './common.js';
-import {escape, renderFlowchart, wireFlowchart} from './flowchart.js';
+import {escape, renderChanges, renderFlowchart, wireFlowchart} from './flowchart.js';
 
 const choices = (sides, selected) => sides.map(side =>
   `<option value="${escape(side.id)}"${side.id === selected ? ' selected' : ''}>${escape(side.label)}</option>`).join('');
 
 const comparisons = new WeakMap();
+
+async function versionFlowcharts(before, after, versions, drawing, drawings, changes) {
+  async function load(side) {
+    if (side.drawing) return drawings[side.id];
+    try {
+      return await drawing(side.flowchart || versions.get(side.version)?.flowchart);
+    } catch {
+      return null;
+    }
+  }
+  const [left, right] = await Promise.all([load(before), load(after)]);
+  const heading = (name, side) => `${name} · ${escape(side.label)}`;
+  const pane = (name, side, chart) => `<section>
+    <h3>${heading(name, side)}</h3>
+    ${side.version ? renderFlowchart(chart, {changes}) : '<p>As it ran mixes versions, so it has no single flowchart.</p>'}
+  </section>`;
+  const shared = left && right && (left === right || JSON.stringify(left) === JSON.stringify(right));
+  return `<section class="panel" aria-labelledby="version-flowcharts">
+    <h2 id="version-flowcharts">Version flowcharts</h2>
+    ${renderChanges(changes, left, right)}
+    ${shared
+      ? `<h3>${heading('Before', before)} / ${heading('After', after)}</h3>${renderFlowchart(left, {changes})}`
+      : `<div class="pair">${pane('Before', before, left)}${pane('After', after, right)}</div>`}
+  </section>`;
+}
 
 export async function renderCompare(view, versions, drawing) {
   const revision = (comparisons.get(view) || 0) + 1;
@@ -17,7 +42,7 @@ export async function renderCompare(view, versions, drawing) {
   const before = known.has(query.get('before')) ? query.get('before') : 'asran';
   const after = known.has(query.get('after')) ? query.get('after') : defaultAfter;
   const comparison = await json('/compare.json?' + new URLSearchParams({before, after}));
-  const {score, marked, moved, counts, reach, apart, drawings} = comparison;
+  const {score, marked, moved, counts, reach, apart, drawings, changes} = comparison;
   sides = comparison.sides;
   known = new Map(sides.map(side => [side.id, side]));
   const base = {before, after};
@@ -55,8 +80,7 @@ export async function renderCompare(view, versions, drawing) {
     if (!row || gap) return `<section><h3>${name}</h3><p>${sideDecision(row, gap)}</p>${provenance}</section>`;
     const selectedSide = known.get(side);
     const chart = row.drawing ? drawings[side]
-      : row.flowchart ? await json('/flowcharts/' + encodeURIComponent(row.flowchart) + '.json')
-        : await drawing(row.version, versions);
+      : await drawing(row.flowchart || versions.get(row.version)?.flowchart);
     return `<section>
       <h3>${name} · ${escape(selectedSide.label)}</h3>
       <p>${decision(row.outcome, row.value)} ${escape(agreement(shouldPull, row.outcome))}</p>
@@ -70,6 +94,8 @@ export async function renderCompare(view, versions, drawing) {
     <h2>${escape(title(selected))}</h2>${selected.read_again ? '<p>Read again on a different run</p>' : ''}
     <div class="pair">${await half('Before', before, selected.before, selected.before_gap, selected.should_pull)}${await half('After', after, selected.after, selected.after_gap, selected.should_pull)}</div>
   </section>` : anySelected ? '<p>This spine scan is unavailable for the selected sides.</p>' : '';
+  const overview = anySelected ? ''
+    : await versionFlowcharts(known.get(before), known.get(after), versions, drawing, drawings, changes);
   const breakdown = [['fixed', 'Fixed'], ['broken', 'Broken'], ['still_wrong', 'Still wrong'], ['still_right', 'Still right'],
     ['unscored', 'Unscored']];
   const context = [known.get(before), known.get(after)].filter((side, index, all) =>
@@ -77,9 +103,11 @@ export async function renderCompare(view, versions, drawing) {
   if (!isCurrent()) return;
   if (!view.querySelector('#compare-results')) {
     view.innerHTML = `<h1>Compare</h1>
+      <p>Compare scores two ways of deciding which books to pull against the SME’s marks.</p>
+      <p class="muted" id="compare-hint">As it ran shows what the app decided at the time. A version replays its rules for free on saved spine scans. A paid reread reads the photos again.</p>
       <form class="filters" action="/compare">
-        <label>Before<select name="before">${choices(sides, before)}</select></label>
-        <label>After<select name="after">${choices(sides, after)}</select></label>
+        <label>Before<select name="before" aria-describedby="compare-hint">${choices(sides, before)}</select></label>
+        <label>After<select name="after" aria-describedby="compare-hint">${choices(sides, after)}</select></label>
       </form>
       <p id="compare-status" class="muted" role="status"></p>
       <div id="compare-results"></div>`;
@@ -107,9 +135,8 @@ export async function renderCompare(view, versions, drawing) {
   }
   const results = view.querySelector('#compare-results');
   results.innerHTML = `
-    ${context.map(side => `<p><strong>${escape(side.label)}</strong> · Rules on saved spine scans
-      ${side.untested.length ? ` · Not tested: ${replayWarnings(side.changes, side.untested).map(escape).join(', ')}` : ''}</p>
-      ${side.changes?.length ? `<ul>${side.changes.map(change => `<li>${escape(change.text)}</li>`).join('')}</ul>` : ''}`).join('')}
+    ${context.filter(side => side.untested.length).map(side => `<p><strong>${escape(side.label)}</strong>
+      · Not tested: ${replayWarnings(side.changes, side.untested).map(escape).join(', ')}</p>`).join('')}
     ${rerun ? `<section class="panel" aria-label="Paid rerun">
       <h2>Reread marked captures</h2><p id="rerun-progress" aria-live="polite">Reread so far: ${rerun.done} of ${rerun.to_read} captures · ${escape(rerun.state)}</p>
       <p id="rerun-reads" hidden></p>
@@ -119,6 +146,7 @@ export async function renderCompare(view, versions, drawing) {
       <button type="button" id="reread" hidden>Start paid rerun</button>
       <span id="rerun-status" role="status"></span>
     </section>` : ''}
+    ${overview}
     <h2>Marked books</h2>
     <p>${score.before} → ${score.after} correct out of ${score.of}</p>
     <ul class="stats">${breakdown.map(([key, label]) => `<li>${label} <strong>${score[key]}</strong></li>`).join('')}</ul>

@@ -1,0 +1,8 @@
+<header class="top">
+  <a class="brand" href="/">Tome Raider</a>
+  <nav aria-label="Main">
+    {% for href, label in [('/', 'Scan'), ('/runs', 'Runs'), ('/flowcharts', 'Flowcharts'), ('/marked', 'Marked books'), ('/compare', 'Compare')] %}
+    <a href="{{ href }}"{% if href == main_tab %} aria-current="page"{% endif %}>{{ label }}</a>
+    {% endfor %}
+  </nav>
+</header>

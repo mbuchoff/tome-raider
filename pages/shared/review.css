@@ -15,13 +15,9 @@ a { color: var(--link); text-underline-offset: .2em; }
 button, input, textarea, select { font: inherit; color: inherit; max-width: 100%; }
 button { cursor: pointer; }
 button, input, textarea, select { border: 1px solid #7c8b84; border-radius: .35rem; background: var(--paper); padding: .35rem .55rem; }
-button[aria-pressed="true"], [aria-current="page"] { background: var(--accent); color: white; }
+button[aria-pressed="true"] { background: var(--accent); color: white; }
 button:disabled { cursor: default; opacity: .65; }
 :focus-visible { outline: 3px solid #835110; outline-offset: 3px; }
-.top { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 2rem; padding: .8rem max(1rem, calc((100vw - 1320px)/2)); border-bottom: 1px solid var(--edge); background: var(--paper); }
-.top nav { display: flex; flex-wrap: wrap; gap: .45rem 1rem; }
-.top a { padding: .18rem .45rem; border-radius: .25rem; }
-.brand { font-weight: 750; white-space: nowrap; text-decoration: none; }
 main { max-width: 1360px; margin: auto; padding: 1rem 1.25rem 3rem; }
 h1 { font-size: 1.8rem; margin: .3rem 0 .8rem; }
 h2 { font-size: 1.25rem; margin: .55rem 0; }

@@ -1,4 +1,5 @@
 {% extends 'base.html' %}
+{% set show_tabs = true %}
 {% from '_flowchart_link.html' import flowchart_link %}
 {% block title %}Image {{ n }} · Capture {{ capture.created[:16].replace('T', ' ') }} · Tome Raider{% endblock %}
 {% block head %}<script type="module" src="/review-assets/image.js"></script>{% endblock %}

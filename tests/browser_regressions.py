@@ -269,6 +269,7 @@ def replay_publication(page, store):
         assert {row['why'] for row in saved.values()} == {reason}
         page.goto('/compare?' + urlencode({'before': 'asran', 'after': partition, 'capture': cid, 'book': book}))
         expect(page.get_by_text(reason, exact=True)).to_be_visible()
+        expect(page.get_by_role('region', name='Version flowcharts')).to_have_count(0)
 
     replay.publish(store, entry, rows('First generation'), branch=branch)
     expect_generation('First generation')

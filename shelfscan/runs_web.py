@@ -4,13 +4,13 @@ from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
 
-from flask import Blueprint, abort, current_app, request, send_from_directory, url_for
+from flask import Blueprint, abort, current_app, render_template, request, send_from_directory, url_for
 
 from . import books, compare, flowchart, images, repo, reread, version
 from .store import Conflict, NotFound
 
-bp = Blueprint('runs', __name__)
 PAGES = Path(version.HERE, 'pages')
+bp = Blueprint('runs', __name__, template_folder=str(PAGES))
 
 
 def store():
@@ -27,14 +27,15 @@ def versions(storage, runs=None):
 
 @bp.get('/runs')
 def page():
-    return send_from_directory(PAGES / 'runs', 'index.html')
+    return render_template('runs/index.html', main_tab=request.path)
 
 
 @bp.get('/flowcharts')
 @bp.get('/marked')
 @bp.get('/compare')
 def review_page():
-    return send_from_directory(PAGES / 'marked', 'index.html')
+    title = {'/flowcharts': 'Flowcharts', '/marked': 'Marked books', '/compare': 'Compare'}[request.path]
+    return render_template('marked/index.html', title=title, main_tab=request.path)
 
 
 @bp.get('/review-assets/<name>')

@@ -9,7 +9,7 @@ from urllib.parse import parse_qs, urlencode, urlparse
 
 from playwright.sync_api import expect, sync_playwright
 
-from shelfscan import books, refsets, repo, version
+from shelfscan import books, refsets, replay, repo, version
 from shelfscan.refdata import DATA
 from tests import emulator
 from tests.browser_fixture import seed_run
@@ -30,6 +30,67 @@ def tab_to(page, link):
             return
         page.keyboard.press('Tab')
     raise AssertionError('The spine link was not reachable by Tab')
+
+
+def main_tabs_journey(page, store, axe):
+    tabs = [('Scan', '/'), ('Runs', '/runs'), ('Flowcharts', '/flowcharts'),
+            ('Marked books', '/marked'), ('Compare', '/compare')]
+    page.goto('/')
+    origin = urlparse(page.url)
+    header = page.get_by_role('banner')
+    main_tabs = header.get_by_role('navigation', name='Main')
+    links = main_tabs.get_by_role('link')
+    for name, path in tabs:
+        if path != '/':
+            main_tabs.get_by_role('link', name=name, exact=True).click()
+        expect(page).to_have_url(f'{origin.scheme}://{origin.netloc}{path}')
+        expect(header.get_by_role('link', name='Tome Raider')).to_have_attribute('href', '/')
+        expect(links).to_have_text([label for label, _ in tabs])
+        assert links.evaluate_all("links => links.map(link => link.getAttribute('href'))") == [href for _, href in tabs]
+        expect(main_tabs.locator('[aria-current="page"]')).to_have_text(name)
+
+    run = seed_run(store, '#bcd3cb', count=2)
+    capture = '/captures/' + run['capture_id']
+    page.goto(capture)
+    expect(main_tabs.locator('[aria-current="page"]')).to_have_text('Scan')
+    check_accessibility(page, axe)
+    for path in (capture + '/images/1', '/collections'):
+        page.goto(path)
+        expect(main_tabs.get_by_role('link')).to_have_text([label for label, _ in tabs])
+        expect(main_tabs.locator('[aria-current]')).to_have_count(0)
+    page.goto('/login')
+    expect(main_tabs).to_have_count(0)
+
+
+def compare_flowcharts_journey(page, store, axe, before, after):
+    earlier = next(entry for entry in version.entries() if entry['id'] == 'author-and-edition-lookup')
+    replay.publish(store, earlier, {}, branch='fixture-drawing')
+    query = urlencode({'before': before['id'], 'after': after['id']})
+    page.goto('/compare?' + query)
+    overview = page.get_by_role('region', name='Version flowcharts')
+    charts = overview.get_by_role('region', name='Flowchart', exact=True)
+    expect(charts).to_have_count(1)
+    expect(charts.locator('[data-step="g_match"]')).to_have_class('changed')
+    assert 'changed' not in charts.locator('[data-step="binding"]').get_attribute('class').split()
+    overview.get_by_role('button', name=re.compile('Specialty Genres')).click()
+    expect(charts.locator('[data-step="g_match"] .box')).to_be_focused()
+
+    page.get_by_role('combobox', name='Before').select_option('asran')
+    expect(overview.get_by_text(re.compile('As it ran.*mixes versions'))).to_be_visible()
+    expect(charts).to_have_count(1)
+
+    page.get_by_role('combobox', name='Before').select_option('candidate:fixture-drawing')
+    expect(charts).to_have_count(2)
+    expect(charts.nth(0).locator('[data-step="binding"]')).to_have_count(0)
+    expect(charts.nth(1).locator('[data-step="binding"]')).to_be_visible()
+    expect(charts.nth(1).locator('[data-step="g_match"]')).to_have_class('changed')
+    assert charts.nth(1).bounding_box()['y'] > charts.nth(0).bounding_box()['y']
+    check_accessibility(page, axe)
+    page.set_viewport_size({'width': 1280, 'height': 800})
+    assert abs(charts.nth(1).bounding_box()['y'] - charts.nth(0).bounding_box()['y']) < 1
+    assert charts.nth(1).bounding_box()['x'] > charts.nth(0).bounding_box()['x']
+    check_accessibility(page, axe)
+    page.set_viewport_size({'width': 640, 'height': 800})
 
 
 def feedback_journey(page, store, axe):
@@ -124,6 +185,10 @@ def main():
         refsets.write(store, version.current()['reference'],
                       [('browser-fixture.csv', 'sales'), ('browser-catalogue.json', 'catalogue')],
                       home / 'cache', data_dir=DATA)
+        entries = {entry['id']: entry for entry in version.entries()}
+        before, after = entries['binding-closeup'], entries['specialty-genres-always']
+        for entry in (before, after):
+            replay.publish(store, entry, {})
 
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch()
@@ -133,8 +198,10 @@ def main():
                 candidate_promotion(page, store, home)
                 replay_publication(page, store)
                 feedback_journey(page, store, options.axe)
+                main_tabs_journey(page, store, options.axe)
+                compare_flowcharts_journey(page, store, options.axe, before, after)
             browser.close()
-    print('Browser checks passed: paid resume, candidate promotion, interrupted replay and feedback')
+    print('Browser checks passed: paid resume, candidate promotion, interrupted replay, feedback, main tabs and Compare flowcharts')
 
 
 if __name__ == '__main__':

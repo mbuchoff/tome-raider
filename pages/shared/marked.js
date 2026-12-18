@@ -1,17 +1,18 @@
-import {agreement, date, decision, json, markEditor, navigation, pulled, runURL, versionLink, versionText, versionURL, wireFeedback} from './common.js';
-import {escape, renderFlowchart, wireFlowchart} from './flowchart.js';
+import {agreement, date, decision, json, markEditor, pulled, runURL, versionLink, versionText, versionURL, wireFeedback} from './common.js';
+import {escape, renderChanges, renderFlowchart, wireFlowchart} from './flowchart.js';
 
 const view = document.querySelector('#view');
 const params = new URLSearchParams(location.search);
 const selected = params.get('version');
-if (location.pathname === '/compare') document.title = 'Compare · Tome Raider';
-if (location.pathname === '/marked') document.title = 'Marked books · Tome Raider';
-navigation();
 const drawings = new Map();
-async function drawing(version, versions) {
-  const key = versions.get(version)?.flowchart;
+async function drawing(key) {
   if (!key) return null;
-  if (!drawings.has(key)) drawings.set(key, json('/flowcharts/' + encodeURIComponent(key) + '.json'));
+  if (!drawings.has(key)) {
+    drawings.set(key, json('/flowcharts/' + encodeURIComponent(key) + '.json').catch(error => {
+      drawings.delete(key);
+      throw error;
+    }));
+  }
   return drawings.get(key);
 }
 
@@ -29,6 +30,7 @@ async function catalogue(versions) {
     if (!grouped.has(major)) grouped.set(major, []);
     grouped.get(major).push(version);
   }
+  const chart = await drawing(entry.flowchart);
   view.innerHTML = `<h1>Flowcharts</h1><div class="split">
     <section class="panel list" aria-label="Versions">${[...grouped].map(([major, group]) => `
       <h2>Flowchart ${escape(major)}</h2>
@@ -38,8 +40,8 @@ async function catalogue(versions) {
       <h2>Flowchart ${escape(entry.label)}</h2><p>${escape(entry.what)}</p>
       <p><a href="/runs?version=${encodeURIComponent(entry.id)}">Runs (${runs[entry.id] || 0})</a> ·
       <a href="/marked?version=${encodeURIComponent(entry.id)}">Marked books (${counts[entry.id] || 0})</a></p>
-      ${entry.changes.length ? `<h3>Changes</h3><ul>${entry.changes.map(c => `<li><button type="button" data-jump="${escape(c.step)}">${escape(c.text)}</button></li>`).join('')}</ul>` : ''}
-      ${renderFlowchart(await drawing(entry.id, versions), {changes: entry.changes})}
+      ${renderChanges(entry.changes, chart)}
+      ${renderFlowchart(chart, {changes: entry.changes})}
     </section></div>`;
   wireFlowchart(view);
 }
@@ -64,7 +66,7 @@ async function marked(versions) {
   if (selectedBook) {
     const book = selectedBook;
     const {paths} = await json('/runs/' + encodeURIComponent(book.run_id) + '.json');
-    const chart = await drawing(book.version, versions);
+    const chart = await drawing(versions.get(book.version)?.flowchart);
     const nowNotes = book.now?.untested_changes || [];
     detail = `<section class="panel">
       <h2>${escape(book.title || 'Unreadable spine')}</h2><p>${escape(book.author)}</p>
@@ -76,7 +78,7 @@ async function marked(versions) {
         <section><h3>Now</h3><p>${decision(book.now?.outcome || book.now?.gap, book.now?.value)} <span data-agreement="now">${escape(agreement(book.mark?.should_pull, book.now?.outcome))}</span></p>
         ${book.now?.version ? `<p>${escape(book.now.basis)} · ${versionLink(book.now.version, versions)}</p>` : ''}
         ${nowNotes.length ? `<p>Not tested: ${nowNotes.map(change => escape(change.text)).join(', ')}</p>` : ''}
-        ${book.now?.version ? renderFlowchart(await drawing(book.now.version, versions), {path: book.now.path, answers: book.now.answers, workedOut: book.now.worked_out, omitted: book.now.omitted}) : ''}</section>
+        ${book.now?.version ? renderFlowchart(await drawing(versions.get(book.now.version)?.flowchart), {path: book.now.path, answers: book.now.answers, workedOut: book.now.worked_out, omitted: book.now.omitted}) : ''}</section>
       </div></section>`;
   }
   view.innerHTML = `<h1>Marked books</h1>

@@ -1,4 +1,6 @@
 {% extends 'base.html' %}
+{% set show_tabs = true %}
+{% set main_tab = '/' %}
 {% block title %}Capture {{ capture.created[:16].replace('T', ' ') }} · Tome Raider{% endblock %}
 {% block head %}{% if busy %}<meta http-equiv="refresh" content="4">{% endif %}{% endblock %}
 {% block body %}

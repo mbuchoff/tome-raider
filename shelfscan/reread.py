@@ -11,7 +11,7 @@ from . import books, compare, credit, flowchart, pipeline, repo, replay, version
 from .store import Conflict, NotFound
 from .tables import decode, encode
 
-JOB_JSON = ('settings', 'source_runs', 'photos', 'sources', 'inputs', 'generations')
+JOB_JSON = ('settings', 'source_runs', 'photos', 'sources', 'inputs', 'generations', 'changes')
 _job_lock = threading.RLock()
 
 
@@ -215,6 +215,7 @@ def start(store, partition, home, limit, photo_cap, *, branch=None, quote=None):
         about = existing or dict(version=entry['id'], started=repo.now_iso('microseconds'),
                                  made=repo.now_iso('microseconds'), candidate=branch, generations=[],
                                  fingerprint=entry['fingerprint'], flowchart=entry['flowchart'],
+                                 changes=entry['changes'],
                                  reference=entry['reference'], inputs=inputs,
                                  source_commit=(version.baseline() or {}).get('sha'), photo_cap=photo_cap, limit=limit)
         if new_scope:
