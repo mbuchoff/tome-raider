@@ -213,7 +213,7 @@ def unavailable_references_are_labelled_and_the_sme_can_still_send_a_message(bro
     page.close()
 
 
-def a_live_reply_appears_in_conversations_without_reload_and_reading_it_clears_the_runs_badge(browser, root, passcode, store, home, service):
+def a_live_reply_appears_without_reload_and_reading_it_clears_the_conversations_badge_on_runs(browser, root, passcode, store, home, service):
     cid = conversations.start(store, 'Live fixture', 'Opening message\n' + 'Keep the reply off screen.\n' * 80, [])
     at = conversations.messages(store, cid)[-1]['at']
     chat = sign_in(browser, root, passcode)
@@ -760,7 +760,8 @@ def main():
                     attach_selected_loads_each_selected_run_only_once(browser, root, passcode, store)
                     the_sme_can_choose_the_intended_conversation_and_book_when_titles_match(browser, root, passcode, store)
                     an_unavailable_outcome_keeps_its_run_link_and_appears_in_run_order_when_loaded(browser, root, passcode, store)
-                a_live_reply_appears_in_conversations_without_reload_and_reading_it_clears_the_runs_badge(browser, root, passcode, store, home, service)
+                a_live_reply_appears_without_reload_and_reading_it_clears_the_conversations_badge_on_runs(
+                    browser, root, passcode, store, home, service)
                 if service:
                     reading_the_newest_visible_reply_retries_a_failed_seen_update_for_that_reply(browser, root, passcode, store)
                     live_retries_back_off_from_five_seconds_to_five_minutes_and_pause_while_the_tab_is_hidden(browser, root, passcode)

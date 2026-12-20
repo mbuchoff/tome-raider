@@ -192,7 +192,7 @@ exec "$CHECK_PYTHON" "$@"
             self.assertLess(trace.index('preflight missing'), trace.index('preflight create'))
             self.assertLess(trace.index('preflight create'), trace.index('replay --publish'))
 
-    def test_deploy_requires_the_live_connection_file_and_switching_live_off_disconnects_open_pages(self):
+    def test_deploy_requires_the_live_connection_file_and_switching_live_off_requests_hub_disconnect_after_restart(self):
         with self.fixture() as fixture:
             private = fixture.base / 'private'
             private.mkdir()

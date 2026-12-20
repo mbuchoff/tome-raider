@@ -44,7 +44,7 @@ class SalesDataChecks(unittest.TestCase):
             for match in pattern.finditer(name + '\n' + content):
                 self.assertIn(match[0].lower(), allowances.get(name, []), name)
 
-    def test_migrate_sales_data_can_repeat_and_verify_the_copy_after_the_legacy_sales_data_table_is_removed(self):
+    def test_sales_data_copy_repeats_before_legacy_rows_are_removed_and_verifies_afterward(self):
         with TemporaryDirectory() as folder:
             store = LocalStore(Path(folder, 'store'))
             store.tables.put(LEGACY_SALES_TABLE, 'fixture', 'sales.csv', {'order': 0, 'kind': 'sales', 'sha256': hashlib.sha256(b'fixture').hexdigest()})
