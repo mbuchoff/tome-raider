@@ -90,6 +90,7 @@ if [ "$1" = -m ]; then
       if [ "$3" = --prepare ]; then printf '{}' >"$4"; fi
       exit 0
       ;;
+    tools.stop_live) printf 'disconnect conversations\n' >>"$TRACE"; exit 0 ;;
     tools.promote_candidate) printf 'promote\n' >>"$TRACE"; exit 0 ;;
   esac
 else
@@ -184,6 +185,8 @@ exec "$CHECK_PYTHON" "$@"
             result = fixture.deploy()
             self.assertEqual(result.returncode, 0, result.stderr)
             trace = fixture.trace.read_text()
+            self.assertLess(trace.index('preflight begin-rollout'), trace.index('replay --prepare'))
+            self.assertLess(trace.index('az webapp deploy'), trace.index('preflight finish-rollout'))
             self.assertLess(trace.index('preflight missing'), trace.index('preflight create'))
             self.assertLess(trace.index('preflight create'), trace.index('replay --publish'))
 
@@ -196,15 +199,20 @@ exec "$CHECK_PYTHON" "$@"
             result = fixture.deploy(SHELFSCAN_PRIVATE_DIR=str(private))
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn('SHELFSCAN_WEB_PUBSUB', (fixture.scratch / 'settings.json').read_text())
-            (private / 'web-pubsub.md').unlink()
+            live_file = private / 'web-pubsub.md'
+            saved_connection = live_file.read_text()
+            live_file.unlink()
             failure = fixture.deploy(SHELFSCAN_PRIVATE_DIR=str(private))
             self.assertNotEqual(failure.returncode, 0)
             self.assertIn('web-pubsub.md', failure.stderr)
+            live_file.write_text(saved_connection)
             result = fixture.deploy(args=('--settings-only',), SHELFSCAN_PRIVATE_DIR=str(private), SHELFSCAN_LIVE='off')
             self.assertEqual(result.returncode, 0, result.stderr)
             settings = json.loads((fixture.scratch / 'settings.json').read_text())
             live = next(row for row in settings if row['name'] == 'SHELFSCAN_WEB_PUBSUB')
             self.assertEqual(live['value'], 'off')
+            trace = fixture.trace.read_text()
+            self.assertLess(trace.index('az webapp restart'), trace.index('disconnect conversations'))
             inventory = fixture.base / 'inventory.json'
             inventory.write_text('{}')
             rollback = fixture.deploy(args=('--rollback', str(inventory)), SHELFSCAN_PRIVATE_DIR=str(private))
@@ -335,11 +343,18 @@ exec "$CHECK_PYTHON" "$@"
                     deploy_preflight.check_work(store)
             repo.save_run(store, dict(run, status='done'))
             partition = 'rerun:' + version.current()['id']
-            reread._set(store, partition, 'about', {'state': 'paused: limit'})
-            with self.assertRaisesRegex(Conflict, '1 paid rereads'):
-                deploy_preflight.check_work(store)
+            for state in ('ready', 'paused: limit'):
+                reread._set(store, partition, 'about', {'state': state})
+                with self.subTest(state=state), self.assertRaisesRegex(Conflict, '1 paid rereads'):
+                    deploy_preflight.begin_rollout(store)
             reread._set(store, partition, 'about', {'state': 'done'})
-            deploy_preflight.check_work(store)
+            deploy_preflight.begin_rollout(store)
+            deploy_preflight.begin_rollout(store)
+            with self.assertRaisesRegex(Conflict, 'undergoing maintenance'), store.mutate():
+                repo.start_run(store, capture['id'], 2)
+            deploy_preflight.finish_rollout(store)
+            with store.mutate():
+                repo.start_run(store, capture['id'], 2)
 
     def test_deploy_settings_must_match_the_cutover_account_and_container(self):
         def connection(account):

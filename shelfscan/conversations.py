@@ -1,6 +1,9 @@
 """Conversation state shared by the SME's page and the agent's storage command."""
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from uuid import uuid4
+
+from azure.core.exceptions import AzureError
 
 from . import repo, replay, version
 from .store import Conflict, NotFound
@@ -59,8 +62,14 @@ def references(store, cid):
     return [_reference(row) for _, row, _ in store.tables.rows('references', cid)]
 
 
-def released():
-    return {entry['id'] for entry in version.entries()}
+def recorded_releases(store):
+    return (replay.released_publications(store).keys() |
+            {row['version'] for _, _, row in store.tables.rows('compare', 'labels')})
+
+
+def active_candidates(store):
+    published = candidates(store)
+    return {key: row for key, row in published.items() if key not in recorded_releases(store)}
 
 
 def candidates(store):
@@ -83,7 +92,7 @@ def _sme_reference(store, key, *, adding):
     ref = _reference(key)
     kind = ref['kind']
     if kind == 'flowchart':
-        if ref['id'] not in released():
+        if ref['id'] not in {entry['id'] for entry in version.entries()} | recorded_releases(store):
             if ref['id'] in candidates(store):
                 raise Conflict('Candidates are managed by the agent')
             if adding:
@@ -132,7 +141,7 @@ def list_rows(store):
 
 def detail(store, cid, *, at=None, after=None):
     row = conversation(store, cid)
-    return dict(title=row['title'], status=row['status'], messages=messages(store, cid, at=at, after=after),
+    return dict(title=row['title'], status=row['status'], seen=row.get('seen'), messages=messages(store, cid, at=at, after=after),
                 references=references(store, cid))
 
 
@@ -221,46 +230,67 @@ def move_books(store, capture, destination, mapping):
         store.tables.delete('references', cid, key)
 
 
+@dataclass
+class ReplyPlan:
+    conversation: dict
+    text: str
+    last_at: str
+    keys: set[str]
+    additions: set[str]
+    removals: set[str]
+
+    def references(self):
+        return [_reference(key) for key in sorted(self.keys)]
+
+
 def reply_plan(store, cid, after, text, add, drop):
     """Validate the reply against the current storage snapshot."""
     message_time(after)
     text = _text(text, 'a message', 10000)
     row = conversation(store, cid)
     require_open(row)
-    present = references(store, cid)
-    history = messages(store, cid)
-    if not any(message['at'] == after for message in history):
+    last_at = None
+    found = newer_sme = False
+    for _, at, fields in store.tables.rows('messages', cid, columns=('from',)):
+        found |= at == after
+        newer_sme |= at > after and fields['from'] == 'sme'
+        last_at = max(last_at or at, at)
+    if not found:
         raise Conflict('The message you read is unavailable. Read the conversation again.')
-    if any(message['from'] == 'sme' and message['at'] > after for message in history):
+    if newer_sme:
         raise Conflict('The SME sent a newer message. Read it before replying.')
-    published_releases = replay.released_publications(store)
-    active = {key: row for key, row in candidates(store).items() if key not in published_releases}
-    published = {row['candidate']: row for row in active.values()}
-    additions, removals = set(add), set(drop)
-    if additions - published.keys():
-        raise NotFound('Publish the candidate before attaching it')
-    remove_ids = set()
-    for name in removals:
-        candidate = published.get(name) or active.get(name)
-        if not candidate:
-            raise NotFound('Choose a published candidate to drop')
-        remove_ids.add(candidate['version'])
-    if remove_ids.intersection(published[name]['version'] for name in additions):
-        raise ValueError('Choose either add or drop for each candidate')
-    next_refs = {reference_key(ref): ref for ref in present
-                 if ref['kind'] != 'flowchart' or ref['id'] not in remove_ids}
-    for name in sorted(additions):
-        ref = {'kind': 'flowchart', 'id': published[name]['version']}
-        next_refs[reference_key(ref)] = ref
-    return row, text, history[-1]['at'], present, list(next_refs.values()), published
+    present = {key for _, key, _ in store.tables.rows('references', cid, columns=())}
+    added, removed = set(), set()
+    if add or drop:
+        active = active_candidates(store)
+        by_name = {row['candidate']: row for row in active.values()}
+        for name in add:
+            if name not in by_name:
+                raise NotFound('Publish the candidate before attaching it')
+            added.add('flowchart:' + by_name[name]['version'])
+        for name in drop:
+            candidate = by_name.get(name) or active.get(name)
+            if not candidate:
+                raise NotFound('Choose a published candidate to drop')
+            removed.add('flowchart:' + candidate['version'])
+        if added & removed:
+            raise ValueError('Choose either add or drop for each candidate')
+    return ReplyPlan(row, text, last_at, present - removed | added, added - present, removed & present)
+
+
+class UnconfirmedReply(Exception):
+    pass
 
 
 def reply(store, cid, after, text, add=(), drop=()):
     with store.mutate():
-        _, text, latest, old, new, _ = reply_plan(store, cid, after, text, add, drop)
-        before, after = {reference_key(ref) for ref in old}, {reference_key(ref) for ref in new}
-        for key in sorted(after - before):
+        plan = reply_plan(store, cid, after, text, add, drop)
+        for key in sorted(plan.additions):
             store.tables.put('references', cid, key, {})
-        for key in sorted(before - after):
+        for key in sorted(plan.removals):
             store.tables.delete('references', cid, key)
-        return _message(store, cid, text, 'agent', latest=latest), new
+        try:
+            at = _message(store, cid, plan.text, 'agent', latest=plan.last_at)
+        except AzureError as exc:
+            raise UnconfirmedReply('Azure did not confirm the send. Read the conversation before trying again.') from exc
+    return at, plan.references()

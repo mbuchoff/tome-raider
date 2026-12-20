@@ -26,9 +26,10 @@ const markAnswer = mark => mark?.should_pull === true ? 'Should pull' :
 const time = at => `<time datetime="${escape(at)}">${escape(date(at))}</time>`;
 const names = {sme: 'You', agent: 'Agent'};
 let current, refs = [], summaries = [], active = 'book', selecting = false;
-let referenceRead = 0, detailRead = 0, seen = '', queuedSeen = '';
-let versionData, markedData, runData, compareData;
-let pendingCards, cardsMarkup;
+let referenceRead = 0, seen = '', wantedSeen = '', seenInFlight = false, seenRetries = 0, seenTimer;
+let versionData, markedData, runData;
+let pendingCards, cardsMarkup, cardDrawings = new Map();
+let ordered = Promise.resolve();
 const runs = new Map();
 
 function say(text, error = false) {
@@ -77,9 +78,10 @@ function availableRuns() {
     .catch(error => { runData = undefined; throw error; });
 }
 
-function sides() {
-  return compareData ??= json('/compare.json').then(result => result.sides)
-    .catch(error => { compareData = undefined; throw error; });
+function inOrder(work) {
+  const next = ordered.then(work);
+  ordered = next.catch(() => {});
+  return next;
 }
 
 function runDetail(id) {
@@ -144,15 +146,17 @@ async function runCard(ref) {
     · ${run.pulls || 0} pulls · ${run.marked || 0} marked</small></p></div>${removeButton(ref)}</div>`;
 }
 
-async function candidateCard(side, latest, catalogue) {
-  const query = new URLSearchParams({before: latest.id, after: side.id});
+async function candidateCard(listed, latest, catalogue, drawings) {
+  const query = new URLSearchParams({before: latest.id, after: listed.id});
+  const report = await json('/compare.json?' + query).catch(() => null);
+  const chart = report?.drawings?.[listed.id];
+  const side = chart && report.sides.find(side => side.id === listed.id && side.version === listed.version);
+  if (!side) return `<div class="reference-card"><a href="/compare?${escape(query)}">Candidate comparison unavailable</a></div>`;
+  const key = `${side.id}/${side.made}`;
+  drawings.set(key, {side, chart});
   const start = catalogue.get(side.started_from);
-  let score, books = [];
-  try {
-    ({score, marked: books} = await json('/compare.json?' + query));
-  } catch { /* Keep the drawing and Compare link available if scoring failed. */ }
+  const {score, marked: books = []} = report;
   const here = books.filter(book => refs.some(ref => ref.kind === 'book' && ref.capture === book.capture && ref.book === book.book));
-  const changed = (side.changes || []).filter(change => change.step);
   const outcome = (row, gap) => row ? decision(row.outcome, row.value) : gap === 'awaiting' ? 'Awaiting replay' : 'Unavailable';
   return `<article class="reference-card"><div><h3>${escape(side.candidate || side.label.replace(/^candidate: | · saved spine scans$/g, ''))}
     <span class="candidate-badge">Candidate</span></h3>
@@ -163,12 +167,13 @@ async function candidateCard(side, latest, catalogue) {
       <p><small>${score.fixed} fixed · ${score.broken} broken · ${score.unscored} marked ${score.unscored === 1 ? 'book' : 'books'} not scored yet</small></p>` : '<p>Score unavailable</p>'}
     ${here.length ? `<ul aria-label="Books in this conversation">${here.map(book =>
       `<li>${escape(book.title)} · ${outcome(book.before, book.before_gap)} → ${outcome(book.after, book.after_gap)}</li>`).join('')}</ul>` : ''}
-    <div class="controls">${changed.length ? `<button type="button" data-draw="${escape(side.id)}">See flowchart</button>` : ''}
+    <div class="controls"><button type="button" data-draw="${escape(key)}">See flowchart</button>
     <a href="/compare?${escape(query)}">Compare with ${escape(latest.label)}</a></div></div></article>`;
 }
 
-async function flowchartCards(items) {
-  const [catalogue, comparisons] = await Promise.all([versions(), sides()]);
+async function flowchartCards(items, drawings) {
+  if (!items.length) return [];
+  const [catalogue, {sides: comparisons}] = await Promise.all([versions(), json('/compare.json')]);
   const latest = comparisons.find(side => side.latest) || [...catalogue.values()].at(-1);
   const candidates = comparisons.filter(side => side.id.startsWith('candidate:'));
   const byVersion = new Map(candidates.map((side, i) => [side.version, {side, i}]));
@@ -178,7 +183,7 @@ async function flowchartCards(items) {
     if (entry) return `<div class="reference-card"><div><a href="${escape(versionURL(entry.id))}">Flowchart ${escape(entry.label)}</a>
       <p>${escape(entry.what)}</p></div>${removeButton(ref)}</div>`;
     const candidate = byVersion.get(ref.id)?.side;
-    return candidate && latest ? candidateCard(candidate, latest, catalogue) :
+    return candidate && latest ? candidateCard(candidate, latest, catalogue, drawings) :
       '<div class="reference-card">Flowchart no longer available</div>';
   }));
 }
@@ -207,14 +212,15 @@ function setupSidebar() {
   updateSidebar();
 }
 
-function showCards(cards, markup, seq) {
+function showCards(cards, markup, seq, drawings = new Map()) {
   if (seq !== referenceRead || markup === cardsMarkup) return;
   if (cards.contains(document.activeElement)) {
-    pendingCards = [cards, markup, seq];
+    pendingCards = [cards, markup, seq, drawings];
     return;
   }
   pendingCards = undefined;
   cardsMarkup = markup;
+  cardDrawings = drawings;
   cards.innerHTML = markup;
 }
 
@@ -232,9 +238,10 @@ async function updateSidebar() {
   sidebar.querySelector('#references-panel').setAttribute('aria-labelledby', `reference-${active}`);
   sidebar.querySelector('[data-add]').hidden = current?.status === 'closed';
   try {
-    const html = active === 'flowchart' ? await flowchartCards(items) :
+    const drawings = new Map();
+    const html = active === 'flowchart' ? await flowchartCards(items, drawings) :
       await Promise.all(items.map(active === 'book' ? bookCard : runCard));
-    showCards(cards, html.join('') || `<p>No ${types[active].toLowerCase()} attached.</p>`, seq);
+    showCards(cards, html.join('') || `<p>No ${types[active].toLowerCase()} attached.</p>`, seq, drawings);
   } catch {
     showCards(cards, '<p>References could not be loaded.</p>', seq);
   }
@@ -298,11 +305,27 @@ async function togglePicker() {
   });
 }
 
-async function addTo(id, keys) {
-  for (const key of keys) {
-    const result = await json(route(id) + '/references/' + key.split('/').map(encodeURIComponent).join('/'), undefined, 'PUT');
-    if (id === cid) refs = result.references;
+async function writeReference(id, key, method) {
+  const result = await json(route(id) + '/references/' + key.split('/').map(encodeURIComponent).join('/'), undefined, method);
+  if (id === cid) {
+    refs = result.references;
+    updateSidebar();
   }
+}
+
+function addTo(id, keys) {
+  return inOrder(async () => {
+    for (const [index, key] of keys.entries()) {
+      try {
+        await writeReference(id, key, 'PUT');
+      } catch (error) {
+        if (id !== cid && index > 0) {
+          throw new Error(`${error.message} ${index} of ${keys.length} references attached.`);
+        }
+        throw error;
+      }
+    }
+  });
 }
 
 function sidebarClick(event) {
@@ -312,24 +335,22 @@ function sidebarClick(event) {
   else if (button.hasAttribute('data-add')) togglePicker().catch(error => say(error.message, true));
   else if (button.dataset.remove) saveFrom(button, async () => {
     const key = button.dataset.remove;
-    if (cid) {
-      const result = await json(route(cid) + '/references/' + key.split('/').map(encodeURIComponent).join('/'), undefined, 'DELETE');
-      refs = result.references;
-    } else refs = refs.filter(ref => refKey(ref) !== key);
-    updateSidebar();
+    if (cid) await inOrder(() => writeReference(cid, key, 'DELETE'));
+    else {
+      refs = refs.filter(ref => refKey(ref) !== key);
+      updateSidebar();
+    }
     sidebar.querySelector(`[data-tab="${active}"]`).focus();
   });
   else if (button.dataset.draw) saveFrom(button, async () => {
-    const side = (await sides()).find(entry => entry.id === button.dataset.draw);
-    const query = new URLSearchParams({side: side.id});
-    const chart = await json('/compare/drawing.json?' + query);
+    const {side, chart} = cardDrawings.get(button.dataset.draw);
     dialog.querySelector('#drawing-title').textContent = side.candidate || side.label;
     dialog.querySelector('[data-drawing]').innerHTML = renderFlowchart(chart, {
       changes: side.changes,
     });
     wireFlowchart(dialog);
     dialog.showModal();
-    const step = side.changes.find(change => change.step)?.step;
+    const step = side.changes?.find(change => change.step)?.step;
     if (step) dialog.querySelector('tome-flowchart')?.focusStep(step, false);
   });
 }
@@ -341,6 +362,8 @@ async function saveFrom(button, work) {
   catch (error) { say(error.message, true); }
   finally { button.disabled = false; }
 }
+
+const draftKey = id => 'conversation-draft/' + id;
 
 function composer(label, button) {
   return `<form data-message><label>${label}<textarea name="text" required></textarea></label>
@@ -375,29 +398,72 @@ function newConversation() {
     const form = event.currentTarget;
     saveFrom(form.querySelector('button'), async () => {
       const id = form.elements.conversation.value;
+      const message = body.querySelector('[data-start]').elements.text;
       await addTo(id, refs.map(refKey));
+      if (message.value) sessionStorage.setItem(draftKey(id), message.value);
       location.href = link(id) + '&added=1';
     });
   });
 }
 
-const messageObserver = new IntersectionObserver(entries => {
-  if (document.visibilityState !== 'visible') return;
-  const visible = entries.filter(entry => entry.isIntersecting &&
-    entry.intersectionRect.height >= Math.min(entry.boundingClientRect.height, 32));
-  see(visible.map(entry => entry.target.dataset.at).sort().at(-1));
-}, {threshold: [0, .002, .01, .05, .1, .5, 1]});
+function newestVisibleReply() {
+  if (document.visibilityState !== 'visible' || dialog.open) return '';
+  let latest = '';
+  for (const text of body.querySelectorAll('.message[data-from="agent"] > p')) {
+    const rect = text.getBoundingClientRect();
+    const height = Math.min(rect.bottom, innerHeight) - Math.max(rect.top, 0);
+    if (rect.width > 0 && rect.height > 0 && height >= Math.min(rect.height, 32)) {
+      const at = text.parentElement.dataset.at;
+      if (at > latest) latest = at;
+    }
+  }
+  return latest;
+}
 
-async function see(at) {
-  if (!at || at <= seen || at <= queuedSeen) return;
-  queuedSeen = at;
+function checkVisibleReplies() {
+  const at = newestVisibleReply();
+  if (at <= seen) return;
+  if (at > wantedSeen) {
+    wantedSeen = at;
+    seenRetries = 0;
+    clearTimeout(seenTimer);
+    seenTimer = undefined;
+  }
+  if (at >= wantedSeen && seenRetries <= 3) acknowledge();
+}
+
+async function acknowledge() {
+  if (seenInFlight || seenTimer !== undefined || wantedSeen <= seen) return;
+  const at = wantedSeen;
+  seenInFlight = true;
   try {
     await json(route(cid), {seen: at}, 'PATCH');
     if (at > seen) seen = at;
-    await readList();
-  } catch { /* Only confirmed observations advance the seen marker. */ }
-  finally { if (queuedSeen === at) queuedSeen = ''; }
+    readList().catch(() => {});
+  } catch {
+    if (at === wantedSeen && ++seenRetries <= 3) {
+      seenTimer = setTimeout(() => {
+        seenTimer = undefined;
+        checkVisibleReplies();
+      }, 500 * seenRetries);
+    }
+  } finally {
+    seenInFlight = false;
+    if (wantedSeen > at) checkVisibleReplies();
+  }
 }
+
+window.addEventListener('scroll', checkVisibleReplies, {passive: true});
+window.addEventListener('resize', checkVisibleReplies);
+dialog.addEventListener('close', checkVisibleReplies);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') {
+    seenRetries = 0;
+    checkVisibleReplies();
+  }
+});
+
+const messageObserver = new IntersectionObserver(checkVisibleReplies, {threshold: [0, .01, .1, 1]});
 
 function renderMessages(messages) {
   const section = body.querySelector('.messages');
@@ -410,10 +476,10 @@ function renderMessages(messages) {
     item.dataset.from = message.from;
     item.innerHTML = `<small>${names[message.from]} · ${time(message.at)}</small><p>${escape(message.text)}</p>`;
     section.append(item);
-    if (message.from === 'agent') messageObserver.observe(item);
+    if (message.from === 'agent') messageObserver.observe(item.querySelector('p'));
   }
   for (const item of existing.values()) {
-    messageObserver.unobserve(item);
+    messageObserver.unobserve(item.querySelector('p'));
     item.remove();
   }
 }
@@ -426,6 +492,10 @@ function setupConversation() {
       <div class="controls"><button type="submit">Save title</button><button type="button" data-cancel>Cancel</button></div></form>
     <ol class="messages" aria-label="Messages"></ol>${composer('Write to the agent', 'Send')}`;
   const form = body.querySelector('[data-message]');
+  if (params.has('added')) {
+    form.elements.text.value = sessionStorage.getItem(draftKey(cid)) || '';
+    sessionStorage.removeItem(draftKey(cid));
+  }
   form.addEventListener('submit', event => {
     event.preventDefault();
     saveFrom(form.querySelector('button'), async () => {
@@ -472,9 +542,11 @@ function setupConversation() {
 }
 
 async function refreshDetail({announce = false, updateList = true} = {}) {
-  const seq = ++detailRead;
-  const data = await json(route(cid) + '.json');
-  if (seq !== detailRead) return;
+  await inOrder(async () => applyDetail(await json(route(cid) + '.json'), announce));
+  if (updateList) await readList();
+}
+
+function applyDetail(data, announce) {
   const previous = current;
   current = data;
   if (!previous) setupConversation();
@@ -486,33 +558,24 @@ async function refreshDetail({announce = false, updateList = true} = {}) {
   body.querySelector('[data-delete]').hidden = open;
   body.querySelector('[data-message]').hidden = !open;
   if (!open) closePicker();
+  if (data.seen && data.seen > seen) seen = data.seen;
   renderMessages(data.messages);
+  checkVisibleReplies();
   const previousAt = previous?.messages.at(-1)?.at || '';
   const replyArrived = data.messages.some(message => message.from === 'agent' && message.at > previousAt);
   if (announce && replyArrived) say('New agent reply.');
-  else if (status.textContent === 'Loading agent reply…') say('');
   if (!previous || JSON.stringify(refs) !== JSON.stringify(data.references) || previous.status !== data.status || replyArrived) {
     refs = data.references;
-    markedData = compareData = versionData = undefined;
+    markedData = versionData = undefined;
     runs.clear();
     updateSidebar();
-  }
-  if (updateList) await readList();
+  } else if (active === 'flowchart') updateSidebar();
 }
 
 document.addEventListener('conversation-update', ({detail}) => {
   detail.rows.then(list).catch(() => {});
   if (!cid || (detail.conversation && detail.conversation !== cid)) return;
-  if (detail.conversation && !queuedSeen) say('Loading agent reply…');
   refreshDetail({announce: Boolean(current), updateList: false}).catch(error => say(error.message, true));
-});
-
-document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState !== 'visible') return;
-  for (const item of body.querySelectorAll('.message[data-from="agent"]')) {
-    const rect = item.getBoundingClientRect();
-    if (Math.min(rect.bottom, innerHeight) - Math.max(rect.top, 0) >= Math.min(rect.height, 32)) see(item.dataset.at);
-  }
 });
 
 try {

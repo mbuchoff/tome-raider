@@ -82,14 +82,18 @@ Use Python 3.12 and a scratch store. Keep store copies and Sales files outside t
 python3.12 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 unset AZURE_STORAGE_CONNECTION_STRING
-export SHELFSCAN_HOME="$PWD/var/local-review"
-.venv/bin/python -m tools.copy_tables --source /path/to/legacy-copy --local "$SHELFSCAN_HOME/store" --create
+export SHELFSCAN_HOME=/path/to/private/local-review
+legacy=/path/to/private/legacy-copy
+current="$SHELFSCAN_HOME/store"
+.venv/bin/python -m tools.copy_tables --source "$legacy" --local "$current" --create --final-copy
+.venv/bin/python -m tools.replay --local "$current"
+.venv/bin/python -m tools.copy_tables --local "$current" --activate
 SHELFSCAN_PASSCODE=local-review SHELFSCAN_INSECURE_COOKIE=1 \
   .venv/bin/gunicorn --bind 127.0.0.1:8765 --workers 1 --threads 8 app:app
 ```
 
-A migrated store is read-only until you finish the launch replay and activation steps below. Browsing and free replay work
-without an Anthropic key. To run a photo from the CLI, supply the Version's local Sales data store and a separate output
+Use a drained legacy copy that includes the pinned Sales data files. The copy, free replay, and activation above
+prepare a writable local store. Browsing and free replay work without an Anthropic key. To run a photo from the CLI, supply the Version's local Sales data store and a separate output
 directory. The CLI uses listing photos from the selected local archive. It skips a comparison when the archive has no
 usable listing photos.
 
@@ -170,9 +174,16 @@ mark notes, photo ids, titles from other books and text from other conversations
   folder with the private application settings files. The default private folder is the checkout's parent.
 - Run `./deploy.sh --missing-tables` with the paired Azure storage connection for the pre-deploy approval.
   A forward deploy creates any missing `conversations`, `messages` and `references` tables. It requires
-  `web-pubsub.md` and waits for pending scans and paid rereads to finish before publishing.
-- To switch off live updates with approval, run `SHELFSCAN_LIVE=off ./deploy.sh --settings-only`. Run the same
-  command without `SHELFSCAN_LIVE` to restore them. The app catches up on page load or when a page becomes visible.
+  `web-pubsub.md`. Ask the shop to stop starting scans and paid rereads and to finish or resume pending work.
+  The deploy checks persisted work and puts the paired store into maintenance under the write lock before
+  preparing the replay. The current app already honors that gate. The deploy reopens writes after the expected
+  release reports healthy. If it fails after setting the gate, leave the gate in place and correct the failure
+  before retrying. To abandon a failed deploy, confirm the intended build is healthy, verify its replay and
+  store pairing, and get approval before running `python -m tools.deploy_preflight finish-rollout` against that store.
+- To switch off live updates with approval, run `SHELFSCAN_LIVE=off ./deploy.sh --settings-only`. This stops issuing
+  socket URLs, restarts the app, and closes existing connections in the dedicated hub using `web-pubsub.md`.
+  If closing connections fails, retry the off command once the service is available. Run the command without
+  `SHELFSCAN_LIVE` to restore live updates. Open or return to a page to reconnect and catch up.
 
 Before the first deploy that reads Sales data from the new storage names, copy it with
 `python -m tools.migrate_sales_data --azure`. The command copies the old table and files without replacing any different
@@ -180,8 +191,9 @@ destination records. It prints counts and checksums and stores a migration recei
 with `--local /path/to/store` to rehearse. The deploy verifies the new table and files against the receipt. Keep the old
 `reference/` folder while the pinned rollback build is available.
 
-For rollback, stop table writers and drain their active work. Save an inventory outside the checkout before starting
-the legacy build. The rollback launcher packages the pinned legacy revision `7ed136200708c814609c15ec70cfdf6d3b784bbf`.
+For rollback, ask users to save their drafts. Stop table writers and drain their active work.
+Save an inventory outside the checkout before starting the legacy build and ask users to reload pages opened
+before the rollback. The rollback launcher packages the pinned legacy revision `7ed136200708c814609c15ec70cfdf6d3b784bbf`.
 That build opens the legacy files left at the switch and writes rollback edits there. Table-only records become available
 again after returning to the table app.
 
@@ -194,8 +206,7 @@ python -m tools.copy_tables --azure --snapshot "$inventory"
 
 When returning to the table app, stop and drain the legacy writers again. Use a private checkout of the current table
 app that contains the historical Git commits for the older Runs. Keep that archive out of any checkout that pushes to
-the public repository. Use the same paired store configuration and the saved inventory. For a rehearsal against a local
-copy, replace `--azure` with `--local /path/to/store` and give the copy command `--source /path/to/legacy-copy`.
+the public repository. Use the same paired store configuration and the saved inventory.
 
 ```sh
 python -m tools.copy_tables --azure --since "$inventory" --final-copy
@@ -203,6 +214,23 @@ python -m tools.replay --azure
 python -m tools.copy_tables --azure --activate
 ./deploy.sh
 ```
+
+To rehearse rollback locally, keep the `legacy` and `current` folders from the local setup above. Stop the local server and save
+a private inventory outside the checkout. Make the rehearsal edits in the same legacy folder, then stop its writers
+before running the second block. Use a table-app checkout with any historical commits needed by the replay.
+
+```sh
+inventory=/path/to/private/rollback-inventory.json
+.venv/bin/python -m tools.copy_tables --source "$legacy" --local "$current" --snapshot "$inventory"
+```
+
+```sh
+.venv/bin/python -m tools.copy_tables --source "$legacy" --local "$current" --since "$inventory" --final-copy
+.venv/bin/python -m tools.replay --local "$current"
+.venv/bin/python -m tools.copy_tables --local "$current" --activate
+```
+
+Restart the local server with the local Gunicorn command above and reload open pages.
 
 Set `SHELFSCAN_CANDIDATE` when releasing a chosen candidate. The release promotes only that candidate after the
 expected build reports ready.

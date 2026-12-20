@@ -24,12 +24,27 @@ REPORT_TEMPLATES = {'templates/image.html', 'templates/report.html'}
 ARTIFACTS = {'capture.json', 'marks.json', 'stars.json', 'results.json', 'run.json', 'paths.json', 'report.html'}
 
 
+def conversation_payload(row):
+    if {'from', 'text'} == row.keys():
+        return row['from'] in ('sme', 'agent') and isinstance(row['text'], str)
+    if not isinstance(row.get('id'), str) or not re.fullmatch(r'[a-f0-9]{32}', row['id']):
+        return False
+    if not isinstance(row.get('title'), str):
+        return False
+    if {'status', 'last_from', 'last_at', 'unread'} <= row.keys():
+        return (row['status'] in ('open', 'closed') and row['last_from'] in ('sme', 'agent', None)
+                and isinstance(row['unread'], bool))
+    return (row.get('sent') is False and {'after', 'text', 'references', 'latest', 'candidates', 'unscored_books'} <= row.keys()
+            and isinstance(row['after'], str) and isinstance(row['text'], str)
+            and isinstance(row['references'], list) and isinstance(row['candidates'], list))
+
+
 def private_payload(value):
     if isinstance(value, dict):
         if 'marks' in value and isinstance(value.get('stars'), list) and any(
                 isinstance(row, dict) and {'capture', 'book', 'at'} <= row.keys() for row in value['stars']):
             return True
-        return any(keys <= value.keys() for keys in PRIVATE_PAYLOADS) or any(map(private_payload, value.values()))
+        return conversation_payload(value) or any(keys <= value.keys() for keys in PRIVATE_PAYLOADS) or any(map(private_payload, value.values()))
     if isinstance(value, list):
         return any(map(private_payload, value))
     return False

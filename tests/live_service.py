@@ -58,6 +58,12 @@ class Service:
                 await socket.send_json(body)
         return web.Response(status=202)
 
+    async def close_connections(self, request):
+        header = request.headers.get('Authorization', '')
+        self.verify(header.removeprefix('Bearer '), self.endpoint + request.raw_path)
+        await self.disconnect()
+        return web.Response(status=204)
+
     async def disconnect(self):
         await asyncio.gather(*(socket.close(code=1012) for socket in list(self.sockets)))
 
@@ -70,6 +76,7 @@ class Service:
         app = web.Application()
         app.router.add_get(f'/client/hubs/{self.hub}', self.client)
         app.router.add_post(f'/api/hubs/{self.hub}/:send', self.send)
+        app.router.add_post(f'/api/hubs/{self.hub}/:closeConnections', self.close_connections)
 
         async def close(_app):
             await self.disconnect()

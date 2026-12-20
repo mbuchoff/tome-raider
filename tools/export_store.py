@@ -11,7 +11,7 @@ from azure.core.exceptions import ResourceNotFoundError
 
 from shelfscan import repo, version
 from shelfscan.store import LocalStore, open_store
-from shelfscan.tables import LEGACY_SALES_TABLE, NAMES
+from shelfscan.tables import CONVERSATION_TABLES, LEGACY_SALES_TABLE, NAMES
 
 
 @contextmanager
@@ -40,10 +40,13 @@ def export(source, folder):
                 for partition, row, fields in source.tables.rows(table):
                     target.tables.put(table, partition, row, fields)
                     counts[table] += 1
-                    if table == 'compare' and fields.get('drawing'):
-                        keys.add(fields['drawing'])
+                    if table == 'compare':
+                        if fields.get('drawing'):
+                            keys.add(fields['drawing'])
+                        if partition == 'reclamation' and fields.get('manifest') and not fields.get('reclaimed'):
+                            keys.add(fields['manifest'])
             except ResourceNotFoundError:
-                if counts[table] or table not in ('salesdata', LEGACY_SALES_TABLE, 'conversations', 'messages', 'references'):
+                if counts[table] or table not in ('salesdata', LEGACY_SALES_TABLE, *CONVERSATION_TABLES):
                     raise
         for run in repo.all_runs(target):
             cid, rid = run['capture_id'], run['id']

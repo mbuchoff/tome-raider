@@ -90,7 +90,11 @@ def compare_flowcharts_journey(page, store, axe, before, after):
     unavailable = page.get_by_text(labels[earlier['id']] +
                                    " can't be scored: only the latest version, the one before it and candidates are replayed.",
                                    exact=True)
-    expect(page.get_by_text('1 → 0 correct out of 1', exact=True)).to_be_visible()
+    before_is_scorable = before['id'] in {entry['id'] for entry in version.entries()[-2:]}
+    if before_is_scorable:
+        expect(page.get_by_text('1 → 0 correct out of 1', exact=True)).to_be_visible()
+    else:
+        expect(page.get_by_text(labels[before['id']] + " can't be scored", exact=False)).to_be_visible()
     expect(unavailable).to_have_count(0)
     expect(page.get_by_role('heading', name='Scores by flowchart')).to_be_visible()
     expect(charts).to_have_count(1)
@@ -136,10 +140,12 @@ def compare_flowcharts_journey(page, store, axe, before, after):
     expect(charts.first.locator('[data-step="g_match"]')).to_have_count(0)
 
     before_menu.select_option(before['id'])
-    expect(page.get_by_text('1 → 1 correct out of 1', exact=True)).to_be_visible()
+    if before_is_scorable:
+        expect(page.get_by_text('1 → 1 correct out of 1', exact=True)).to_be_visible()
     expect(page.get_by_role('region', name='Paid rerun')).to_have_count(0)
     after_menu.select_option(after['id'])
-    expect(page.get_by_text('1 → 0 correct out of 1', exact=True)).to_be_visible()
+    if before_is_scorable:
+        expect(page.get_by_text('1 → 0 correct out of 1', exact=True)).to_be_visible()
 
     before_menu.select_option(earlier['id'])
     expect(charts).to_have_count(2)
@@ -284,7 +290,9 @@ def main():
         sale_files.write(store, version.sales_data_id(version.current()),
                       [('browser-fixture.csv', 'sales'), ('browser-catalogue.json', 'catalogue')],
                       home / 'cache', data_dir=DATA)
-        earlier, before, after = version.entries()[-3:]
+        earlier = version.entry('binding-closeup')
+        before = version.entry('specialty-genres-always')
+        after = version.entry('sales-data-storage')
         seed_run(store, '#bdcbd3', entry=earlier)
         for label, key in (('v4', 'author-and-edition-lookup'), ('v5', earlier['id']),
                            ('v6', before['id']), ('v6.1', after['id'])):

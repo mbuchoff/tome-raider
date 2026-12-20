@@ -6,9 +6,9 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from shelfscan import books, conversations, version
+from shelfscan import books, conversations, repo, version
 from shelfscan.store import Conflict, LocalStore, NotFound
-from tests.browser_fixture import seed_run
+from tests.browser_fixture import SPINE, seed_run
 from tools import public_check, push_candidate
 
 
@@ -68,14 +68,48 @@ class CandidatePushChecks(unittest.TestCase):
 
     def test_a_clean_candidate_push_sends_the_checked_commit_even_if_the_checkout_moves(self):
         head = self.commit('Preserve edition-specific matching', 'Describe the rule change')
-        hook = self.checkout / '.git' / 'hooks' / 'pre-push'
-        hook.write_text('#!/bin/sh\ngit -c core.hooksPath=/dev/null commit -q --allow-empty -m "Later fixture commit"\n')
-        hook.chmod(0o700)
-        pushed = push_candidate.push(self.store, self.cid)
+        check = public_check.check
+
+        def move_checkout(*args, **kwargs):
+            self.git('commit', '-q', '--allow-empty', '-m', 'Later fixture commit')
+            return check(*args, **kwargs)
+
+        self.git('tag', '-am', 'Fixture tag', 'fixture-tag', head)
+        self.git('branch', 'unrelated')
+        self.git('config', 'remote.origin.mirror', 'true')
+        self.git('config', 'push.followTags', 'true')
+        with patch.object(public_check, 'check', side_effect=move_checkout):
+            pushed = push_candidate.push(self.store, self.cid)
         self.assertEqual(pushed['commit'], head)
         remote_head = self.git('ls-remote', '--heads', 'origin', 'candidate/fixture').split()[0]
         self.assertEqual(remote_head, head)
         self.assertNotEqual(self.git('rev-parse', 'HEAD'), head)
+        self.assertEqual(self.git('ls-remote', 'origin', 'unrelated', 'fixture-tag'), '')
+
+    def test_multiple_push_urls_refuse_the_candidate_before_either_remote_changes(self):
+        self.commit('Preserve edition-specific matching', 'Describe the rule change')
+        second = self.remote.with_name('second')
+        subprocess.run(['git', 'init', '-q', '--bare', str(second)], check=True)
+        self.git('remote', 'set-url', '--add', '--push', 'origin', str(self.remote))
+        self.git('remote', 'set-url', '--add', '--push', 'origin', str(second))
+        with self.assertRaisesRegex(Conflict, 'one push URL'):
+            push_candidate.push(self.store, self.cid)
+        for remote in (self.remote, second):
+            self.assertEqual(self.git('ls-remote', str(remote), 'candidate/fixture'), '')
+
+    def test_a_corrected_attached_book_title_blocks_a_push_in_serialized_json(self):
+        with patch.object(version, 'HERE', str(Path(__file__).resolve().parents[1])):
+            anchor = seed_run(self.store, '#acb')
+            capture_id = anchor['capture_id']
+            book = books.update(self.store, anchor, '1-1', mark_fields={'should_pull': True})['book']
+            corrected = dict(SPINE, title='Glass Méridian')
+            seed_run(self.store, '#acb', capture=repo.load_capture(self.store, capture_id), readings=[corrected])
+        cid = conversations.start(self.store, 'Fixture', 'Another made-up question', [
+            {'kind': 'book', 'capture': capture_id, 'book': book},
+        ])
+        self.commit(json.dumps({'summary': corrected['title']}), 'Synthetic proposal')
+        with self.assertRaisesRegex(Conflict, 'matches a book title'):
+            push_candidate.push(self.store, cid)
 
     def test_a_missing_conversation_blocks_the_push(self):
         self.commit('Preserve edition-specific matching', 'Describe the rule change')
@@ -85,11 +119,21 @@ class CandidatePushChecks(unittest.TestCase):
     def test_saved_conversations_and_web_pubsub_keys_are_rejected_in_public_history(self):
         path = self.checkout / 'sample.json'
         path.write_text(json.dumps(conversations.detail(self.store, self.cid)))
+        saved = {
+            'list.json': {'conversations': conversations.list_rows(self.store)},
+            'message.json': {'from': 'agent', 'text': 'Synthetic reply'},
+            'preview.json': {'id': self.cid, 'title': 'Fixture', 'sent': False, 'text': 'Synthetic answer',
+                             'after': conversations.messages(self.store, self.cid)[0]['at'], 'references': [],
+                             'latest': 'fixture', 'candidates': [], 'unscored_books': []},
+            'unrelated.json': {'from': 'system', 'text': 'An unrelated payload'},
+        }
+        for name, payload in saved.items():
+            (self.checkout / name).write_text(json.dumps(payload))
         private = self.checkout / 'sample.txt'
         private.write_text('AccessKey=' + 'x' * 40)
-        self.git('add', path.name, private.name)
+        self.git('add', path.name, private.name, *saved)
         self.git('commit', '-qm', 'Synthetic private data')
-        self.assertEqual(public_check.check('main', 'HEAD', cwd=self.checkout), [path.name, private.name])
+        self.assertEqual(public_check.check('main', 'HEAD', cwd=self.checkout), sorted([path.name, private.name, 'list.json', 'message.json', 'preview.json']))
 
 
 if __name__ == '__main__':

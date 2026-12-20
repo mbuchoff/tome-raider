@@ -15,7 +15,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
-from shelfscan import books, conversations, flowchart, replay, repo, version
+from shelfscan import books, conversations, flowchart, live, replay, repo, version
 from tests import emulator
 from tests.browser_done_when import pull
 from tests.browser_fixture import SPINE, seed_run
@@ -137,6 +137,8 @@ def discussing_an_outcome_keeps_its_run_and_recovers_from_an_interrupted_attachm
         expect(link).to_be_visible()
         assert parse_qs(urlsplit(link.get_attribute('href')).query)['run'] == [expected['id']]
         link.click()
+        draft = 'Keep this unsent draft while attaching.'
+        page.get_by_role('textbox', name='Message').fill(draft)
         page.get_by_role('combobox', name='Or add to an open conversation').select_option(cid)
         add = page.get_by_role('button', name='Add to conversation', exact=True)
         if not selected:
@@ -145,10 +147,14 @@ def discussing_an_outcome_keeps_its_run_and_recovers_from_an_interrupted_attachm
             page.route('**/conversations/*/references/book/**', lambda route: route.fulfill(
                 status=503, json={'error': 'The book could not be saved'}), times=1)
             add.click()
-            expect(page.locator('#conversation-status')).to_have_text('The book could not be saved')
+            expect(page.locator('#conversation-status')).to_have_text(
+                'The book could not be saved 1 of 2 references attached.')
+            expect(page.get_by_role('textbox', name='Message')).to_have_value(draft)
             assert conversations.references(store, cid) == sorted([oldest, latest], key=lambda ref: ref['id'])
         add.click()
         expect(page.get_by_role('heading', name='The older outcome')).to_be_visible()
+        expect(page.get_by_role('textbox', name='Write to the agent')).to_have_value(draft)
+        assert len(conversations.messages(store, cid)) == 1
         assert conversations.references(store, cid) == [attached_book, *sorted([oldest, latest], key=lambda ref: ref['id'])]
 
     outcomes = page.get_by_role('tabpanel')
@@ -257,6 +263,15 @@ def check_live(browser, root, passcode, store, home, service):
         service.allow_send = True
         service.allow_connections = True
         expect(chat.get_by_text('A saved reply during a disconnect.', exact=True)).to_be_attached(timeout=12000)
+        for page in (chat, other):
+            page.route('**/live.json', lambda route: route.fulfill(json={'url': None}))
+        live.disconnect_clients(service.connection, service.hub)
+        assert all(socket.closed for socket in service.sockets)
+        offline = cli_reply(home, cid, unsuccessful_notice['at'], 'A reply while live updates are off.')
+        assert offline['sent']
+        expect(chat.get_by_text('A reply while live updates are off.', exact=True)).to_have_count(0)
+        chat.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        expect(chat.get_by_text('A reply while live updates are off.', exact=True)).to_be_attached()
     chat.close()
     other.close()
     conversations.change(store, cid, 'status', 'closed')
@@ -311,6 +326,23 @@ def candidate_page(browser, root, passcode, store, home, axe):
     expect(drawing).to_be_visible()
     expect(drawing.locator('[data-step="g_match"].changed.selected')).to_be_visible()
     drawing.get_by_role('button', name='Close', exact=True).click()
+
+    alternative = flowchart.presentation(version.entry('author-and-edition-lookup'))['flowchart']
+    replacement = dict(candidate, flowchart=alternative, changes=[])
+    replay.publish(store, replacement, {f"{older_run['id']}_1-1": {'outcome': 'skipped'}},
+                   branch=branch, started_from=started_from['id'])
+    panel.get_by_role('button', name='See flowchart').click()
+    expect(drawing.locator('[data-step="g_match"].changed.selected')).to_be_visible()
+    drawing.get_by_role('button', name='Close', exact=True).click()
+    chat.get_by_role('tab', name='Books 1').click()
+    graph.click()
+    expect(panel.get_by_role('heading', name=re.compile(branch))).to_be_visible()
+    expect(panel.get_by_text(LITERAL, exact=True)).to_have_count(0)
+    panel.get_by_role('button', name='See flowchart').click()
+    expect(drawing.locator('[data-step="binding"]')).to_have_count(0)
+    expect(drawing.locator('tome-flowchart')).to_be_visible()
+    drawing.get_by_role('button', name='Close', exact=True).click()
+
     store.tables.delete('compare', partition, 'about')
     chat.reload()
     chat.get_by_role('tab', name='Flowcharts 1').click()
@@ -425,6 +457,49 @@ def busy_note_keeps_the_live_badge(browser, root, passcode, store, home):
         conversations.change(store, cid, 'status', 'closed')
         conversations.delete(store, cid)
 
+def acknowledges_only_the_newest_visible_text_and_retries(browser, root, passcode, store):
+    cid = conversations.start(store, 'Visible replies', 'A fixture question', [])
+    [question] = conversations.messages(store, cid)
+    conversations.reply(store, cid, question['at'], 'An earlier reply')
+    latest, _ = conversations.reply(store, cid, question['at'], 'The newest reply')
+    page = sign_in(browser, root, passcode)
+    try:
+        page.add_init_script("Object.defineProperty(document, 'visibilityState', {value: 'hidden', configurable: true})")
+        page.goto('/conversations?' + urlencode({'id': cid}))
+        expect(page.get_by_text('The newest reply', exact=True)).to_be_attached()
+        requests = []
+        page.route(f'**/conversations/{cid}', lambda route: route.fulfill(
+            status=503, json={'error': 'Fixture interruption'}), times=1)
+
+        def capture(request):
+            if request.method == 'PATCH':
+                requests.append(request.post_data_json['seen'])
+
+        page.on('request', capture)
+        page.evaluate("""() => {
+          for (const item of document.querySelectorAll('.message[data-from="agent"]')) {
+            Object.assign(item.style, {position: 'fixed', top: (innerHeight - 30) + 'px'});
+          }
+          delete document.visibilityState;
+          document.dispatchEvent(new Event('visibilitychange'));
+        }""")
+        assert not requests
+        page.evaluate("""() => {
+          document.querySelector('dialog').showModal();
+          for (const item of document.querySelectorAll('.message[data-from="agent"]')) item.removeAttribute('style');
+          window.dispatchEvent(new Event('resize'));
+        }""")
+        assert not requests
+        with page.expect_response(lambda response: response.request.method == 'PATCH' and response.ok):
+            page.evaluate("document.querySelector('dialog').close()")
+        assert requests == [latest, latest], requests
+        assert conversations.conversation(store, cid)['seen'] == latest
+    finally:
+        page.close()
+        conversations.change(store, cid, 'status', 'closed')
+        conversations.delete(store, cid)
+
+
 def retry_spacing(browser, root, passcode):
     page = sign_in(browser, root, passcode)
     # Chromium throttles failed handshakes on its own clock. Control negotiation
@@ -516,6 +591,7 @@ def main():
                     candidate_page(browser, root, passcode, store, home, args.axe)
                 check_live(browser, root, passcode, store, home, service)
                 if service:
+                    acknowledges_only_the_newest_visible_text_and_retries(browser, root, passcode, store)
                     retry_spacing(browser, root, passcode)
                     busy_note_keeps_the_live_badge(browser, root, passcode, store, home)
             if service:

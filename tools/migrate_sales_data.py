@@ -18,6 +18,10 @@ def _rows(store, table):
     return {(partition, name): row for partition, name, row in store.tables.rows(table)}
 
 
+def _partitions(rows, names):
+    return {key: row for key, row in rows.items() if key[0] in names}
+
+
 def _report(rows, files):
     return {
         'rows': {'count': len(rows), 'sha256': replay.digest([[*key, rows[key]] for key in sorted(rows)])},
@@ -28,8 +32,10 @@ def _report(rows, files):
 def verify(store):
     try:
         receipt = store.get_json(RECEIPT)[0]
-        available = _rows(store, TABLE)
-        rows = {tuple(key): available[tuple(key)] for key in receipt['row_keys']}
+        expected_keys = {tuple(key) for key in receipt['row_keys']}
+        rows = _partitions(_rows(store, TABLE), {partition for partition, _ in expected_keys})
+        if rows.keys() != expected_keys:
+            raise Conflict('The copied Sales data set membership differs from its receipt')
         files = {name: hashlib.sha256(store.get_bytes(DESTINATION + name)).hexdigest() for name in receipt['file_names']}
     except (KeyError, NotFound) as exc:
         raise Conflict('The Sales data copy or its receipt is missing. Copy Sales data before deploying.') from exc
@@ -46,9 +52,9 @@ def copy(store):
         if not source or not names:
             raise Conflict('No legacy Sales data was found to copy')
         store.tables.create_named((TABLE,))
-        existing = _rows(store, TABLE)
-        if any(key in existing and row != existing[key] for key, row in source.items()):
-            raise Conflict('A Sales data row already exists with different fields')
+        existing = _partitions(_rows(store, TABLE), {partition for partition, _ in source})
+        if any(key not in source or source[key] != row for key, row in existing.items()):
+            raise Conflict('A migrated Sales data set already contains a different row')
         files = {}
         for name in names:
             data = store.get_bytes(SOURCE + name)

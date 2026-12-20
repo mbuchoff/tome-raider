@@ -174,11 +174,11 @@ def publication(store, partition):
         return {}, None
 
 
-def _check_publication(store, key, branch, previous, inputs, started_from):
-    releases = {entry['id'] for entry in version.entries()}
-    if branch and started_from and key == version.current()['id']:
-        # The candidate command validates the one appended entry in its own checkout.
-        releases.discard(key)
+def _check_publication(store, key, branch, previous, inputs, candidate_history):
+    ids = tuple(entry['id'] for entry in version.entries())
+    if candidate_history and (not branch or ids != (*candidate_history, key)):
+        raise Conflict('The candidate Version must follow its validated release history')
+    releases = set(candidate_history or ids)
     releases.update(row['version'] for _, _, row in store.tables.rows('compare', 'labels'))
     active = {partition: decode(row, ABOUT_JSON)
               for partition, _, row in store.tables.rows('compare', row_key='about')
@@ -200,7 +200,7 @@ def _check_publication(store, key, branch, previous, inputs, started_from):
 
 
 def publish(store, entry, rows, *, branch=None, by='replay tool', inputs=None, expected=_CURRENT,
-            cutover=None, source=None, started_from=None):
+            cutover=None, source=None, started_from=None, candidate_history=()):
     if not version.valid_id(entry['id']):
         raise ValueError('Unsupported or reserved Version ID')
     partition = candidate_key(branch) if branch else entry['id']
@@ -210,7 +210,7 @@ def publish(store, entry, rows, *, branch=None, by='replay tool', inputs=None, e
         chart = flowchart.read(entry['flowchart'])
         presentation = flowchart.presentation(entry)
         previous, etag = publication(store, partition)
-        _check_publication(store, entry['id'], branch, previous, inputs, started_from)
+        _check_publication(store, entry['id'], branch, previous, inputs, candidate_history)
         if expected is not _CURRENT and expected != etag:
             raise Conflict('The replay changed after this publication was prepared')
         if not branch and previous.get('inputs') and decode(previous, ABOUT_JSON)['inputs'] != inputs:

@@ -10,7 +10,7 @@ from shelfscan.store import BlobStore, MIGRATING, NotFound
 from tools.copy_tables import CUTOVER
 
 
-def verify(settings, connection, container, rollback=None):
+def verify(settings, connection, container, rollback=None, *, forward=False):
     if not connection:
         raise ValueError('Set the Azure connection used for the cutover before releasing')
     selected = BlobStore(connection, container)
@@ -34,7 +34,7 @@ def verify(settings, connection, container, rollback=None):
                 or rollback.get('interval') != maintenance.get('interval')
                 or replay.digest(rollback) != maintenance.get('snapshot_digest')):
             raise ValueError('Rollback needs the current private inventory for this in-place store')
-    elif maintenance:
+    elif maintenance and not (forward and maintenance == {'rollout': configured.identity}):
         raise ValueError('Finish the current migration and activate tables before releasing')
 
 
@@ -42,11 +42,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('settings', type=Path)
     parser.add_argument('--rollback', type=Path)
+    parser.add_argument('--forward', action='store_true')
     args = parser.parse_args()
     settings = {row['name']: row['value'] for row in json.loads(args.settings.read_text())}
     rollback = json.loads(args.rollback.read_text()) if args.rollback else None
     verify(settings, os.environ.get('AZURE_STORAGE_CONNECTION_STRING'),
-           os.environ.get('SHELFSCAN_CONTAINER') or 'shelfscan', rollback)
+           os.environ.get('SHELFSCAN_CONTAINER') or 'shelfscan', rollback, forward=args.forward)
 
 
 if __name__ == '__main__':

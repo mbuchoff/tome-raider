@@ -107,7 +107,13 @@ def run_shop_work(cid, rid, claude):
 
 def recover_work():
     """Read durable work when the queue is empty, including after a lost queue item."""
-    if store.exists(MIGRATING):
+    try:
+        maintenance = store.get_json(MIGRATING)[0]
+    except NotFound:
+        maintenance = None
+    if maintenance == {'rollout': store.identity}:
+        return
+    if maintenance is not None:
         raise Conflict('The staged store is awaiting activation')
     waiting = [run for run in reversed(repo.all_runs(store)) if run['status'] in (*repo.WAITING, 'blocked') and not run.get('paid_job')]
     try:
@@ -212,7 +218,8 @@ def storage_conflict(exc):
 def health():
     revision = (version.baseline() or {}).get('sha', '')
     expected = request.args.get('version')
-    if expected is not None and (expected != revision or not ready.is_set()):
+    live_stopping = request.args.get('live') == 'off' and os.environ.get('SHELFSCAN_WEB_PUBSUB') != 'off'
+    if live_stopping or (expected is not None and (expected != revision or not ready.is_set())):
         return 'starting', 503
     return 'ok', 200, {'X-Shelfscan-Commit': revision}
 

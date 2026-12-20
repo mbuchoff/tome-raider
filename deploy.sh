@@ -32,7 +32,7 @@ esac
 if [ "$mode" = "--missing-tables" ]; then
   exec "$PYTHON" -m tools.deploy_preflight missing
 fi
-if [ "$mode" != "--rollback" ] && { [ -z "$mode" ] || [ "${SHELFSCAN_LIVE:-}" != off ]; }; then
+if [ "$mode" != "--rollback" ]; then
   if [ ! -s "$PRIVATE_DIR/web-pubsub.md" ]; then
     echo "The private web-pubsub.md file is required." >&2
     exit 1
@@ -75,24 +75,19 @@ storage = re.search(r'AZURE_STORAGE_CONNECTION_STRING=(\S+)', open(sys.argv[4]).
 if not storage: sys.exit('azure-storage.md has no AZURE_STORAGE_CONNECTION_STRING= line')
 s.update(AZURE_STORAGE_CONNECTION_STRING=storage.group(1), SHELFSCAN_CONTAINER=os.environ.get('SHELFSCAN_CONTAINER') or 'shelfscan')
 if sys.argv[6] != '--rollback':
-    if os.environ.get('SHELFSCAN_LIVE') == 'off':
-        s['SHELFSCAN_WEB_PUBSUB'] = 'off'
-    else:
-        from azure.messaging.webpubsubservice import WebPubSubServiceClient
+    from shelfscan.live import connection_from_file
 
-        with open(sys.argv[5]) as stream:
-            connection = re.search(r'^SHELFSCAN_WEB_PUBSUB=(\S+)$', stream.read(), re.MULTILINE)
-        if not connection:
-            sys.exit('web-pubsub.md has no SHELFSCAN_WEB_PUBSUB= line')
-        try:
-            WebPubSubServiceClient.from_connection_string(connection.group(1), hub='conversations')
-        except ValueError:
-            sys.exit('web-pubsub.md has an invalid Web PubSub connection string')
-        s['SHELFSCAN_WEB_PUBSUB'] = connection.group(1)
+    try:
+        connection = connection_from_file(sys.argv[5])
+    except ValueError as exc:
+        sys.exit(str(exc))
+    s['SHELFSCAN_WEB_PUBSUB'] = 'off' if os.environ.get('SHELFSCAN_LIVE') == 'off' else connection
 json.dump([{'name': k, 'value': v, 'slotSetting': False} for k, v in s.items()], open(sys.argv[2], 'w'))
 EOF
 if [ "$mode" = "--rollback" ]; then
   "$PYTHON" -m tools.release_check "$TMP/settings.json" --rollback "$2"
+elif [ -z "$mode" ]; then
+  "$PYTHON" -m tools.release_check "$TMP/settings.json" --forward
 else
   "$PYTHON" -m tools.release_check "$TMP/settings.json"
 fi
@@ -102,6 +97,7 @@ if [ -z "$mode" ]; then
   export SHELFSCAN_HOME="$TMP"
   "$PYTHON" -m tools.migrate_sales_data --azure --verify
   "$PYTHON" -m tools.deploy_preflight check-work
+  "$PYTHON" -m tools.deploy_preflight begin-rollout
   "$PYTHON" -m tools.deploy_preflight missing
   "$PYTHON" -m tools.replay --prepare "$TMP/replay.json" --by deploy.sh --azure
 fi
@@ -148,13 +144,20 @@ fi
 URL="https://$APP.azurewebsites.net"
 health="$URL/healthz"
 if [ "$mode" != "--settings-only" ]; then health="$health?version=$REVISION"; fi
+if [ "$mode" = "--settings-only" ] && [ "${SHELFSCAN_LIVE:-}" = off ]; then health="$health?live=off"; fi
 for i in $(seq 1 "${SHELFSCAN_READY_ATTEMPTS:-40}"); do
   : > "$TMP/health.headers"
   code=$(curl -s -D "$TMP/health.headers" -o /dev/null -w '%{http_code}' --max-time 60 "$health" || true)
   served=$(awk 'tolower($1) == "x-shelfscan-commit:" {sub(/[[:space:]]+$/, "", $2); print $2}' "$TMP/health.headers")
   if [ "$code" = 200 ] && { [ "$mode" = "--settings-only" ] || [ "$served" = "$REVISION" ]; }; then
-    if [ -z "$mode" ] && [ -n "${SHELFSCAN_CANDIDATE:-}" ]; then
-      "$PYTHON" -m tools.promote_candidate --candidate "$SHELFSCAN_CANDIDATE"
+    if [ -z "$mode" ]; then
+      "$PYTHON" -m tools.deploy_preflight finish-rollout
+      if [ -n "${SHELFSCAN_CANDIDATE:-}" ]; then
+        "$PYTHON" -m tools.promote_candidate --candidate "$SHELFSCAN_CANDIDATE"
+      fi
+    fi
+    if [ "$mode" = "--settings-only" ] && [ "${SHELFSCAN_LIVE:-}" = off ]; then
+      "$PYTHON" -m tools.stop_live "$PRIVATE_DIR/web-pubsub.md"
     fi
     echo "up: $URL"
     exit 0

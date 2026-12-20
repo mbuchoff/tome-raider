@@ -2,6 +2,8 @@
 from functools import lru_cache
 import logging
 import os
+from pathlib import Path
+import re
 
 from azure.core.exceptions import AzureError
 from azure.messaging.webpubsubservice import WebPubSubServiceClient
@@ -27,6 +29,20 @@ def client():
     if not connection or connection.lower() == 'off':
         return None
     return _client(connection, os.environ.get('SHELFSCAN_WEB_PUBSUB_HUB') or HUB)
+
+
+def connection_from_file(path):
+    match = re.search(r'^SHELFSCAN_WEB_PUBSUB=(\S+)$', Path(path).read_text(), re.MULTILINE)
+    if not match or not _client(match[1], HUB):
+        raise ValueError('web-pubsub.md needs a valid SHELFSCAN_WEB_PUBSUB connection string')
+    return match[1]
+
+
+def disconnect_clients(connection, hub=HUB):
+    service = _client(connection, hub)
+    if not service:
+        raise ValueError('The Web PubSub connection is unavailable')
+    service.close_all_connections(reason='Live updates are switched off')
 
 
 def access_url():

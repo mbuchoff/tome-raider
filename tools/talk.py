@@ -9,6 +9,8 @@ import subprocess
 import tempfile
 from urllib.parse import urlsplit
 
+from azure.core.exceptions import AzureError
+
 from shelfscan import books, compare, conversations, flowchart, images, live, replay, repo, version
 from shelfscan.store import BlobStore, Conflict, NotFound, open_store
 
@@ -28,9 +30,10 @@ def require_main_for_azure(store):
     if not isinstance(store, BlobStore) or _emulator(store):
         return
     try:
-        ok = _git('rev-parse', 'HEAD') == _git('rev-parse', 'refs/remotes/origin/main') and not _git('status', '--porcelain')
-    except (OSError, subprocess.CalledProcessError):
-        ok = False
+        remote, ref = _git('ls-remote', '--exit-code', 'origin', 'refs/heads/main').split()
+        ok = ref == 'refs/heads/main' and _git('rev-parse', 'HEAD') == remote and not _git('status', '--porcelain')
+    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+        raise Conflict('Could not verify origin/main. Check Git access before sending to Azure.') from exc
     if not ok:
         raise Conflict('Sending to Azure requires a clean checkout of origin/main')
 
@@ -42,59 +45,73 @@ def _run(store, rid):
         return None
 
 
-def _book(store, ref, linked_runs):
-    cid, bid = ref['capture'], ref['book']
+def _book_placements(store, cid):
     records = books.feedback(store, cid)
+    runs = repo.list_runs(store, cid)
+    sources = books.sources(store, cid, records, {run['id']: run for run in runs})
+    placements = []
+    for run in runs:
+        mapped, _ = books.placed(store, run, records, sources)
+        if mapped:
+            scans = {scan['id']: scan for scan in books.scans(store, run)}
+            placements.append((run, {bid: scans[sid] for bid, sid in mapped.items()}))
+    return records, sources, placements
+
+
+def _book(ref, linked_runs, placement):
+    cid, bid = ref['capture'], ref['book']
+    records, sources, placements = placement
     record = records.get((cid, bid))
     if not record:
         return dict(ref, unavailable=True)
-    source = books.sources(store, cid, {(cid, bid): record})
-    if bid not in source:
+    if bid not in sources:
         return dict(ref, unavailable=True, mark=record['mark'])
-    scan, source_rid = source[bid]
-    def outcome(run):
-        mapped, _ = books.placed(store, run, {(cid, bid): record}, source)
-        selected = next((row for row in books.scans(store, run) if row['id'] == mapped.get(bid)), None)
-        if selected:
-            return dict(run=run['id'], date=run['created'], version=run['version'], scan=selected['id'],
-                        outcome=selected['outcome'], value=selected.get('value'), reason=selected.get('reason'))
-        return None
-
+    source, source_rid = sources[bid]
     outcomes, latest = [], None
-    linked = set(linked_runs)
-    for run in repo.list_runs(store, cid):
-        if latest and not linked:
-            break
-        attached = run['id'] in linked
-        linked.discard(run['id'])
-        if not latest or attached:
-            result = outcome(run)
-            if result:
-                latest = latest or result
-                if attached:
-                    outcomes.append(result)
-    return dict(ref, title=scan['title'], author=scan['author'], mark=record['mark'],
-                source_run=source_rid, spine_scan=scan['id'],
+    titles = {source['title']} if source.get('title') else set()
+    title, author = source['title'], source['author']
+    for run, scans in placements:
+        scan = scans.get(bid)
+        if scan is None:
+            continue
+        attached = run['id'] in linked_runs
+        if latest and not attached:
+            continue
+        if scan.get('title'):
+            titles.add(scan['title'])
+        result = dict(run=run['id'], date=run['created'], version=run['version'], scan=scan['id'],
+                      outcome=scan['outcome'], value=scan.get('value'), reason=scan.get('reason'))
+        if latest is None:
+            latest = result
+            title, author = scan['title'] or title, scan['author']
+        if attached:
+            outcomes.append(result)
+    return dict(ref, title=title, titles=sorted(titles), author=author, mark=record['mark'],
+                source_run=source_rid, spine_scan=source['id'],
                 outcomes=outcomes or ([latest] if latest else []), latest_outcome=latest)
 
 
 def describe_references(store, refs):
-    linked = [ref['id'] for ref in refs if ref['kind'] == 'run']
+    linked = {ref['id'] for ref in refs if ref['kind'] == 'run'}
+    placements = {cid: _book_placements(store, cid) for cid in
+                  {ref['capture'] for ref in refs if ref['kind'] == 'book'}}
     includes_flowchart = any(ref['kind'] == 'flowchart' for ref in refs)
-    available = conversations.candidates(store) if includes_flowchart else {}
-    released = {entry['id']: entry for entry in version.entries()} if includes_flowchart else {}
+    available = conversations.active_candidates(store) if includes_flowchart else {}
+    published = replay.released_publications(store) if includes_flowchart else {}
+    entries = {entry['id']: flowchart.presentation(entry) for entry in version.entries()} if includes_flowchart else {}
     result = []
     for ref in refs:
         if ref['kind'] == 'book':
-            result.append(_book(store, ref, linked))
+            result.append(_book(ref, linked, placements[ref['capture']]))
         elif ref['kind'] == 'run':
             run = _run(store, ref['id'])
             result.append(dict(ref, run=run) if run else dict(ref, unavailable=True))
         else:
-            release = released.get(ref['id'])
-            candidate = available.get(ref['id'])
-            result.append(dict(ref, release=flowchart.presentation(release)) if release else
-                          dict(ref, candidate=candidate) if candidate else dict(ref, unavailable=True))
+            key = ref['id']
+            candidate = available.get(key)
+            release = published.get(key) or entries.get(key)
+            result.append(dict(ref, candidate=candidate) if candidate else
+                          dict(ref, release=release) if release else dict(ref, unavailable=True))
     return result
 
 
@@ -140,7 +157,7 @@ def _private_export(store, cid, refs, folder, *, photos, steps, run_books):
     with tempfile.TemporaryDirectory(dir=folder) as scratch:
         staged = Path(scratch, 'copy')
         staged.mkdir()
-        staged.joinpath('.tome-raider-export').touch()
+        staged.joinpath('.tome-raider-export').write_text(store.identity)
         selections = set()
         failures = []
         for ref in refs:
@@ -173,19 +190,31 @@ def _private_export(store, cid, refs, folder, *, photos, steps, run_books):
                 failures.append({'run': rid, 'spine_scan': sid, 'error': 'Saved material is unavailable'})
         conversations.conversation(store, cid)
         if root.exists():
-            if root.is_symlink() or not root.joinpath('.tome-raider-export').is_file():
+            if not owns_export(root, store):
                 raise Conflict('Choose a private folder for this conversation export')
-            root.rename(Path(scratch, 'previous'))
-        staged.rename(root)
+            previous = Path(scratch, 'previous')
+            root.rename(previous)
+            try:
+                staged.rename(root)
+            except OSError:
+                previous.rename(root)
+                raise
+        else:
+            staged.rename(root)
     return {'directory': str(root.resolve()), 'unavailable': failures}
+
+
+def owns_export(directory, store):
+    marker = directory / '.tome-raider-export'
+    return (directory.is_dir() and not directory.is_symlink() and marker.is_file()
+            and not marker.is_symlink() and marker.read_bytes() == store.identity.encode())
 
 
 def remove_deleted_exports(store, folder):
     if not folder.is_dir():
         return
     for directory in folder.iterdir():
-        if (directory.is_dir() and not directory.is_symlink() and repo.valid_id(directory.name)
-                and directory.joinpath('.tome-raider-export').is_file()):
+        if repo.valid_id(directory.name) and owns_export(directory, store):
             try:
                 conversations.conversation(store, directory.name)
             except NotFound:
@@ -204,7 +233,10 @@ def _latest_release(store):
     return {'id': latest['version'], 'label': latest['label'], 'flowchart': latest.get('flowchart')}
 
 def preview(store, cid, after, text, add, drop):
-    row, text, _, _, refs, published = conversations.reply_plan(store, cid, after, text, add, drop)
+    plan = conversations.reply_plan(store, cid, after, text, add, drop)
+    refs = plan.references()
+    attached = {ref['id'] for ref in refs if ref['kind'] == 'flowchart'}
+    candidates = conversations.active_candidates(store) if attached else {}
     latest = _latest_release(store)
     scope = compare.Scope(store)
     latest_side = compare.Side(scope, latest['id'])
@@ -213,13 +245,15 @@ def preview(store, cid, after, text, add, drop):
         if ref['kind'] == 'book':
             result, gap = latest_side.book(ref['capture'], ref['book'])
             if gap or not result:
-                unscored.append(_book(store, ref, []))
+                unscored.append(ref)
+    unscored = describe_references(store, unscored)
     scores = []
-    for name in sorted({item['candidate'] for item in published.values()
-                        if {'kind': 'flowchart', 'id': item['version']} in refs}):
-        candidate = published[name]
+    for name in sorted({row['candidate'] for key, row in candidates.items() if key in attached}):
         key = replay.candidate_key(name)
         report = compare.compare(scope, latest['id'], key)
+        candidate = next((side for side in report['sides'] if side['id'] == key and side['version'] in attached), None)
+        if candidate is None or key not in report['drawings']:
+            continue
         ref_key = f"flowchart:{candidate['version']}"
         others = []
         for other, _, _ in store.tables.rows('references', row_key=ref_key, columns=()):
@@ -232,7 +266,7 @@ def preview(store, cid, after, text, add, drop):
         scores.append({'candidate': name, 'version': candidate['version'], 'made': candidate['made'],
                        'started_from': candidate.get('started_from'), 'score': report['score'],
                        'other_conversations': others})
-    return dict(id=cid, title=row['title'], sent=False, text=text, after=after, references=refs,
+    return dict(id=cid, title=plan.conversation['title'], sent=False, text=plan.text, after=after, references=refs,
                 latest=latest['id'], candidates=scores, unscored_books=unscored)
 
 
@@ -303,9 +337,22 @@ def main():
         if args.operation == 'reply':
             result['sent'] = False
             if args.candidate:
-                published = {row['candidate'] for row in conversations.candidates(store).values()}
-                result['published_candidates'] = [branch for branch in args.candidate if branch in published]
+                try:
+                    published = {row['candidate'] for row in conversations.active_candidates(store).values()}
+                except AzureError:
+                    pass
+                else:
+                    result['published_candidates'] = [branch for branch in args.candidate if branch in published]
         print(json.dumps(result, ensure_ascii=True))
+        return 1
+    except conversations.UnconfirmedReply as exc:
+        print(json.dumps({'error': str(exc), 'sent': None}))
+        return 1
+    except AzureError:
+        result = {'error': 'Azure storage did not complete the request'}
+        if args.operation == 'reply':
+            result['sent'] = False
+        print(json.dumps(result))
         return 1
     print(json.dumps(result, ensure_ascii=True))
     return 0

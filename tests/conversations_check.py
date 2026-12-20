@@ -1,4 +1,6 @@
 """Exercise the signed-in conversation requests through local and Azure table storage."""
+from contextlib import redirect_stdout
+from io import StringIO
 import json
 from importlib.util import module_from_spec, spec_from_file_location
 import os
@@ -10,11 +12,14 @@ from threading import Thread
 import unittest
 from unittest.mock import patch
 
+from azure.core.exceptions import ServiceResponseError
+
 from shelfscan import books, conversations, replay, repo, version
-from shelfscan.store import LocalStore, NotFound
+from shelfscan.store import Conflict, LocalStore, NotFound
 from tests import emulator
 from tests.browser_done_when import pull
 from tests.browser_fixture import SPINE, seed_run
+from tools import talk
 
 
 class ConversationChecks(unittest.TestCase):
@@ -217,6 +222,66 @@ class ConversationChecks(unittest.TestCase):
                          (newer['id'], 'pull'))
         directory = Path(details['files']['directory'])
         self.assertTrue((directory / f"{newer['id']}-1-1" / 'steps.json').is_file())
+
+    def test_the_agent_uses_other_books_exact_anchors_when_placing_an_attached_copy(self):
+        older = seed_run(self.store, '#a9b')
+        cid = older['capture_id']
+        book = books.update(self.store, older, '1-1', mark_fields={'should_pull': True})['book']
+        shifted = dict(SPINE, x0=58, x1=82, pos=2, title='Glass Meridian revised')
+        newer = seed_run(self.store, '#a9b', capture=repo.load_capture(self.store, cid),
+                         readings=[SPINE, shifted], pulls=[pull(shifted)])
+        self.store.tables.put('books', cid, 'exact-anchor', {'run_id': newer['id'], 'spine_scan': '1-1'})
+        self.store.tables.put('marks', 'mark', f'{cid}_exact-anchor', {'should_pull': False})
+        ref = {'kind': 'book', 'capture': cid, 'book': book}
+        conversation = conversations.start(self.store, 'An attached copy', 'Fixture message', [
+            ref, {'kind': 'run', 'id': newer['id']},
+        ])
+        detail = self.talk('show', conversation, '--steps')
+        placed = next(row for row in detail['references'] if row['kind'] == 'book')
+        self.assertEqual(placed['title'], shifted['title'])
+        self.assertEqual(placed['latest_outcome']['scan'], '1-2')
+        self.assertEqual(placed['latest_outcome']['outcome'], 'pull')
+        self.assertTrue((Path(detail['files']['directory']) / f"{newer['id']}-1-2" / 'steps.json').is_file())
+
+    def test_only_the_owning_store_can_replace_or_remove_an_export(self):
+        folder = Path(os.environ['SHELFSCAN_HOME'], 'shared-exports')
+        scratch = LocalStore(Path(os.environ['SHELFSCAN_HOME'], 'scratch'))
+        cid = self.start().json['id']
+        exported = talk._private_export(self.store, cid, [], folder, photos=True, steps=False, run_books=False)
+        path = Path(exported['directory'])
+        talk.remove_deleted_exports(scratch, folder)
+        self.assertTrue(path.is_dir())
+        scratch.tables.put('conversations', conversations.PARTITION, cid, {'title': 'Scratch', 'status': 'open'})
+        with self.assertRaises(Conflict):
+            talk._private_export(scratch, cid, [], folder, photos=True, steps=False, run_books=False)
+        conversations.change(self.store, cid, 'status', 'closed')
+        conversations.delete(self.store, cid)
+        legacy = folder / 'legacy-export'
+        legacy.mkdir()
+        (legacy / '.tome-raider-export').touch()
+        talk.remove_deleted_exports(self.store, folder)
+        self.assertFalse(path.exists())
+        self.assertTrue(legacy.is_dir())
+
+    def test_a_lost_azure_response_reports_unknown_even_when_the_reply_was_saved(self):
+        cid = self.start().json['id']
+        [first] = conversations.messages(self.store, cid)
+        output = StringIO()
+        save = conversations._message
+
+        def lost_response(*args, **kwargs):
+            save(*args, **kwargs)
+            raise ServiceResponseError('Fixture response lost after write')
+
+        argv = ['talk', '--files', os.environ['SHELFSCAN_HOME'] + '/cli-exports',
+                'reply', cid, '--after', first['at'], '--text', 'Private synthetic reply', '--send']
+        with (patch.object(sys, 'argv', argv), patch.object(talk, 'open_store', return_value=self.store),
+              patch.object(conversations, '_message', side_effect=lost_response), redirect_stdout(output)):
+            self.assertEqual(talk.main(), 1)
+        response = json.loads(output.getvalue())
+        self.assertIsNone(response['sent'])
+        self.assertIn('Read the conversation', response['error'])
+        self.assertEqual(conversations.messages(self.store, cid)[-1]['text'], 'Private synthetic reply')
 
     def test_an_interrupted_start_is_hidden_and_an_interrupted_delete_can_finish(self):
         original_put = self.store.tables.put

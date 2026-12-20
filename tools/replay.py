@@ -23,15 +23,18 @@ def candidate_base(branch, entry):
             raise ValueError('Check out the candidate branch before publishing its replay')
         split = git('merge-base', 'HEAD', 'refs/remotes/origin/main')
         previous = json.loads(git('show', f'{split}:data/versions.json'))
+        main = json.loads(git('show', 'refs/remotes/origin/main:data/versions.json'))
     except (OSError, subprocess.CalledProcessError, json.JSONDecodeError) as exc:
         raise ValueError('The candidate branch needs a common release history with origin/main') from exc
     entries = version.entries()
     if not previous or len(entries) != len(previous) + 1 or entries[:-1] != previous or entries[-1] != entry:
         raise ValueError('A candidate must append exactly one Version entry to its release history')
+    if entry['id'] in {row['id'] for row in (*previous, *main)}:
+        raise ValueError('The candidate Version id already belongs to release history')
     drawing = flowchart.revisions().get(entry['id'], {}).get('flowchart')
     if not drawing or not flowchart.read(drawing).get('revision') == 2:
         raise ValueError('The candidate Version needs its own detailed flowchart entry')
-    return previous[-1]['id']
+    return tuple(row['id'] for row in previous)
 
 def main():
     args = argparse.ArgumentParser(description=__doc__)
@@ -89,7 +92,8 @@ def main():
                 print(json.dumps(reread.status(store, partition, home, options.daily_limit, options.photo_cap)))
         return
     try:
-        started_from = candidate_base(options.candidate, entry) if options.candidate else None
+        history = candidate_base(options.candidate, entry) if options.candidate else ()
+        started_from = history[-1] if history else None
     except (ValueError, FileNotFoundError) as exc:
         args.error(str(exc))
     replay.verify_published_drawings(store)
@@ -121,7 +125,7 @@ def main():
     else:
         if final.get('source_signature') == source and not options.candidate and final.get('coverage') != replay.coverage(rows):
             args.error('Replay is missing spine coverage from the drained cutover')
-        fields = replay.publish(store, entry, rows, branch=options.candidate, by=options.by, inputs=inputs, expected=etag, cutover=cutover, source=source, started_from=started_from)
+        fields = replay.publish(store, entry, rows, branch=options.candidate, by=options.by, inputs=inputs, expected=etag, cutover=cutover, source=source, started_from=started_from, candidate_history=history)
         label = fields['candidate'] if options.candidate else compare.label_map(store, repo.all_runs(store))[entry['id']]
         print(f"Published {label}")
 

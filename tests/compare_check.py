@@ -6,6 +6,7 @@ import os
 from unittest.mock import patch
 
 from shelfscan import books, compare, flowchart, repo, replay, reread, version
+from tools import export_store
 from shelfscan.store import Conflict, LocalStore
 
 
@@ -133,6 +134,21 @@ class CompareChecks(unittest.TestCase):
                     replay.publish(store, candidate, {}, inputs={'logic': 'wrong'})
                 published = replay.publish(store, candidate, {}, inputs=inputs)
                 self.assertEqual(published['version'], candidate['id'])
+
+    def test_an_export_preserves_the_cleanup_manifest_for_an_interrupted_publication(self):
+        with tempfile.TemporaryDirectory(dir=Path(version.HERE).parent) as directory:
+            root = Path(directory)
+            store = LocalStore(root / 'source')
+            entry = dict(version.current(), id='export-fixture')
+            partition = replay.candidate_key('export-fixture')
+            first = replay.publish(store, entry, {}, branch='export-fixture')
+            replay.schedule_cleanup(store, partition, 'interrupted', ('interrupted_',))
+            store.tables.put('compare', partition, 'interrupted_spine', {'outcome': 'skipped'})
+            export_store.export(store, root / 'copy')
+            exported = LocalStore(root / 'copy' / 'store')
+            self.assertEqual(replay.about(exported, partition)['made'], first['made'])
+            replay.publish(exported, entry, {}, branch='export-fixture')
+            self.assertFalse(list(exported.tables.rows('compare', partition, prefix='interrupted_')))
 
     def test_compare_lists_the_releases_between_a_candidate_start_and_the_selected_release(self):
         entries = version.entries()

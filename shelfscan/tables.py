@@ -8,7 +8,8 @@ import re
 
 from .store import Conflict, LocalStore, NotFound
 
-NAMES = ('captures', 'runs', 'books', 'marks', 'stars', 'salesdata', 'compare', 'conversations', 'messages', 'references')
+CONVERSATION_TABLES = ('conversations', 'messages', 'references')
+NAMES = ('captures', 'runs', 'books', 'marks', 'stars', 'salesdata', 'compare', *CONVERSATION_TABLES)
 LEGACY_SALES_TABLE = 'refsets'
 _OWNER = ('store', 'container')
 

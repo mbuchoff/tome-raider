@@ -14,7 +14,8 @@ from tools import migrate_sales_data
 
 class SalesDataChecks(unittest.TestCase):
     def test_the_new_release_has_the_same_detailed_flowchart_as_its_predecessor(self):
-        previous, current = version.entries()[-2:]
+        previous = version.entry('specialty-genres-always')
+        current = version.entry('sales-data-storage')
         before = flowchart.read(flowchart.presentation(previous)['flowchart'])
         after = flowchart.read(flowchart.presentation(current)['flowchart'])
         self.assertEqual(before, after)
@@ -52,7 +53,16 @@ class SalesDataChecks(unittest.TestCase):
             self.assertEqual(first['rows']['count'], 1)
             self.assertEqual(first['files']['count'], 1)
             store.tables.delete(LEGACY_SALES_TABLE, 'fixture', 'sales.csv')
+            store.tables.put('salesdata', 'later-set', 'different.csv', {'order': 0, 'kind': 'sales'})
             self.assertEqual(migrate_sales_data.verify(store), first)
+
+            store.tables.put('salesdata', 'fixture', 'extra.csv', {'order': 1, 'kind': 'sales'})
+            with self.assertRaisesRegex(Conflict, 'membership'):
+                migrate_sales_data.verify(store)
+            store.tables.put(LEGACY_SALES_TABLE, 'fixture', 'sales.csv', {'order': 0, 'kind': 'sales'})
+            with self.assertRaisesRegex(Conflict, 'different row'):
+                migrate_sales_data.copy(store)
+            store.tables.delete('salesdata', 'fixture', 'extra.csv')
 
             store.delete('sales-data/sales.csv')
             store.put_bytes('sales-data/other.csv', b'fixture')

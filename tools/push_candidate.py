@@ -39,10 +39,11 @@ def conversation_phrases(store, cid):
     for ref in talk.describe_references(store, requested_books):
         if ref.get('unavailable') or not ref.get('title'):
             raise Conflict('An attached book is unavailable. Ask before pushing the candidate.')
-        words = _words(ref['title'])
-        if not words:
-            raise Conflict('An attached book title could not be checked. Ask before pushing the candidate.')
-        phrasing.setdefault(len(words), set()).add(words)
+        for title in ref['titles']:
+            words = _words(title)
+            if not words:
+                raise Conflict('An attached book title could not be checked. Ask before pushing the candidate.')
+            phrasing.setdefault(len(words), set()).add(words)
     for message in row['messages']:
         if message['from'] == 'sme':
             phrasing.setdefault(6, set()).update(_windows(_words(message['text']), 6))
@@ -50,8 +51,15 @@ def conversation_phrases(store, cid):
 
 
 def _check_text(text, phrases):
-    words = _words(text)
-    if any(terms.intersection(_windows(words, width)) for width, terms in phrases.items()):
+    spellings = [text]
+    # The CLI uses JSON's standard Unicode escapes when serializing strings.
+    for match in re.finditer(r'"(?:[^"\\]|\\.)*"', text):
+        try:
+            spellings.append(json.loads(match[0]))
+        except ValueError:
+            continue
+    if any(terms.intersection(_windows(_words(spelling), width))
+           for spelling in spellings for width, terms in phrases.items()):
         raise Conflict('Candidate history matches a book title or SME message. Ask before pushing the candidate.')
 
 
@@ -66,8 +74,19 @@ def _changed_text(commit):
 
 
 def _remote(store):
-    read = git('remote', 'get-url', 'origin')
-    write = git('remote', 'get-url', '--push', 'origin')
+    try:
+        transport = git('config', '--get', 'remote.origin.vcs')
+    except subprocess.CalledProcessError as exc:
+        if exc.returncode != 1:
+            raise
+    else:
+        if transport:
+            raise Conflict('Origin must use Git’s standard transport')
+    reads = git('remote', 'get-url', '--all', 'origin').splitlines()
+    writes = git('remote', 'get-url', '--push', '--all', 'origin').splitlines()
+    if len(reads) != 1 or len(writes) != 1:
+        raise Conflict('Origin must have one fetch URL and one push URL')
+    read, write = reads[0], writes[0]
     if read in PUBLIC_ORIGINS and write in PUBLIC_ORIGINS:
         if not isinstance(store, BlobStore):
             raise Conflict('A public push must check the conversation in the production store')
@@ -109,7 +128,10 @@ def push(store, cid):
         _check_text(git('show', '--no-patch', '--format=%B', commit), phrases)
         for text in _changed_text(commit):
             _check_text(text, phrases)
-    git('push', 'origin', f'{head}:refs/heads/{branch}')
+    _remote(store)
+    git('-c', 'remote.origin.mirror=false', 'push', '--no-follow-tags',
+        '--recurse-submodules=no', '--no-verify', '--receive-pack=git-receive-pack',
+        'origin', f'{head}:refs/heads/{branch}')
     return {'branch': branch, 'commit': head}
 
 

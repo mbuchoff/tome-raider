@@ -61,6 +61,8 @@ class CandidateCommandChecks(unittest.TestCase):
         self.write_versions(self.candidate)
         self.assertIn('needs its own detailed flowchart', self.replay_candidate().stderr)
 
+        self.write_versions(dict(self.candidate, id=self.history[0]['id']))
+        self.assertIn('already belongs to release history', self.replay_candidate().stderr)
         self.commit_candidate()
         completed = self.replay_candidate()
         self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
