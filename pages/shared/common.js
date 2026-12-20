@@ -4,6 +4,15 @@ export function date(value) {
   return value ? value.slice(0, 16).replace('T', ' ') + ' UTC' : '';
 }
 export const versionURL = id => '/flowcharts?version=' + encodeURIComponent(id);
+export const discussURL = (kind, id, book, run) => '/conversations?' + new URLSearchParams({
+  add: kind === 'book' ? `book/${id}/${book}` : `${kind}/${id}`,
+  ...(run ? {run} : {}),
+});
+export function outcomeDiscussion(link, capture, book, run, mark) {
+  if (!link) return;
+  link.hidden = !book || !(mark?.note || mark?.should_pull != null);
+  if (!link.hidden) link.href = discussURL('book', capture, book, run);
+}
 export const runURL = (id, spine) => '/runs?' + new URLSearchParams(spine ? {run: id, spine_scan: spine} : {run: id});
 export const readRun = (id, spine) => json('/runs/' + encodeURIComponent(id) + '.json' +
   (spine ? '?' + new URLSearchParams({spine}) : ''));
@@ -24,15 +33,24 @@ export function replayWarnings(changes = [], steps = []) {
   return steps.map(step => changes.find(change => change.step === step)?.text || step);
 }
 
-export async function json(url, payload) {
-  const response = await fetch(url, payload === undefined ? {} : {
-    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload),
-  });
+export async function json(url, payload, method = payload === undefined ? 'GET' : 'POST') {
+  const options = {method, cache: 'no-store'};
+  if (payload !== undefined) {
+    options.headers = {'Content-Type': 'application/json'};
+    options.body = JSON.stringify(payload);
+  }
+  const response = await fetch(url, options);
   if (!response.ok || response.redirected) {
     const detail = response.headers.get('Content-Type')?.includes('application/json') ? await response.json() : {};
     throw new Error(detail.error || `Request failed (${response.status}).`);
   }
   return response.json();
+}
+
+export function publicationDate(value) {
+  if (!value) return '';
+  const match = /^(\d{4}-\d{2}-\d{2}T\d{2})(\d{2})(\d{2})(?:\.\d+)?(?:\+0000|Z)(?:-[a-f0-9]+)?$/.exec(value);
+  return match ? date(`${match[1]}:${match[2]}:${match[3]}`) : date(value);
 }
 
 export function markEditor(run, scan, mark = {}, starred = false) {
@@ -54,23 +72,24 @@ export function wireFeedback(root, onChange = () => {}) {
     const text = form.querySelector('textarea');
     const status = form.querySelector('[role="status"]');
     const star = form.querySelector('[data-star]');
-    const identity = {run_id: form.dataset.run, spine_scan: form.dataset.scan};
+    const path = `/runs/${encodeURIComponent(form.dataset.run)}/spine-scans/${encodeURIComponent(form.dataset.scan)}`;
     let pending = Promise.resolve();
     let queued = 0;
-    const enqueue = (path, payload) => {
+    const enqueue = (kind, payload) => {
       form.dataset.saving = 'true';
       queued += 1;
-      pending = pending.then(() => save(path, payload())).finally(() => {
+      pending = pending.then(() => save(kind, payload())).finally(() => {
         queued -= 1;
         if (queued === 0) delete form.dataset.saving;
       });
     };
     text.addEventListener('input', () => { text.dataset.dirty = 'true'; });
-    async function save(path, payload) {
+    async function save(kind, payload) {
       status.textContent = 'Saving…';
       try {
-        const result = await json(path, {...identity, ...payload});
-        if (path === '/marks') {
+        const result = kind === 'mark' ? await json(path + '/mark', payload, 'PATCH') :
+          await json(path + '/star', undefined, payload.starred ? 'PUT' : 'DELETE');
+        if (kind === 'mark') {
           form.querySelectorAll('button[aria-pressed][data-answer]').forEach(button =>
             button.setAttribute('aria-pressed', String(String(result.should_pull) === button.dataset.answer)));
           if ('note' in payload && text.value === payload.note) {
@@ -82,19 +101,19 @@ export function wireFeedback(root, onChange = () => {}) {
           star.textContent = result.starred ? 'Unstar book' : 'Star book';
         }
         status.textContent = 'Saved';
-        onChange(path, result);
+        onChange(kind, result);
       } catch (error) {
         status.textContent = error.message;
       }
     }
-    form.addEventListener('submit', event => { event.preventDefault(); const note = text.value; enqueue('/marks', () => ({note})); });
+    form.addEventListener('submit', event => { event.preventDefault(); const note = text.value; enqueue('mark', () => ({note})); });
     form.addEventListener('click', event => {
       const target = event.target.closest('button');
       if (!target) return;
-      if (target.dataset.answer) enqueue('/marks', () => ({
+      if (target.dataset.answer) enqueue('mark', () => ({
         should_pull: target.dataset.answer === 'clear' ? null : target.dataset.answer === 'true',
       }));
-      if (target === star) enqueue('/books/stars', () => ({starred: star.getAttribute('aria-pressed') !== 'true'}));
+      if (target === star) enqueue('star', () => ({starred: star.getAttribute('aria-pressed') !== 'true'}));
     });
   });
 }

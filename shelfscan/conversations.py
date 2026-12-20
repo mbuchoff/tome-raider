@@ -1,0 +1,261 @@
+"""Conversation state shared by the SME's page and the agent's storage command."""
+from datetime import datetime, timedelta
+from uuid import uuid4
+
+from . import repo, replay, version
+from .store import Conflict, NotFound
+
+PARTITION = 'conversation'
+REF_FIELDS = {'book': ('capture', 'book'), 'run': ('id',), 'flowchart': ('id',)}
+
+
+def conversation(store, cid):
+    if not repo.valid_id(cid):
+        raise NotFound('Conversation not found')
+    return store.tables.get('conversations', PARTITION, cid)
+
+
+def message_time(value):
+    if not isinstance(value, str) or len(value) != 32 or not value.endswith('+00:00'):
+        raise ValueError('Use the exact time of a saved message')
+    try:
+        when = datetime.fromisoformat(value)
+    except ValueError:
+        raise ValueError('Use the exact time of a saved message') from None
+    if when.isoformat(timespec='microseconds') != value:
+        raise ValueError('Use the exact time of a saved message')
+    return when
+
+
+def messages(store, cid, *, at=None, after=None):
+    if at is not None:
+        message_time(at)
+        return [dict(store.tables.get('messages', cid, at), at=at)]
+    if after is not None:
+        message_time(after)
+    return sorted((dict(fields, at=key) for _, key, fields in store.tables.rows('messages', cid, after=after)),
+                  key=lambda row: row['at'])
+
+
+def reference_key(ref):
+    if not isinstance(ref, dict) or not isinstance(ref.get('kind'), str):
+        raise ValueError('Choose a book, run or flowchart')
+    kind = ref['kind']
+    fields = REF_FIELDS.get(kind)
+    if not fields or set(ref) != {'kind', *fields}:
+        raise ValueError('Choose a book, run or flowchart')
+    valid = version.valid_id if kind == 'flowchart' else repo.valid_id
+    if not all(valid(ref[field]) for field in fields):
+        raise ValueError('Invalid reference identifier')
+    return ':'.join([kind, *(ref[field] for field in fields)])
+
+
+def _reference(key):
+    kind, *values = key.split(':')
+    return dict(kind=kind, **dict(zip(REF_FIELDS[kind], values, strict=True)))
+
+
+def references(store, cid):
+    return [_reference(row) for _, row, _ in store.tables.rows('references', cid)]
+
+
+def released():
+    return {entry['id'] for entry in version.entries()}
+
+
+def candidates(store):
+    return {fields['version']: replay.decode(fields, replay.ABOUT_JSON)
+            for _, _, fields in store.tables.rows('compare', row_key='about', partition_prefix='candidate:')
+            if fields.get('version') and fields.get('candidate')}
+
+
+def _book_exists(store, cid, book):
+    if repo.resolve_alias(store, cid):
+        raise NotFound('This book moved. Open it from its current Capture')
+    repo.load_capture(store, cid)
+    fields = store.tables.get('marks', 'mark', f'{cid}_{book}')
+    if not (fields.get('note') or isinstance(fields.get('should_pull'), bool)):
+        raise NotFound('Only a marked book can be attached')
+    store.tables.get('books', cid, book)
+
+
+def _sme_reference(store, key, *, adding):
+    ref = _reference(key)
+    kind = ref['kind']
+    if kind == 'flowchart':
+        if ref['id'] not in released():
+            if ref['id'] in candidates(store):
+                raise Conflict('Candidates are managed by the agent')
+            if adding:
+                raise NotFound('Flowchart is unavailable')
+    elif adding and kind == 'run':
+        repo.get_run(store, ref['id'])
+    elif adding:
+        _book_exists(store, ref['capture'], ref['book'])
+
+
+def _text(value, label, maximum):
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f'Enter {label}')
+    if len(value) > maximum:
+        raise ValueError(f'{label.capitalize()} must be at most {maximum:,} characters')
+    try:
+        value.encode('utf-16-le')
+    except UnicodeEncodeError:
+        raise ValueError(f'Enter valid Unicode in {label}') from None
+    return value
+
+
+def _message(store, cid, text, author, *, latest=None):
+    now = message_time(repo.now_iso('microseconds'))
+    when = max(now, message_time(latest) + timedelta(microseconds=1)) if latest else now
+    at = when.isoformat(timespec='microseconds')
+    store.tables.put('messages', cid, at, {'from': author, 'text': text}, create=True)
+    return at
+
+
+def list_rows(store):
+    rows = {cid: dict(row, id=cid, last_from=None, last_at=None, unread=False)
+            for _, cid, row in store.tables.rows('conversations', PARTITION)}
+    for cid, at, fields in store.tables.rows('messages', columns=('from',)):
+        row = rows.get(cid)
+        if row is None:
+            continue
+        if row['last_at'] is None or at > row['last_at']:
+            row.update(last_at=at, last_from=fields['from'])
+        if fields['from'] == 'agent' and at > row.get('seen', ''):
+            row['unread'] = True
+    for row in rows.values():
+        row.pop('seen', None)
+    return sorted(rows.values(), key=lambda row: (row['last_at'] or '', row['id']), reverse=True)
+
+
+def detail(store, cid, *, at=None, after=None):
+    row = conversation(store, cid)
+    return dict(title=row['title'], status=row['status'], messages=messages(store, cid, at=at, after=after),
+                references=references(store, cid))
+
+
+def start(store, title, text, refs):
+    title = _text(title, 'a title', 100).strip()
+    text = _text(text, 'a message', 10000)
+    if not isinstance(refs, list) or len(refs) > 100:
+        raise ValueError('Choose up to 100 references')
+    keys = list(dict.fromkeys(reference_key(ref) for ref in refs))
+    cid = uuid4().hex
+    with store.mutate():
+        for key in keys:
+            _sme_reference(store, key, adding=True)
+        _message(store, cid, text, 'sme')
+        if keys:
+            store.tables.write_batch('references', cid, [(key, {}) for key in keys])
+        store.tables.put('conversations', PARTITION, cid, {'title': title, 'status': 'open'}, create=True)
+    return cid
+
+
+def require_open(row):
+    if row['status'] != 'open':
+        raise Conflict('The conversation is closed')
+
+
+def write(store, cid, text):
+    text = _text(text, 'a message', 10000)
+    with store.mutate():
+        require_open(conversation(store, cid))
+        last = max((at for _, at, _ in store.tables.rows('messages', cid, columns=())), default=None)
+        return _message(store, cid, text, 'sme', latest=last)
+
+
+def change(store, cid, field, value):
+    with store.mutate():
+        row = conversation(store, cid)
+        if field == 'title':
+            value = _text(value, 'a title', 100).strip()
+        elif field == 'status':
+            if value not in ('open', 'closed'):
+                raise ValueError('Choose open or closed')
+        elif field == 'seen':
+            message_time(value)
+            seen = store.tables.get('messages', cid, value)
+            if seen['from'] != 'agent':
+                raise ValueError('Choose the time of an agent reply')
+            if value <= row.get('seen', ''):
+                return
+        else:
+            raise ValueError('Choose title, status or seen')
+        if row.get(field) != value:
+            store.tables.put('conversations', PARTITION, cid, dict(row, **{field: value}))
+
+
+def change_reference(store, cid, ref, *, adding):
+    key = reference_key(ref)
+    with store.mutate():
+        require_open(conversation(store, cid))
+        _sme_reference(store, key, adding=adding)
+        if adding:
+            store.tables.put('references', cid, key, {})
+        else:
+            store.tables.delete('references', cid, key)
+        return references(store, cid)
+
+
+def delete(store, cid):
+    with store.mutate():
+        row = conversation(store, cid)
+        if row['status'] != 'closed':
+            raise Conflict('Close the conversation before deleting it')
+        for table in ('messages', 'references'):
+            keys = [key for _, key, _ in store.tables.rows(table, cid, columns=())]
+            if keys:
+                store.tables.delete_batch(table, cid, keys)
+        store.tables.delete('conversations', PARTITION, cid)
+
+
+def move_books(store, capture, destination, mapping):
+    for cid, key, _ in list(store.tables.rows('references', prefix=f'book:{capture}:', columns=())):
+        ref = _reference(key)
+        target = reference_key(dict(ref, capture=destination, book=mapping.get(ref['book'], ref['book'])))
+        store.tables.put('references', cid, target, {})
+        store.tables.delete('references', cid, key)
+
+
+def reply_plan(store, cid, after, text, add, drop):
+    """Validate the reply against the current storage snapshot."""
+    message_time(after)
+    text = _text(text, 'a message', 10000)
+    row = conversation(store, cid)
+    require_open(row)
+    present = references(store, cid)
+    history = messages(store, cid)
+    if not any(message['at'] == after for message in history):
+        raise Conflict('The message you read is unavailable. Read the conversation again.')
+    if any(message['from'] == 'sme' and message['at'] > after for message in history):
+        raise Conflict('The SME sent a newer message. Read it before replying.')
+    published = {row['candidate']: row for row in candidates(store).values() if row['version'] not in released()}
+    additions, removals = set(add), set(drop)
+    if additions & removals:
+        raise ValueError('Choose either add or drop for each candidate')
+    if additions - published.keys():
+        raise NotFound('Publish the candidate before attaching it')
+    present_ids = {ref['id'] for ref in present if ref['kind'] == 'flowchart'}
+    for name in removals:
+        if name not in published and (name in released() or name not in present_ids):
+            raise NotFound('Candidate unavailable. Use its branch name or the id of its missing flowchart.')
+    remove_ids = {published[name]['version'] if name in published else name for name in removals}
+    next_refs = {reference_key(ref): ref for ref in present
+                 if ref['kind'] != 'flowchart' or ref['id'] not in remove_ids}
+    for name in sorted(additions):
+        ref = {'kind': 'flowchart', 'id': published[name]['version']}
+        next_refs[reference_key(ref)] = ref
+    return row, text, history[-1]['at'], present, list(next_refs.values()), published
+
+
+def reply(store, cid, after, text, add=(), drop=()):
+    with store.mutate():
+        _, text, latest, old, new, _ = reply_plan(store, cid, after, text, add, drop)
+        before, after = {reference_key(ref) for ref in old}, {reference_key(ref) for ref in new}
+        for key in sorted(after - before):
+            store.tables.put('references', cid, key, {})
+        for key in sorted(before - after):
+            store.tables.delete('references', cid, key)
+        return _message(store, cid, text, 'agent', latest=latest), new

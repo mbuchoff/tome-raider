@@ -17,7 +17,7 @@ Settings (environment variables):
 import datetime, hmac, math, mimetypes, os, queue, secrets, shutil, threading, time
 from flask import Flask, Response, abort, redirect, render_template, request, session, url_for
 from werkzeug.utils import secure_filename
-from shelfscan import anthologies_web, books, credit, images, pipeline, repo, reread, runs_web, version
+from shelfscan import anthologies_web, books, conversations_web, credit, images, pipeline, repo, reread, runs_web, version
 from shelfscan import index as capture_index
 from shelfscan.claude import Claude
 from shelfscan.rules import CATEGORIES
@@ -66,6 +66,7 @@ app.config.update(STORE=store, SCAN_HOME=HOME, DAILY_CAP=DAILY_CAP, PHOTO_CAP=PH
                   QUEUE_REREAD=lambda partition: work.put((None, partition)))
 app.register_blueprint(runs_web.bp)
 app.register_blueprint(anthologies_web.bp)
+app.register_blueprint(conversations_web.bp)
 
 
 def recent_captures(n=25):

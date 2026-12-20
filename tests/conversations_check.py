@@ -1,0 +1,212 @@
+"""Exercise the signed-in conversation requests through local and Azure table storage."""
+import json
+from importlib.util import module_from_spec, spec_from_file_location
+import os
+import subprocess
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Thread
+import unittest
+from unittest.mock import patch
+
+from shelfscan import books, conversations, replay, repo, version
+from shelfscan.store import LocalStore, NotFound
+from tests import emulator
+from tests.browser_fixture import seed_run
+
+
+class ConversationChecks(unittest.TestCase):
+    def setUp(self):
+        Path('var').mkdir(exist_ok=True)
+        home = self.enterContext(TemporaryDirectory(dir='var'))
+        use_azure = os.getenv('SHELFSCAN_TEST_AZURITE') == '1'
+        self.enterContext(patch.dict(os.environ, SHELFSCAN_HOME=str(Path(home).resolve()),
+                                      SHELFSCAN_PASSCODE='fixture', SHELFSCAN_INSECURE_COOKIE='1',
+                                      SHELFSCAN_WEB_PUBSUB='off'))
+        if use_azure:
+            self.store = emulator.store()
+            if not self.store.container.exists():
+                self.store.container.create_container()
+        else:
+            os.environ.pop('AZURE_STORAGE_CONNECTION_STRING', None)
+            self.store = LocalStore(Path(home, 'store'))
+        self.store.tables.create()
+
+        spec = spec_from_file_location('conversation_app', Path(version.HERE, 'app.py'))
+        web = module_from_spec(spec)
+        with patch.object(Thread, 'start'):
+            spec.loader.exec_module(web)
+        web.app.config['STORE'] = self.store
+        self.web = web.app
+        self.client = web.app.test_client()
+        self.client.post('/login', data={'passcode': 'fixture'})
+
+    def start(self, **changes):
+        return self.client.post('/conversations', json={
+            'title': 'Shelf rules', 'text': 'A made-up question?', 'references': [], **changes,
+        })
+
+    def test_the_sme_can_send_messages_and_manage_the_conversation_until_deleting_it(self):
+        self.assertEqual(self.web.test_client().post('/conversations', json={}).status_code, 302)
+        rid = seed_run(self.store, '#ddd')['id']
+        ref = {'kind': 'run', 'id': rid}
+        response = self.start(references=[ref])
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+        cid = response.json['id']
+        path = f'/conversations/{cid}'
+        first, = self.client.get(path + '.json').json['messages']
+        with patch.object(repo, 'now_iso', return_value=first['at']):
+            response = self.client.post(path + '/messages', json={'text': 'One more detail.'})
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+        second = response.json['at']
+        self.assertGreater(second, first['at'])
+        self.assertIn('+00:00', second)
+        self.assertEqual(conversations.messages(self.store, cid, at=second)[0]['text'], 'One more detail.')
+        self.assertEqual(conversations.messages(self.store, cid, after=first['at']),
+                         conversations.messages(self.store, cid, at=second))
+        self.assertEqual(self.client.patch(path, json={'title': 'Revised question'}).json, {'ok': True})
+        self.assertEqual(self.client.delete(path).status_code, 409)
+        self.assertEqual(self.client.patch(path, json={'status': 'closed'}).status_code, 200)
+        self.assertEqual(self.client.post(path + '/messages', json={'text': 'Cannot save this.'}).status_code, 409)
+        ref_path = path + '/references/run/' + rid
+        self.assertEqual(self.client.delete(ref_path).status_code, 409)
+        self.assertEqual(self.client.put(ref_path).status_code, 409)
+        self.assertEqual(self.client.patch(path, json={'status': 'open'}).status_code, 200)
+        self.assertEqual(self.client.put(ref_path).json, {'references': [ref]})
+        self.assertEqual(self.client.get(path + '.json').json['title'], 'Revised question')
+        self.assertEqual(self.client.patch(path, json={'status': 'closed'}).status_code, 200)
+        self.assertEqual(self.client.delete(path).status_code, 200)
+        self.assertEqual(self.client.get(path + '.json').status_code, 404)
+        self.assertEqual(list(self.store.tables.rows('messages', cid)), [])
+        self.assertEqual(list(self.store.tables.rows('references', cid)), [])
+        self.assertEqual(repo.get_run(self.store, rid)['id'], rid)
+
+    def test_starting_refuses_overlong_or_invalid_input_and_accepts_the_published_limits(self):
+        current = version.current()['id']
+        ref = {'kind': 'flowchart', 'id': current}
+        for fields in ({'title': ''}, {'title': 'x' * 101}, {'text': ' '}, {'text': 'x' * 10001},
+                       {'references': [ref] * 101}, {'references': [{'kind': []}]},
+                       {'references': [{'kind': 'book', 'capture': 'unsafe/name', 'book': 'fixture'}]},
+                       {'references': [{'kind': 'flowchart', 'id': 'missing'}]}):
+            with self.subTest(fields=repr(fields)[:85]):
+                self.assertIn(self.start(**fields).status_code, (400, 404))
+        response = self.start(title='x' * 100, text='📚' * 10000, references=[ref] * 100)
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+        cid = response.json['id']
+        data = self.client.get(f'/conversations/{cid}.json').json
+        self.assertEqual(data['messages'][0]['text'], '📚' * 10000)
+        self.assertEqual(data['references'], [ref])
+        self.assertEqual(self.client.post(f'/conversations/{cid}/messages', json={'from': 'agent', 'text': 'Invalid author'}).status_code, 400)
+
+    def test_a_reply_is_unread_until_the_exact_time_is_marked_seen(self):
+        cid = self.start().json['id']
+        path = f'/conversations/{cid}'
+        at = '2099-01-01T00:00:00.000001+00:00'
+        self.store.tables.put('messages', cid, at, {'from': 'agent', 'text': '<img src=x>'})
+        def row():
+            return next(row for row in self.client.get('/conversations.json').json['conversations'] if row['id'] == cid)
+        self.assertEqual(row(), {'id': cid, 'title': 'Shelf rules', 'status': 'open',
+                                 'last_at': at, 'last_from': 'agent', 'unread': True})
+        messages = self.client.get(path + '.json').json['messages']
+        self.assertTrue(row()['unread'])
+        self.assertEqual(messages[-1]['text'], '<img src=x>')
+        self.assertEqual(self.client.patch(path, json={'seen': messages[0]['at']}).status_code, 400)
+        self.assertEqual(self.client.patch(path, json={'seen': at}).status_code, 200)
+        self.assertFalse(row()['unread'])
+
+    def test_a_book_requires_a_mark_and_candidate_references_are_managed_by_the_agent(self):
+        run = seed_run(self.store, '#eee')
+        cid = self.start().json['id']
+        path = f'/conversations/{cid}'
+        book = books.update(self.store, run, '1-1', starred=True)['book']
+        book_path = f"{path}/references/book/{run['capture_id']}/{book}"
+        self.assertEqual(self.client.put(book_path).status_code, 404)
+        self.assertEqual(books.update(self.store, run, '1-1', mark_fields={'note': 'Fixture mark'})['book'], book)
+        self.assertEqual(self.client.put(book_path).status_code, 200)
+        entry = dict(version.current(), id='conversation-fixture-candidate')
+        replay.publish(self.store, entry, {}, branch='conversation-fixture-candidate')
+        candidate_path = f"{path}/references/flowchart/{entry['id']}"
+        self.assertEqual(self.client.put(candidate_path).status_code, 409)
+        self.store.tables.put('references', cid, f"flowchart:{entry['id']}", {})
+        self.assertEqual(self.client.delete(candidate_path).status_code, 409)
+
+    def talk(self, *words, success=True):
+        options = ['--azure'] if os.getenv('SHELFSCAN_TEST_AZURITE') == '1' else ['--local', self.store.root]
+        private = str(Path(os.environ['SHELFSCAN_HOME'], 'private-conversations'))
+        tool = subprocess.run([sys.executable, '-m', 'tools.talk', *options, '--files', private, *words],
+                              cwd=version.HERE, capture_output=True, text=True, timeout=25)
+        self.assertEqual(tool.returncode, 0 if success else 1, tool.stderr)
+        return json.loads(tool.stdout)
+
+    def test_the_agent_can_preview_and_send_one_reply_and_drop_a_candidate_in_a_later_reply(self):
+        run = seed_run(self.store, '#cab')
+        book = books.update(self.store, run, '1-1', mark_fields={'should_pull': True})['book']
+        current = version.current()
+        branch = 'agent-fixture'
+        entry = dict(current, id=branch, changes=[])
+        replay.publish(self.store, current, {f"{run['id']}_1-1": {'outcome': 'skipped'}})
+        replay.publish(self.store, entry, {f"{run['id']}_1-1": {'outcome': 'pull'}}, branch=branch)
+        response = self.start(references=[{'kind': 'run', 'id': run['id']},
+                                          {'kind': 'book', 'capture': run['capture_id'], 'book': book}])
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+        cid = response.json['id']
+        self.assertIn(cid, [row['id'] for row in self.talk()['conversations']])
+        details = self.talk('show', cid, '--photos', '--steps', '--books')
+        export = Path(details['files']['directory'])
+        self.assertTrue(list(export.rglob('spine-*.jpg')))
+        self.assertTrue(list(export.rglob('steps.json')))
+        self.assertTrue(list(export.rglob('books.json')))
+        first, = details['messages']
+        words = ('reply', cid, '--after', first['at'], '--text', 'A made-up answer.', '--candidate', branch)
+        preview = self.talk(*words)
+        self.assertFalse(preview['sent'])
+        self.assertEqual(preview['candidates'][0]['score']['after'], 1)
+        self.assertEqual(conversations.messages(self.store, cid), [first])
+        self.assertNotIn({'kind': 'flowchart', 'id': entry['id']}, conversations.references(self.store, cid))
+        sent = self.talk(*words, '--send')
+        self.assertTrue(sent['sent'])
+        self.assertFalse(sent['notified'])
+        self.assertIn({'kind': 'flowchart', 'id': entry['id']}, conversations.references(self.store, cid))
+        self.assertEqual(self.talk('show', cid, '--at', sent['at'])['messages'][0]['from'], 'agent')
+        sme = conversations.write(self.store, cid, 'This message arrived later.')
+        self.assertFalse(self.talk(*words, '--send', success=False)['sent'])
+        dropped = self.talk('reply', cid, '--after', sme, '--text', 'Another answer.', '--drop', branch, '--send')
+        self.assertTrue(dropped['sent'])
+        self.assertNotIn({'kind': 'flowchart', 'id': entry['id']}, conversations.references(self.store, cid))
+        conversations.change(self.store, cid, 'status', 'closed')
+        self.assertFalse(self.talk('reply', cid, '--after', sme, '--text', 'Cannot save.', '--send', success=False)['sent'])
+        conversations.delete(self.store, cid)
+        self.talk()
+        self.assertFalse(export.exists())
+
+    def test_an_interrupted_start_is_hidden_and_an_interrupted_delete_can_finish(self):
+        original_put = self.store.tables.put
+        def interrupt_start(table, *args, **options):
+            if table == 'conversations':
+                raise OSError('Interrupted start')
+            return original_put(table, *args, **options)
+        with patch.object(self.store.tables, 'put', side_effect=interrupt_start):
+            with self.assertRaises(OSError):
+                conversations.start(self.store, 'Interrupted start', 'Fixture message', [])
+        self.assertFalse(any(row['title'] == 'Interrupted start' for row in conversations.list_rows(self.store)))
+
+        cid = self.start(title='Interrupted delete').json['id']
+        conversations.change(self.store, cid, 'status', 'closed')
+        original_delete = self.store.tables.delete
+        def interrupt_delete(table, *args, **options):
+            if table == 'conversations':
+                raise OSError('Interrupted delete')
+            return original_delete(table, *args, **options)
+        with patch.object(self.store.tables, 'delete', side_effect=interrupt_delete):
+            with self.assertRaises(OSError):
+                conversations.delete(self.store, cid)
+        row = next(row for row in conversations.list_rows(self.store) if row['id'] == cid)
+        self.assertIsNone(row['last_at'])
+        conversations.delete(self.store, cid)
+        with self.assertRaises(NotFound):
+            conversations.conversation(self.store, cid)
+
+
+if __name__ == '__main__':
+    unittest.main()

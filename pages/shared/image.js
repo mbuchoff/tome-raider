@@ -5,9 +5,9 @@ for (const mount of document.querySelectorAll('[data-feedback]')) {
   mount.innerHTML = markEditor(run, scan, mark, starred);
   wireFeedback(mount, (path, saved) => {
     const detail = mount.closest('details');
-    if (path === '/marks') detail.querySelector('[data-marked]').textContent =
+    if (path === 'mark') detail.querySelector('[data-marked]').textContent =
       saved.note || saved.should_pull != null ? ' · Marked' : '';
-    if (path === '/books/stars') detail.querySelector('[data-starred]').textContent = saved.starred ? ' · Starred' : '';
+    if (path === 'star') detail.querySelector('[data-starred]').textContent = saved.starred ? ' · Starred' : '';
   });
 }
 if (document.querySelector('#busy-run')) maybeRefresh();

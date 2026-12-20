@@ -183,15 +183,13 @@ def _body(required, optional=()):
     return data
 
 
-@bp.post('/runs/stars')
-def set_run_star():
-    data = _body(('run_id', 'starred'))
-    if not isinstance(data['starred'], bool):
+def _run_star(rid, starred):
+    if not isinstance(starred, bool):
         abort(400)
     storage = store()
     with storage.mutate():
-        rid = _get_run(data['run_id'])['id']
-        if data['starred']:
+        rid = _get_run(rid)['id']
+        if starred:
             try:
                 storage.tables.put('stars', 'run', rid, {'at': repo.now_iso('microseconds')}, create=True)
             except Conflict:
@@ -199,6 +197,18 @@ def set_run_star():
         else:
             storage.tables.delete('stars', 'run', rid)
     return {'ok': True, 'stars': _run_stars(storage)}
+
+
+@bp.route('/runs/<rid>/star', methods=('PUT', 'DELETE'))
+def run_star(rid):
+    return _run_star(rid, request.method == 'PUT')
+
+
+# Keep the three older feedback requests until the next deploy for pages already open.
+@bp.post('/runs/stars')
+def set_run_star():
+    data = _body(('run_id', 'starred'))
+    return _run_star(data['run_id'], data['starred'])
 
 
 @bp.get('/marks.json')
@@ -226,28 +236,45 @@ def _book_change(data, **changes):
         abort(404)
 
 
-@bp.post('/marks')
-def set_mark():
-    data = _body(('run_id', 'spine_scan'), ('should_pull', 'note'))
-    changes = {k: data[k] for k in ('should_pull', 'note') if k in data}
+def _mark(rid, sid, changes):
     if not changes or (changes.get('should_pull') is not None and not isinstance(changes['should_pull'], bool)):
         abort(400)
     if 'note' in changes:
         if not isinstance(changes['note'], str) or len(changes['note']) > 500:
             abort(400)
         changes['note'] = changes['note'].strip()
-    result = _book_change(data, mark_fields=changes)
+    result = _book_change({'run_id': rid, 'spine_scan': sid}, mark_fields=changes)
     result.pop('starred')
     return result
+
+
+@bp.patch('/runs/<rid>/spine-scans/<sid>/mark')
+def mark(rid, sid):
+    return _mark(rid, sid, _body((), ('should_pull', 'note')))
+
+
+@bp.post('/marks')
+def set_mark():
+    data = _body(('run_id', 'spine_scan'), ('should_pull', 'note'))
+    return _mark(data.pop('run_id'), data.pop('spine_scan'), data)
+
+
+def _book_star(rid, sid, starred):
+    if not isinstance(starred, bool):
+        abort(400)
+    result = _book_change({'run_id': rid, 'spine_scan': sid}, starred=starred)
+    return {k: result[k] for k in ('ok', 'book', 'starred')}
+
+
+@bp.route('/runs/<rid>/spine-scans/<sid>/star', methods=('PUT', 'DELETE'))
+def book_star(rid, sid):
+    return _book_star(rid, sid, request.method == 'PUT')
 
 
 @bp.post('/books/stars')
 def set_book_star():
     data = _body(('run_id', 'spine_scan', 'starred'))
-    if not isinstance(data['starred'], bool):
-        abort(400)
-    result = _book_change(data, starred=data['starred'])
-    return {k: result[k] for k in ('ok', 'book', 'starred')}
+    return _book_star(data['run_id'], data['spine_scan'], data['starred'])
 
 
 @bp.get('/marked.json')

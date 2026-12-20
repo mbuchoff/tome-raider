@@ -84,9 +84,25 @@ class CaptureRoutes(unittest.TestCase):
         image = self.client.get(f'/captures/{self.cid}/images/2?run={rid}')
         self.assertEqual(image.status_code, 200)
         self.assertIn(b'Made-up spine', image.data)
-        saved = self.client.post('/marks', json={'run_id': rid, 'spine_scan': '2-1', 'should_pull': False})
+        saved = self.client.patch(f'/runs/{rid}/spine-scans/2-1/mark', json={'should_pull': False})
         self.assertIs(saved.json['should_pull'], False)
         self.assertEqual(self.client.get(f'/captures/{self.cid}/thumbs/md/upload2.jpg').mimetype, 'image/jpeg')
+
+    def test_marks_and_stars_save_the_same_values_from_pages_open_before_or_after_the_deploy(self):
+        rid = self.run['id']
+        book = {'run_id': rid, 'spine_scan': '2-1'}
+        scan = f'/runs/{rid}/spine-scans/2-1'
+        posted = self.client.post('/marks', json={**book, 'should_pull': False, 'note': 'Fixture'}).json
+        patched = self.client.patch(scan + '/mark', json={'should_pull': False, 'note': 'Fixture'}).json
+        self.assertEqual({k: v for k, v in posted.items() if k != 'at'},
+                         {k: v for k, v in patched.items() if k != 'at'})
+        for action, request in ((True, self.client.put), (False, self.client.delete)):
+            with self.subTest(starred=action):
+                old = self.client.post('/books/stars', json={**book, 'starred': action}).json
+                self.assertEqual(request(scan + '/star').json, old)
+                old = self.client.post('/runs/stars', json={'run_id': rid, 'starred': action}).json
+                new = request(f'/runs/{rid}/star').json
+                self.assertEqual(set(old['stars']), set(new['stars']))
 
     def test_worker_restart_queues_the_waiting_rerun_and_running_paid_batch_once_each(self):
         store = self.web.store

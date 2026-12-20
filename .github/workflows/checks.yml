@@ -52,7 +52,7 @@ jobs:
       - name: Run Azure emulator and browser journeys
         run: |
           demo_key=$(printf 'Disposable Azurite development account' | base64)
-          export AZURITE_ACCOUNTS="checksacct:$demo_key;cutoveracct:$demo_key;donewhenacct:$demo_key"
+          export AZURITE_ACCOUNTS="checksacct:$demo_key;cutoveracct:$demo_key;donewhenacct:$demo_key;talkacct:$demo_key"
           export AZURE_STORAGE_CONNECTION_STRING="DefaultEndpointsProtocol=http;AccountName=checksacct;AccountKey=$demo_key;BlobEndpoint=http://127.0.0.1:10000/checksacct;TableEndpoint=http://127.0.0.1:10002/checksacct"
           export SHELFSCAN_CONTAINER=checks-fixtures
           mkdir -p var/azurite
@@ -72,5 +72,7 @@ jobs:
           python -m tests.store_check
           python -m tests.tables_check
           python -m tests.consolidate_check
+          AZURE_STORAGE_CONNECTION_STRING="DefaultEndpointsProtocol=http;AccountName=talkacct;AccountKey=$demo_key;BlobEndpoint=http://127.0.0.1:10000/talkacct;TableEndpoint=http://127.0.0.1:10002/talkacct" \
+            SHELFSCAN_CONTAINER=conversation-fixtures python -m tests.conversations_check
           AZURE_STORAGE_CONNECTION_STRING="DefaultEndpointsProtocol=http;AccountName=cutoveracct;AccountKey=$demo_key;BlobEndpoint=http://127.0.0.1:10000/cutoveracct;TableEndpoint=http://127.0.0.1:10002/cutoveracct" \
             SHELFSCAN_CONTAINER=cutover-fixtures SHELFSCAN_CUTOVER_AZURITE=1 python -m tests.copy_tables_check

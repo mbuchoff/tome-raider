@@ -1,0 +1,46 @@
+"""Azure Web PubSub sends conversation IDs. The app serves the conversation data."""
+from functools import lru_cache
+import logging
+import os
+
+from azure.core.exceptions import AzureError
+from azure.messaging.webpubsubservice import WebPubSubServiceClient
+
+HUB = 'conversations'
+TOKEN_MINUTES = 30
+log = logging.getLogger(__name__)
+
+
+@lru_cache(maxsize=4)
+def _client(connection, hub):
+    return WebPubSubServiceClient.from_connection_string(
+        connection, hub=hub, retry_total=0, connection_timeout=5, read_timeout=10,
+    )
+
+
+def client():
+    connection = os.environ.get('SHELFSCAN_WEB_PUBSUB', '').strip()
+    if not connection or connection.lower() == 'off':
+        return None
+    return _client(connection, os.environ.get('SHELFSCAN_WEB_PUBSUB_HUB') or HUB)
+
+
+def access_url():
+    try:
+        service = client()
+        return service.get_client_access_token(minutes_to_expire=TOKEN_MINUTES)['url'] if service else None
+    except (AzureError, KeyError, ValueError) as exc:
+        log.warning('Web PubSub connection unavailable (%s)', type(exc).__name__)
+        return None
+
+
+def notify(cid):
+    """Report notification failures separately from the saved reply."""
+    try:
+        service = client()
+        if service:
+            service.send_to_all({'conversation': cid}, content_type='application/json')
+            return True
+    except (AzureError, KeyError, ValueError) as exc:
+        log.warning('Web PubSub notification failed (%s)', type(exc).__name__)
+    return False

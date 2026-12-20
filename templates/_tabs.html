@@ -4,5 +4,7 @@
     {% for href, label in [('/', 'Scan'), ('/runs', 'Runs'), ('/flowcharts', 'Flowcharts'), ('/marked', 'Marked books'), ('/compare', 'Compare')] %}
     <a href="{{ href }}"{% if href == main_tab %} aria-current="page"{% endif %}>{{ label }}</a>
     {% endfor %}
+    <a href="/conversations" data-conversations-tab{% if busy %} data-live-delay="10000"{% endif %}{% if main_tab == '/conversations' %} aria-current="page"{% endif %}>Conversations <span data-conversation-count hidden></span></a>
   </nav>
 </header>
+<script type="module" src="/review-assets/live.js"></script>

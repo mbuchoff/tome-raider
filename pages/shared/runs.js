@@ -1,4 +1,4 @@
-import {date, decision, json, markEditor, runURL, versionLink, wireFeedback} from './common.js';
+import {date, decision, discussURL, json, markEditor, outcomeDiscussion, runURL, versionLink, wireFeedback} from './common.js';
 import {escape, renderFlowchart, wireFlowchart} from './flowchart.js';
 
 const view = document.querySelector('#view');
@@ -100,6 +100,7 @@ async function detail(versions) {
     <div class="controls">${versionLink(run.version, versions)} · ${escape(run.status)}${run.read_on_mac ? ' · Read on the Mac' : ''}
       ${!entry ? escape(run.commit?.slice(0, 7)) : ''}
       <a href="/captures/${encodeURIComponent(run.capture_id)}?run=${encodeURIComponent(rid)}">Capture</a>
+      <a href="${escape(discussURL('run', rid))}">Discuss this run</a>
       <button type="button" id="run-star" aria-pressed="${run.starred}">${run.starred ? 'Unstar run' : 'Star run'}</button>
       <span id="star-status" role="status"></span></div>
     ${run.error ? `<p class="error">${escape(run.error)}</p>` : ''}
@@ -116,6 +117,7 @@ async function detail(versions) {
       <section class="panel">
         ${scan ? `<h2>${escape(scan.title || 'Unreadable spine')}</h2>
           <p>${escape(scan.author)} · ${decision(scan.outcome, scan.value)}</p>
+          <p><a data-discuss-outcome hidden>Discuss this outcome</a></p>
           ${scan.lookup ? `<p>Author lookup · ${escape(scan.lookup.author)} · ${escape(scan.lookup.source)}</p>` : ''}
           ${scan.reason ? `<p>${escape(scan.reason)}${scan.reason_worked_out ? ' · Worked out' : ''}</p>` : ''}
           ${crop}
@@ -124,8 +126,11 @@ async function detail(versions) {
         ${renderFlowchart(chart, {visits: route?.visits, path: paths?.spine_scans?.[scan?.id], counts: scan ? {} : paths?.counts, answers: paths?.answers?.[scan?.id], workedOut: route?.worked_out ?? paths?.worked_out, omitted: paths?.omitted})}
       </section>
     </div>`;
-  wireFeedback(view, (path, saved) => {
-    if (path === '/books/stars' && scan) {
+  const outcomeLink = view.querySelector('[data-discuss-outcome]');
+  outcomeDiscussion(outcomeLink, run.capture_id, scan?.book, rid, mark);
+  wireFeedback(view, (kind, saved) => {
+    if (kind === 'mark') outcomeDiscussion(outcomeLink, run.capture_id, saved.book, rid, saved);
+    if (kind === 'star' && scan) {
       const label = view.querySelector(`[data-starred="${CSS.escape(scan.id)}"]`);
       if (label) label.textContent = saved.starred ? ' · Starred' : '';
     }
@@ -136,7 +141,7 @@ async function detail(versions) {
     const starred = star.getAttribute('aria-pressed') !== 'true';
     try {
       star.disabled = true;
-      await json('/runs/stars', {run_id: rid, starred});
+      await json('/runs/' + encodeURIComponent(rid) + '/star', undefined, starred ? 'PUT' : 'DELETE');
       star.setAttribute('aria-pressed', String(starred));
       star.textContent = starred ? 'Unstar run' : 'Star run';
       view.querySelector('#star-status').textContent = 'Saved';

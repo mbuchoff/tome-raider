@@ -34,7 +34,7 @@ def tab_to(page, link):
 
 def main_tabs_journey(page, store, axe):
     tabs = [('Scan', '/'), ('Runs', '/runs'), ('Flowcharts', '/flowcharts'),
-            ('Marked books', '/marked'), ('Compare', '/compare')]
+            ('Marked books', '/marked'), ('Compare', '/compare'), ('Conversations', '/conversations')]
     page.goto('/')
     origin = urlparse(page.url)
     header = page.get_by_role('banner')

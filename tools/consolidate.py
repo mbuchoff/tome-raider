@@ -2,7 +2,7 @@
 import argparse
 from collections import defaultdict
 
-from shelfscan import books, repo, reread
+from shelfscan import books, conversations, repo, reread
 from shelfscan.store import CONSOLIDATION, NotFound, open_store
 
 
@@ -94,6 +94,7 @@ def _complete(store, plan, log):
         for name, table, partition in (('mark', 'marks', 'mark'), ('star', 'stars', 'book')):
             if record[name]:
                 store.tables.put(table, partition, f"{keep}_{record['target']}", record[name])
+    conversations.move_books(store, dup, keep, {book: fields['target'] for book, fields in plan['feedback'].items()})
     for book in plan['feedback']:
         store.tables.delete('marks', 'mark', f'{dup}_{book}')
         store.tables.delete('stars', 'book', f'{dup}_{book}')

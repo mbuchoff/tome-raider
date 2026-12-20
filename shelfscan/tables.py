@@ -8,7 +8,7 @@ import re
 
 from .store import Conflict, LocalStore, NotFound
 
-NAMES = ('captures', 'runs', 'books', 'marks', 'stars', 'salesdata', 'compare')
+NAMES = ('captures', 'runs', 'books', 'marks', 'stars', 'salesdata', 'compare', 'conversations', 'messages', 'references')
 LEGACY_SALES_TABLE = 'refsets'
 _OWNER = ('store', 'container')
 
@@ -93,8 +93,11 @@ class LocalTables:
         for key in keys:
             self.delete(name, partition, key)
 
-    def rows(self, name, partition=None, *, prefix=None, row_key=None, field=None, partition_prefix=None):
+    def rows(self, name, partition=None, *, prefix=None, row_key=None, field=None, partition_prefix=None,
+             columns=None, after=None):
         _keys(name, partition, row_key)
+        if after is not None:
+            _component(after)
         if prefix is not None:
             _component(prefix)
         base = f'{name}/{partition}/' if partition is not None else f'{name}/'
@@ -102,11 +105,11 @@ class LocalTables:
             _, part, file = key.split('/')
             row = file.removesuffix('.json')
             if (prefix is None or row.startswith(prefix)) and (row_key is None or row == row_key) and (
-                    partition_prefix is None or part.startswith(partition_prefix)):
+                    partition_prefix is None or part.startswith(partition_prefix)) and (after is None or row > after):
                 try:
                     values = self.files.get_json(key)[0]
                     if field is None or values.get(field[0]) == field[1]:
-                        yield part, row, values
+                        yield part, row, values if columns is None else {k: values[k] for k in columns if k in values}
                 except NotFound:
                     continue
 
@@ -248,8 +251,11 @@ class AzureTables:
                 for key in batch:
                     self.delete(name, partition, key)
 
-    def rows(self, name, partition=None, *, prefix=None, row_key=None, field=None, partition_prefix=None):
+    def rows(self, name, partition=None, *, prefix=None, row_key=None, field=None, partition_prefix=None,
+             columns=None, after=None):
         _keys(name, partition, row_key)
+        if after is not None:
+            _component(after)
         if prefix is not None:
             _component(prefix)
         table = self._table(name)
@@ -267,10 +273,15 @@ class AzureTables:
             _component(partition_prefix)
             filters.append('PartitionKey ge @pLow and PartitionKey lt @pHigh')
             params.update(pLow=partition_prefix, pHigh=partition_prefix[:-1] + chr(ord(partition_prefix[-1]) + 1))
+        if after is not None:
+            filters.append('RowKey gt @after')
+            params['after'] = after
         if prefix:
             filters.append('RowKey ge @low and RowKey lt @high')
             params.update(low=prefix, high=prefix[:-1] + chr(ord(prefix[-1]) + 1))
-        entities = table.query_entities(' and '.join(filters), parameters=params) if filters else table.list_entities()
+        options = {} if columns is None else {'select': ['PartitionKey', 'RowKey', *columns]}
+        entities = (table.query_entities(' and '.join(filters), parameters=params, **options)
+                    if filters else table.list_entities(**options))
         for entity in entities:
             yield entity['PartitionKey'], entity['RowKey'], _properties(entity)
 

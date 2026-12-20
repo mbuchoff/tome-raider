@@ -1,4 +1,4 @@
-import {agreement, date, decision, gapNames, json, markEditor, pulled, readRun, runURL, versionLink, versionText, versionURL, wireFeedback} from './common.js';
+import {agreement, date, decision, discussURL, gapNames, json, markEditor, outcomeDiscussion, pulled, readRun, runURL, versionLink, versionText, versionURL, wireFeedback} from './common.js';
 import {escape, renderChanges, renderFlowchart, replayVisits, wireFlowchart} from './flowchart.js';
 
 const view = document.querySelector('#view');
@@ -38,6 +38,7 @@ async function catalogue(versions) {
         ${escape(v.label)} · ${escape(v.at.slice(0, 10))}</a></div>`).join('')}`).join('')}</section>
     <section class="panel">
       <h2>Flowchart ${escape(entry.label)}</h2><p>${escape(entry.what)}</p>
+      <p><a href="${escape(discussURL('flowchart', entry.id))}">Discuss this flowchart</a></p>
       <p><a href="/runs?version=${encodeURIComponent(entry.id)}">Runs (${runs[entry.id] || 0})</a> ·
       <a href="/marked?version=${encodeURIComponent(entry.id)}">Marked books (${counts[entry.id] || 0})</a></p>
       ${renderChanges(entry.changes, chart)}
@@ -76,7 +77,8 @@ async function marked(versions) {
       ${markEditor(book.run_id, book.spine_scan, book.mark || {}, book.starred)}
       <div class="pair">
         <section><h3>As it ran · ${versionLink(book.version, versions)}</h3><p>${decision(book.outcome, book.value)} <span data-agreement="as-ran">${escape(agreement(book.mark?.should_pull, book.outcome))}</span></p>
-        <a href="${runURL(book.run_id, book.spine_scan)}">Open spine scan</a>
+        <div class="controls"><a href="${runURL(book.run_id, book.spine_scan)}">Open spine scan</a>
+          <a data-discuss-outcome hidden>Discuss this outcome</a></div>
         ${renderFlowchart(chart, {visits: route?.visits, path: paths?.spine_scans?.[book.spine_scan], answers: paths?.answers?.[book.spine_scan], workedOut: route?.worked_out ?? paths?.worked_out, omitted: paths?.omitted})}</section>
         <section><h3>Now</h3><p>${decision(book.now?.outcome || gapNames[book.now?.gap] || book.now?.gap, book.now?.value)} <span data-agreement="now">${escape(agreement(book.mark?.should_pull, book.now?.outcome))}</span></p>
         ${book.now?.version ? `<p>${escape(book.now.basis)} · ${versionLink(book.now.version, versions)}</p>` : ''}
@@ -99,10 +101,15 @@ async function marked(versions) {
     ${rows.map(book => `<div class="row" data-book="${escape(book.book)}" data-capture="${escape(book.capture)}"><a href="${bookURL(book)}">${escape(book.title || 'Unreadable spine')}</a>
       <small>As it ran, ${escape(versionText(book.version, versions))} · ${decision(book.outcome, book.value)}</small>
       <small>Now · ${decision(book.now?.outcome || gapNames[book.now?.gap] || book.now?.gap, book.now?.value)}</small></div>`).join('') || '<p>No books match the filters.</p>'}</section>${detail}</div>`;
-  wireFeedback(view, (path, saved) => {
+  const outcomeLink = view.querySelector('[data-discuss-outcome]');
+  if (selectedBook) outcomeDiscussion(outcomeLink, selectedBook.capture, selectedBook.book, selectedBook.run_id, selectedBook.mark);
+  wireFeedback(view, (kind, saved) => {
     if (!selectedBook) return;
     const row = view.querySelector(`[data-book="${CSS.escape(selectedBook.book)}"][data-capture="${CSS.escape(selectedBook.capture)}"]`);
-    if (path === '/marks') selectedBook.mark = saved.book ? saved : null;
+    if (kind === 'mark') {
+      selectedBook.mark = saved.book ? saved : null;
+      outcomeDiscussion(outcomeLink, selectedBook.capture, saved.book, selectedBook.run_id, selectedBook.mark);
+    }
     else selectedBook.starred = saved.starred;
     view.querySelector('[data-agreement="as-ran"]').textContent =
       agreement(selectedBook.mark?.should_pull, selectedBook.outcome);

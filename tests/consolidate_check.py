@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from shelfscan import books, flowchart, repo, version
+from shelfscan import books, conversations, flowchart, repo, version
 from shelfscan.store import LocalStore
 from tools.consolidate import consolidate
 from tests import emulator
@@ -43,11 +43,20 @@ class ConsolidateTests(unittest.TestCase):
                 original_book = books.update(store, keeper, '1-1', mark_fields={'should_pull': True}, starred=True)['book']
             newer_feedback = '2026-01-04T12:00:00+00:00'
             with patch.object(repo, 'now_iso', return_value=newer_feedback):
-                books.update(store, moved, '1-1', mark_fields={'should_pull': False}, starred=True)
+                duplicate_book = books.update(store, moved, '1-1', mark_fields={'should_pull': False}, starred=True)['book']
+            attached = conversations.start(store, 'Discuss the result', 'A fixture conversation', [
+                {'kind': 'book', 'capture': kept, 'book': original_book},
+                {'kind': 'book', 'capture': duplicate, 'book': duplicate_book},
+            ])
+            conversations.change(store, attached, 'status', 'closed')
             other_book = books.update(store, moved, '1-2', mark_fields={'note': 'Different spine'})['book']
             self.assertIn([kept, duplicate], consolidate(store, log=lambda _: None))
             consolidate(store, apply=True, log=lambda _: None)
             self.assertEqual(repo.resolve_alias(store, duplicate), kept)
+            self.assertEqual(conversations.references(store, attached), [
+                {'kind': 'book', 'capture': kept, 'book': original_book},
+            ])
+            self.assertEqual(conversations.conversation(store, attached)['status'], 'closed')
             self.assertEqual({run['id'] for run in repo.list_runs(store, kept)}, {keeper['id'], moved['id']})
             for run, results, paths, annotation in reports:
                 with self.subTest(run=run['id']):
