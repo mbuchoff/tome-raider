@@ -102,11 +102,14 @@ def _book_references(store, **filters):
             raise
 
 
+def referenced_book_keys(store, cid=None):
+    prefix = f'book:{cid}:' if cid is not None else 'book:'
+    return {tuple(key.split(':')[1:]) for _, key, _ in _book_references(store, prefix=prefix)}
+
+
 def placement_records(store, cid=None):
     """Active feedback and all Book References that can reserve a spine."""
-    prefix = f'book:{cid}:' if cid is not None else 'book:'
-    attached = {tuple(key.split(':')[1:]) for _, key, _ in _book_references(store, prefix=prefix)}
-    return feedback(store, cid, include=attached)
+    return feedback(store, cid, include=referenced_book_keys(store, cid))
 
 
 def delete_unreferenced_anchor(store, cid, book):

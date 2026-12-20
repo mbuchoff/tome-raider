@@ -63,21 +63,32 @@ def export(source, folder):
 
 
 def _verify_feedback(source, target):
+    saved = {}
     for table in ('books', 'marks', 'stars'):
         captured = {(partition, row): fields for partition, row, fields in target.tables.rows(table)}
         current = {(partition, row): fields for partition, row, fields in source.tables.rows(table)}
         if captured != current:
             raise ValueError('Feedback changed during export. Retry when the store is quiet.')
-    anchors = {f'{cid}_{bid}': (cid, row) for cid, bid, row in target.tables.rows('books')}
-    feedback = set()
-    for table, partition in (('marks', 'mark'), ('stars', 'book')):
-        feedback.update(key for _, key, _ in target.tables.rows(table, partition, columns=()))
-    if feedback - anchors.keys():
+        saved[table] = captured
+    anchors = {f'{cid}_{bid}': (cid, row) for (cid, bid), row in saved['books'].items()}
+    marked = {key for partition, key in saved['marks'] if partition == 'mark'}
+    required = marked | {key for partition, key in saved['stars'] if partition == 'book'}
+    if required - anchors.keys():
         raise ValueError('Feedback was missing a Book anchor during export. Retry when the store is quiet.')
+
+    # A Reference can reserve a spine and change a marked Book's score even after its feedback is cleared.
+    marked_captures = {anchors[key][0] for key in marked}
+    competitors = {(cid, bid) for cid, bid in saved['books']
+                   if cid in marked_captures and f'{cid}_{bid}' not in required}
+    if competitors:
+        retained = competitors & books.referenced_book_keys(target)
+        if retained != competitors & books.referenced_book_keys(source):
+            raise ValueError('Book placement changed during export. Retry when the store is quiet.')
+        required.update(f'{cid}_{bid}' for cid, bid in retained)
     if source.list('feedback/changes/'):
         raise ValueError('Feedback was being updated during export. Retry when the store is quiet.')
     scans_by_run = {}
-    for key in feedback:
+    for key in required:
         cid, anchor = anchors[key]
         run_key = cid, anchor['run_id']
         if run_key not in scans_by_run:
@@ -87,7 +98,7 @@ def _verify_feedback(source, target):
             except (NotFound, KeyError):
                 scans_by_run[run_key] = set()
         if anchor['spine_scan'] not in scans_by_run[run_key]:
-            raise ValueError('Feedback was missing its readable Run or saved spine scan during export. '
+            raise ValueError('A copied Book anchor was missing its readable Run or saved spine scan. '
                              'Retry when the store is quiet.')
 
 

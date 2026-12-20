@@ -5,10 +5,10 @@ import unittest
 import os
 from unittest.mock import patch
 
-from shelfscan import books, compare, flowchart, repo, replay, reread, version
+from shelfscan import books, compare, conversations, flowchart, repo, replay, reread, version
 from tools import export_store
 from shelfscan.store import Conflict, LocalStore
-from tests.browser_fixture import seed_run
+from tests.browser_fixture import SPINE, seed_run
 from tests.candidate_fixture import publish_candidate
 
 
@@ -174,12 +174,14 @@ class CompareChecks(unittest.TestCase):
             export_store.export(source, root / 'copy')
             self.assertEqual(len(books.feedback(LocalStore(root / 'copy' / 'store'))), 1)
 
-    def test_a_scoring_export_refuses_a_marked_book_without_its_anchor_run_or_spine_scan(self):
-        for copy_state in ('missing run', 'pending run', 'missing scan'):
+    def test_export_refuses_to_publish_if_a_marked_or_starred_books_anchor_run_or_spine_scan_is_unavailable(self):
+        for copy_state in ('missing run', 'pending run', 'missing marked scan', 'missing starred scan'):
             with self.subTest(copy_state=copy_state), tempfile.TemporaryDirectory(dir=Path(version.HERE).parent) as directory:
                 root = Path(directory)
                 source = LocalStore(root / 'source')
-                run = seed_run(source, '#cecdda')
+                surviving = dict(SPINE, title='Surviving spine')
+                missing = dict(SPINE, title='Second spine', pos=2, x0=95, x1=120)
+                run = seed_run(source, '#cecdda', readings=[surviving, missing])
                 cid, rid = run['capture_id'], run['id']
                 if copy_state == 'missing run':
                     source.tables.delete('runs', 'run', rid)
@@ -195,9 +197,12 @@ class CompareChecks(unittest.TestCase):
                     if table == 'books' and not marked:
                         marked = True
                         repo.save_run(source, run)
-                        books.update(source, run, '1-1', mark_fields={'should_pull': True})
-                        if copy_state == 'missing scan':
-                            source.put_json(result_path, {'photos': []})
+                        if copy_state == 'missing starred scan':
+                            books.update(source, run, '1-2', starred=True)
+                        else:
+                            books.update(source, run, '1-2', mark_fields={'should_pull': True})
+                        if copy_state.endswith('scan'):
+                            source.put_json(result_path, {'photos': [dict(results['photos'][0], readings=[surviving])]})
                     return saved(table, *args, **kwargs)
 
                 with patch.object(source.tables, 'rows', finish_during_copy):
@@ -208,9 +213,72 @@ class CompareChecks(unittest.TestCase):
                 with patch.object(source, 'mutate', side_effect=AssertionError('An export must read the source')):
                     export_store.export(source, root / 'copy')
                 copied = LocalStore(root / 'copy' / 'store')
-                [(captured, _)] = books.feedback(copied)
+                [((captured, _), anchor)] = books.feedback(copied).items()
                 self.assertEqual(captured, cid)
-                self.assertEqual([scan['id'] for scan in books.scans(copied, repo.get_run(copied, rid))], ['1-1'])
+                self.assertEqual(anchor['spine_scan'], '1-2')
+                self.assertEqual([scan['id'] for scan in books.scans(copied, repo.get_run(copied, rid))], ['1-1', '1-2'])
+
+    def test_export_fails_if_a_referenced_books_copied_run_is_pending_and_a_stable_retry_preserves_the_source_score(self):
+        with tempfile.TemporaryDirectory(dir=Path(version.HERE).parent) as directory:
+            root = Path(directory)
+            source = LocalStore(root / 'source')
+            left = dict(SPINE, title='Twin Lanterns', x0=20, x1=30, of=2)
+            right = dict(left, x0=30, x1=40, pos=2)
+            first = seed_run(source, '#a9bec2', readings=[left, right])
+            cid = first['capture_id']
+            capture = repo.load_capture(source, cid)
+            marked = books.update(source, first, '1-1', mark_fields={'should_pull': True})['book']
+            retained = books.update(source, first, '1-2', mark_fields={'note': 'Right copy'})['book']
+            ref = {'kind': 'book', 'capture': cid, 'book': retained}
+            thread = conversations.start(source, 'Right copy', 'Synthetic question', [ref])
+            second = seed_run(source, '#a9bec2', capture=capture, readings=[dict(left, x0=24, x1=40, of=1)])
+            third = seed_run(source, '#a9bec2', capture=capture, readings=[dict(right, pos=1, of=1)])
+            repo.save_run(source, dict(third, status='running', finished=None))
+            current = version.current()['id']
+            replay.publish(source, version.current(), {
+                f'{first["id"]}_1-1': {'outcome': 'skipped'},
+                f'{second["id"]}_1-1': {'outcome': 'pull'},
+            })
+            original_rows = source.tables.rows
+            finish = True
+
+            def finish_after_copying_runs(table, *args, **kwargs):
+                nonlocal finish
+                yield from original_rows(table, *args, **kwargs)
+                if table == 'runs' and finish:
+                    finish = False
+                    repo.save_run(source, third)
+                    saved = books.update(source, third, '1-1', mark_fields={'note': 'Moved right copy'})
+                    self.assertEqual(saved['book'], retained)
+                    books.update(source, third, '1-1', mark_fields={'note': ''})
+
+            with patch.object(source.tables, 'rows', finish_after_copying_runs):
+                with self.assertRaisesRegex(ValueError, 'readable Run or saved spine scan'):
+                    export_store.export(source, root / 'copy')
+            self.assertFalse((root / 'copy').exists())
+            self.assertEqual(set(books.feedback(source, cid)), {(cid, marked)})
+
+            export_store.export(source, root / 'copy')
+            copied = LocalStore(root / 'copy' / 'store')
+            for store in (source, copied):
+                scope = compare.Scope(store)
+                self.assertEqual(scope.placements[second['id']][0], {retained: '1-1'})
+                score = compare.compare(scope, compare.AS_RAN, current)
+                [row] = score['marked']
+                self.assertEqual(row['book'], marked)
+                after = row['after']
+                self.assertEqual((after['run_id'], after['spine_scan'], after['outcome']), (first['id'], '1-1', 'skipped'))
+                self.assertEqual((score['score']['of'], score['score']['after']), (1, 0))
+
+            def detach_after_copying_references(table, *args, **kwargs):
+                yield from original_rows(table, *args, **kwargs)
+                if table == 'references' and not args and not kwargs:
+                    conversations.change_reference(source, thread, ref, adding=False)
+
+            with patch.object(source.tables, 'rows', detach_after_copying_references):
+                with self.assertRaisesRegex(ValueError, 'Book placement changed'):
+                    export_store.export(source, root / 'detached')
+            self.assertFalse((root / 'detached').exists())
 
     def test_paid_results_keep_their_starting_release_when_the_current_candidate_replay_starts_from_a_newer_release(self):
         with tempfile.TemporaryDirectory(dir='var') as directory:
