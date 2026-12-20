@@ -425,48 +425,43 @@ def busy_note_keeps_the_live_badge(browser, root, passcode, store, home):
         conversations.change(store, cid, 'status', 'closed')
         conversations.delete(store, cid)
 
-def retry_spacing(browser, root, passcode, service):
+def retry_spacing(browser, root, passcode):
     page = sign_in(browser, root, passcode)
+    # Chromium throttles failed handshakes on its own clock. Control negotiation
+    # and socket events here so the application timers can be checked to the millisecond.
     page.add_init_script("""
-      const OriginalSocket = window.WebSocket;
+      const realFetch = window.fetch.bind(window);
+      window.fetch = async (url, options) => url === '/live.json'
+        ? Response.json({url: 'wss://fixture.invalid'})
+        : realFetch(url, options);
       window.fixtureSockets = [];
-      window.WebSocket = class extends OriginalSocket {
-        constructor(...args) {
-          super(...args);
-          const observed = {closed: false, opened: false};
-          window.fixtureSockets.push(observed);
-          this.addEventListener('close', () => { observed.closed = true; });
-          this.addEventListener('open', () => { observed.opened = true; });
-        }
+      window.WebSocket = class {
+        constructor() { window.fixtureSockets.push(this); }
+        close() { this.onclose(); }
       };
     """)
     instant = datetime.now(timezone.utc)
     page.clock.install(time=instant)
     page.clock.pause_at(instant + timedelta(seconds=1))
-    service.allow_connections = False
 
     def count():
         return page.evaluate('window.fixtureSockets.length')
 
-    def wait_for_socket(index, event):
-        deadline = monotonic() + 3
-        while monotonic() < deadline:
-            if page.evaluate('([index, event]) => window.fixtureSockets[index]?.[event]', [index, event]):
-                return
-            sleep(.025)
-        raise AssertionError(f'WebSocket attempt {index + 1} never reported {event}')
+    def reject_attempt(attempt):
+        assert count() == attempt, f'Expected WebSocket attempt {attempt}'
+        page.evaluate('window.fixtureSockets.at(-1).close()')
 
     try:
         page.goto('/runs')
         page.clock.run_for(1)
-        wait_for_socket(0, 'closed')
+        reject_attempt(1)
         delays = [5000, 10000, 20000, 40000, 80000, 160000, *([300000] * 11)]
         assert sum(delays) > 3600000
         for attempt, delay in enumerate(delays, 1):
             page.clock.run_for(delay - 1)
             assert count() == attempt, f'WebSocket retried before {delay} ms'
             page.clock.run_for(1)
-            wait_for_socket(attempt, 'closed')
+            reject_attempt(attempt + 1)
 
         page.evaluate("""() => {
           Object.defineProperty(document, 'visibilityState', {value: 'hidden', configurable: true});
@@ -474,16 +469,15 @@ def retry_spacing(browser, root, passcode, service):
         }""")
         attempts = count()
         page.clock.run_for(360000)
-        assert count() == attempts
-        service.allow_connections = True
+        assert count() == attempts, 'WebSocket retried while the page was hidden'
         page.evaluate("""() => {
           delete document.visibilityState;
           document.dispatchEvent(new Event('visibilitychange'));
         }""")
         page.clock.run_for(1)
-        wait_for_socket(attempts, 'opened')
+        assert count() == attempts + 1, 'WebSocket did not reconnect on resume'
+        page.evaluate('window.fixtureSockets.at(-1).onopen()')
     finally:
-        service.allow_connections = True
         page.close()
 
 def main():
@@ -522,7 +516,7 @@ def main():
                     candidate_page(browser, root, passcode, store, home, args.axe)
                 check_live(browser, root, passcode, store, home, service)
                 if service:
-                    retry_spacing(browser, root, passcode, service)
+                    retry_spacing(browser, root, passcode)
                     busy_note_keeps_the_live_badge(browser, root, passcode, store, home)
             if service:
                 a_promoted_candidate_becomes_a_removable_released_flowchart(browser, store, home, passcode)
