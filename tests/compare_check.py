@@ -8,6 +8,7 @@ from unittest.mock import patch
 from shelfscan import books, compare, flowchart, repo, replay, reread, version
 from tools import export_store
 from shelfscan.store import Conflict, LocalStore
+from tests.browser_fixture import seed_run
 from tests.candidate_fixture import publish_candidate
 
 
@@ -150,6 +151,46 @@ class CompareChecks(unittest.TestCase):
             self.assertEqual(replay.about(exported, partition)['made'], first['made'])
             publish_candidate(exported, entry, {}, branch='export-fixture')
             self.assertFalse(list(exported.tables.rows('compare', partition, prefix='interrupted_')))
+
+    def test_export_rejects_a_mark_added_after_book_anchors_were_copied(self):
+        with tempfile.TemporaryDirectory(dir=Path(version.HERE).parent) as directory:
+            root = Path(directory)
+            source = LocalStore(root / 'source')
+            run = seed_run(source, '#c9e8e1')
+            saved = source.tables.rows
+            inserted = False
+
+            def during_copy(table, *args, **kwargs):
+                nonlocal inserted
+                if table == 'marks' and not inserted:
+                    inserted = True
+                    books.update(source, run, '1-1', mark_fields={'should_pull': True})
+                return saved(table, *args, **kwargs)
+
+            with patch.object(source.tables, 'rows', during_copy):
+                with self.assertRaisesRegex(ValueError, 'Feedback changed'):
+                    export_store.export(source, root / 'copy')
+            self.assertFalse((root / 'copy').exists())
+            export_store.export(source, root / 'copy')
+            self.assertEqual(len(books.feedback(LocalStore(root / 'copy' / 'store'))), 1)
+
+    def test_retained_paid_results_keep_their_own_start_after_the_free_candidate_changes(self):
+        with tempfile.TemporaryDirectory(dir='var') as directory:
+            store = LocalStore(Path(directory) / 'store')
+            old, new = version.entries()[-2:]
+            branch = 'retained-paid'
+            key = replay.candidate_key(branch)
+            entry = dict(new, id='retained-paid-version')
+            publish_candidate(store, entry, {}, branch=branch, started_from=new['id'])
+            paid = 'rerun:' + key
+            reread._set(store, paid, 'about', {'version': entry['id'], 'candidate': branch, 'state': 'done',
+                                               'done': 1, 'total': 1, 'started_from': old['id']})
+            sides = {side['id']: side for side in compare.sides(store, [])}
+            self.assertEqual(sides[paid]['started_from'], old['id'])
+            self.assertEqual(sides[key]['started_from'], new['id'])
+            reread._set(store, paid, 'about', {'version': entry['id'], 'candidate': branch, 'state': 'done'})
+            sides = {side['id']: side for side in compare.sides(store, [])}
+            self.assertIsNone(sides[paid]['started_from'])
 
     def test_compare_lists_the_releases_between_a_candidate_start_and_the_selected_release(self):
         entries = version.entries()

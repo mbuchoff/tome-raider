@@ -4,7 +4,7 @@ import os
 import re
 
 from shelfscan import repo, reread
-from shelfscan.store import Conflict, MIGRATING, NotFound, open_store, rollout_owner
+from shelfscan.store import Conflict, MIGRATING, NotFound, open_store, require_no_consolidation, rollout_owner
 from shelfscan.tables import CONVERSATION_TABLES
 
 
@@ -43,6 +43,7 @@ def begin_rollout(store, owner, *, resume=None):
         if resume == owner:
             raise Conflict('A resumed deployment must receive a new rollout owner')
     with store.mutate(maintenance=True) as write:
+        require_no_consolidation(store)
         marker = _marker(store)
         current = rollout_owner(store, marker)
         if marker is not None and current not in (owner, resume):
@@ -60,6 +61,7 @@ def begin_rollout(store, owner, *, resume=None):
 
 def require_rollout(store, owner):
     _validate_owner(owner)
+    require_no_consolidation(store)
     if rollout_owner(store, _marker(store)) != owner:
         raise Conflict('This deployment no longer owns the rollout')
 

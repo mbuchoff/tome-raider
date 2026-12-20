@@ -9,6 +9,7 @@ const nav = document.querySelector('.conversation-list');
 const body = document.querySelector('.conversation-body');
 const sidebar = document.querySelector('.conversation-references');
 const status = document.querySelector('#conversation-status');
+const saveStatus = document.querySelector('#conversation-save-status');
 const dialog = document.querySelector('#conversation-drawing');
 const types = {book: 'Books', run: 'Runs', flowchart: 'Flowcharts'};
 const route = id => '/conversations/' + encodeURIComponent(id);
@@ -28,17 +29,20 @@ const names = {sme: 'You', agent: 'Agent'};
 let current, refs = [], summaries = [], active = 'book', selecting = false;
 let referenceRead = 0, seen = '', wantedSeen = '', seenInFlight = false, seenRetries = 0, seenTimer;
 let pendingCards, cardsMarkup, cardDrawings = new Map();
-let ordered = Promise.resolve(), draftSaving = false, statusRevision = 0, savedRefresh;
+let ordered = Promise.resolve(), draftSaving = false, saveRevision = 0, savedRefresh;
 
 function say(text, error = false) {
   status.classList.toggle('error', error);
   status.textContent = text;
-  return ++statusRevision;
+  if (error) {
+    saveStatus.textContent = '';
+    saveRevision += 1;
+  }
 }
 
 function turn(row) {
   const label = row.status === 'closed' ? 'Closed' : row.last_from === 'agent' ? 'Agent replied' : 'Waiting for the agent';
-  return `<span class="turn${row.unread ? ' unread' : ''}">${label}</span>`;
+  return `<span class="turn${row.unread ? ' unread' : ''}">${label}${row.unread ? ' · Unread' : ''}</span>`;
 }
 
 function list(rows) {
@@ -65,8 +69,9 @@ function versions() {
   return json('/versions.json').then(result => new Map(result.versions.map(row => [row.id, row])));
 }
 
-function markedBooks() {
-  return json('/marked.json').then(result => result.books);
+function markedBooks(conversation) {
+  const query = conversation ? '?' + new URLSearchParams({conversation}) : '';
+  return json('/marked.json' + query).then(result => result.books);
 }
 
 function availableRuns() {
@@ -85,7 +90,7 @@ function cardData(references) {
   return {
     references,
     versions: () => catalogue ??= versions(),
-    books: () => marked ??= markedBooks(),
+    books: () => marked ??= markedBooks(cid),
     run: id => {
       if (!runs.has(id)) runs.set(id, json('/runs/' + encodeURIComponent(id) + '.json').catch(() => null));
       return runs.get(id);
@@ -107,20 +112,29 @@ async function bookCard(ref, data) {
   const book = all.find(row => row.capture === ref.capture && row.book === ref.book);
   const attached = data.references.filter(row => row.kind === 'run');
   const details = await Promise.all(attached.map(row => data.run(row.id)));
-  const occurrences = details.filter(detail => detail?.run.capture_id === ref.capture)
-    .map(detail => ({detail, scan: detail.spine_scans.find(scan => scan.book === ref.book)}))
-    .filter(row => row.scan)
-    .sort((a, b) => b.detail.run.created.localeCompare(a.detail.run.created));
-  if (!book && !occurrences.length) {
-    return `<div class="reference-card"><div><p>Book or mark unavailable</p></div>${removeButton(ref)}</div>`;
-  }
-  if (!occurrences.length) {
+  const linked = details.map((detail, index) => ({detail, id: attached[index].id}))
+    .filter(row => !row.detail || row.detail.run.capture_id === ref.capture)
+    .map(row => ({...row, scan: row.detail?.spine_scans.find(scan => scan.book === ref.book)}));
+  linked.sort((a, b) => orderRuns(a.detail, b.detail));
+  const outcomes = [...linked];
+  if (!linked.some(row => row.scan) && book) {
     const detail = await data.run(book.run_id);
     const scan = detail?.spine_scans.find(scan => scan.id === book.spine_scan);
-    if (scan) occurrences.push({detail, scan});
+    if (scan && !linked.some(row => row.id === detail.run.id)) {
+      outcomes.push({detail, id: detail.run.id, scan, latest: Boolean(linked.length)});
+    }
   }
   const catalogue = await data.versions();
-  const first = occurrences[0];
+  const renderOutcome = ({detail, id, scan, latest}) => scan
+    ? `<p><small>${latest ? 'Latest Outcome · ' : ''}<a href="${escape(runURL(id, scan.id))}">${time(detail.run.created)}</a>
+      · ${escape(catalogue.get(detail.run.version)?.label || 'Flowchart unavailable')} · ${decision(scan.outcome, scan.value)}${scan.reason ? ` · ${escape(scan.reason)}` : ''}</small></p>`
+    : `<p><small><a href="${escape(runURL(id))}">${detail ? time(detail.run.created) : 'Attached Run'}</a>
+      · Outcome unavailable</small></p>`;
+  const outcomeCards = outcomes.map(renderOutcome).join('');
+  const first = outcomes.find(row => row.scan);
+  if (!book && !first) {
+    return `<div class="reference-card"><div><p>Book or mark unavailable</p>${outcomeCards}</div>${removeButton(ref)}</div>`;
+  }
   const photo = first?.detail.photos[first.scan.photo - 1];
   const crop = first?.scan.thumb && first.detail.run
     ? `/captures/${encodeURIComponent(ref.capture)}/runs/${encodeURIComponent(first.detail.run.id)}/files/${encodeURIComponent(first.scan.thumb)}`
@@ -128,11 +142,18 @@ async function bookCard(ref, data) {
   return `<div class="reference-card">${crop ? `<img class="reference-image" src="${escape(crop)}" alt="">` : ''}<div>
     <a href="${escape(bookLink(ref))}">${escape(book?.title || first?.scan.title || 'Unreadable spine')}</a>
     <p><small>${escape(book?.author || first?.scan.author)}</small></p>
-    ${book ? `<p><small>${escape(markAnswer(book.mark))}</small></p>
+    ${book?.mark ? `<p><small>${escape(markAnswer(book.mark))}</small></p>
       ${book.mark?.note ? `<p class="reference-note"><small>${escape(book.mark.note)}</small></p>` : ''}` : '<p><small>Mark unavailable</small></p>'}
-    ${occurrences.map(({detail, scan}) => `<p><small><a href="${escape(runURL(detail.run.id, scan.id))}">${time(detail.run.created)}</a>
-      · ${escape(catalogue.get(detail.run.version)?.label || 'Flowchart unavailable')} · ${decision(scan.outcome, scan.value)}${scan.reason ? ` · ${escape(scan.reason)}` : ''}</small></p>`).join('')}
+    ${outcomeCards}
     </div>${removeButton(ref)}</div>`;
+}
+
+function orderRuns(a, b) {
+  if (!a || !b) return Number(Boolean(b)) - Number(Boolean(a));
+  for (const [index, value] of a.order.entries()) {
+    if (value !== b.order[index]) return value > b.order[index] ? -1 : 1;
+  }
+  return 0;
 }
 
 async function runCard(ref, data) {
@@ -274,6 +295,31 @@ async function options() {
   ]);
 }
 
+function duplicateLabels(labels) {
+  const seen = new Set();
+  const repeated = new Set();
+  for (const label of labels) {
+    if (seen.has(label)) repeated.add(label);
+    seen.add(label);
+  }
+  return repeated;
+}
+
+function shortId(id, others) {
+  const short = id.slice(0, 8);
+  return others.some(other => other !== id && other.startsWith(short)) ? id : short;
+}
+
+function referenceLabel(ref, available) {
+  const choices = available.map(([candidate]) => candidate);
+  if (ref.kind === 'book') {
+    const capture = shortId(ref.capture, choices.map(row => row.capture));
+    const otherBooks = choices.filter(row => row.capture === ref.capture).map(row => row.book);
+    return `Capture ${capture} · Book ${shortId(ref.book, otherBooks)}`;
+  }
+  return shortId(ref.id, choices.map(row => row.id));
+}
+
 async function togglePicker() {
   if (selecting) return closePicker();
   const container = sidebar.querySelector('[data-picker]');
@@ -285,9 +331,11 @@ async function togglePicker() {
   if (!selecting || active !== kind) return;
   const attached = new Set(refs.map(refKey));
   const available = rows.filter(([ref]) => !attached.has(refKey(ref)));
+  const duplicates = duplicateLabels(available.map(([, label, note]) => JSON.stringify([label, note || ''])));
   container.innerHTML = available.length ? `<form class="reference-picker">
     <div class="reference-options">${available.map(([ref, label, note]) => `<label><input type="checkbox" name="reference" value="${escape(refKey(ref))}">
-      <span>${escape(label)} ${note ? `<small>${escape(note)}</small>` : ''}</span></label>`).join('')}</div>
+      <span>${escape(label)} ${note ? `<small>${escape(note)}</small>` : ''}
+      ${duplicates.has(JSON.stringify([label, note || ''])) ? `<small>${escape(referenceLabel(ref, available))}</small>` : ''}</span></label>`).join('')}</div>
     <button type="submit">Attach selected</button></form>` : '<p>No more references of this type.</p>';
   const form = container.querySelector('form');
   form?.addEventListener('submit', event => {
@@ -399,13 +447,18 @@ function newConversation() {
   if (associated && initial?.kind === 'book') refs.push({kind: 'run', id: associated});
   if (initial) refs.push(initial);
   const open = summaries.filter(row => row.status === 'open');
+  const duplicates = duplicateLabels(open.map(row => row.title));
+  const ids = open.map(row => row.id);
   body.innerHTML = `<h2>New conversation</h2><form data-start>
     <label>Title<input name="title" required></label>
     <label>Message<textarea name="text" required></textarea></label>
     <button class="primary" type="submit">Start conversation</button></form>
     ${initial && open.length ? `<form data-join>
       <label>Or add to an open conversation<select name="conversation">
-      ${open.map(row => `<option value="${escape(row.id)}">${escape(row.title)}</option>`).join('')}</select></label>
+      ${open.map(row => {
+        const context = duplicates.has(row.title) ? ` · ${row.last_at ? date(row.last_at) + ' · ' : ''}${shortId(row.id, ids)}` : '';
+        return `<option value="${escape(row.id)}">${escape(row.title + context)}</option>`;
+      }).join('')}</select></label>
       <button type="submit">Add to conversation</button></form>` : ''}`;
   setupSidebar();
   updateSidebar();
@@ -432,18 +485,31 @@ function newConversation() {
   });
 }
 
-function newestVisibleReply() {
-  if (document.visibilityState !== 'visible' || dialog.open) return '';
-  let latest = '';
-  for (const text of body.querySelectorAll('.message[data-from="agent"] > p')) {
-    const rect = text.getBoundingClientRect();
-    const height = Math.min(rect.bottom, innerHeight) - Math.max(rect.top, 0);
-    if (rect.width > 0 && rect.height > 0 && height >= Math.min(rect.height, 32)) {
-      const at = text.parentElement.dataset.at;
-      if (at > latest) latest = at;
+function visibleText(text) {
+  const bounds = text.getBoundingClientRect();
+  if (bounds.bottom <= 0 || bounds.top >= innerHeight || bounds.right <= 0 || bounds.left >= innerWidth) return false;
+  const node = text.firstChild;
+  if (!(node instanceof Text)) return false;
+  const range = document.createRange();
+  for (const word of node.data.matchAll(/\S+/gu)) {
+    range.setStart(node, word.index);
+    range.setEnd(node, word.index + word[0].length);
+    for (const rect of range.getClientRects()) {
+      const height = Math.min(rect.bottom, innerHeight) - Math.max(rect.top, 0);
+      if (rect.right > 0 && rect.left < innerWidth && rect.height > 0 && height >= Math.min(rect.height, 16)) return true;
     }
   }
-  return latest;
+  return false;
+}
+
+function newestVisibleReply() {
+  if (document.visibilityState !== 'visible' || dialog.open) return '';
+  for (const text of [...body.querySelectorAll('.message[data-from="agent"] > p')].reverse()) {
+    const at = text.parentElement.dataset.at;
+    if (at <= seen) break;
+    if (visibleText(text)) return at;
+  }
+  return '';
 }
 
 function checkVisibleReplies() {
@@ -574,23 +640,24 @@ function setupConversation() {
 
 async function refreshSaved(message) {
   clearTimeout(savedRefresh);
-  const notice = say(message);
+  const notice = ++saveRevision;
+  saveStatus.textContent = message;
   try {
     await refreshDetail();
   } catch {
-    if (statusRevision !== notice) return;
-    const stale = say(`${message} The view could not refresh yet.`);
+    if (saveRevision !== notice) return;
+    saveStatus.textContent = `${message} The view could not refresh yet.`;
     savedRefresh = setTimeout(async () => {
       try {
         await refreshDetail();
-        if (statusRevision === stale) say(message);
+        if (saveRevision === notice) saveStatus.textContent = message;
       } catch { /* A later refresh can still recover the view. */ }
     }, 750);
   }
 }
 
-async function refreshDetail({announce = false, updateList = true} = {}) {
-  await inOrder(async () => applyDetail(await json(route(cid) + '.json'), announce));
+async function refreshDetail({updateList = true} = {}) {
+  await inOrder(async () => applyDetail(await json(route(cid) + '.json')));
   if (updateList) await readList();
 }
 
@@ -605,7 +672,7 @@ function showConversationStatus() {
   body.querySelector('[data-turn]').innerHTML = turn({status: current.status, last_from: last?.from});
 }
 
-function applyDetail(data, announce) {
+function applyDetail(data) {
   const previous = current;
   current = data;
   if (!previous) setupConversation();
@@ -615,7 +682,7 @@ function applyDetail(data, announce) {
   checkVisibleReplies();
   const previousAt = previous?.messages.at(-1)?.at || '';
   const replyArrived = data.messages.some(message => message.from === 'agent' && message.at > previousAt);
-  if (announce && replyArrived) say('New agent reply.');
+  if (previous && replyArrived) say('New agent reply.');
   refs = data.references;
   updateSidebar();
 }
@@ -623,7 +690,7 @@ function applyDetail(data, announce) {
 document.addEventListener('conversation-update', ({detail}) => {
   detail.rows.then(list).catch(() => {});
   if (!cid || (detail.conversation && detail.conversation !== cid)) return;
-  refreshDetail({announce: Boolean(current), updateList: false}).catch(error => say(error.message, true));
+  refreshDetail({updateList: false}).catch(error => say(error.message, true));
 });
 
 const initialList = initialConversations.then(list);

@@ -448,20 +448,26 @@ def refresh_failures_after_a_save_keep_the_next_draft(browser, root, passcode, s
     draft.fill('Persist this message')
     page.route(f'**/conversations/{cid}.json', lambda route: route.fulfill(status=503), times=1)
     page.get_by_role('button', name='Send', exact=True).click()
-    expect(page.locator('#conversation-status')).to_contain_text('Message sent. The view could not refresh yet.')
+    expect(page.locator('#conversation-save-status')).to_contain_text('Message sent. The view could not refresh yet.')
     draft.fill('The next draft')
     expect(page.get_by_text('Persist this message', exact=True)).to_be_visible()
     expect(draft).to_have_value('The next draft')
 
+    previous = conversations.messages(store, cid)[-1]['at']
+    conversations.reply(store, cid, previous, 'An agent reply during rename')
     page.get_by_role('button', name='Rename').click()
     page.get_by_role('textbox', name='Title').fill('Saved title')
     page.route('**/conversations.json', lambda route: route.fulfill(status=503), times=1)
     page.get_by_role('button', name='Save title').click()
-    expect(page.locator('#conversation-status')).to_contain_text('Title saved. The view could not refresh yet.')
+    expect(page.locator('#conversation-save-status')).to_contain_text('Title saved. The view could not refresh yet.')
     expect(page.get_by_role('heading', name='Saved title')).to_be_visible()
+    expect(page.locator('#conversation-status')).to_have_text('New agent reply.')
+    expect(page.get_by_role('button', name='Rename')).to_be_focused()
     expect(page.locator('.conversation-list').get_by_text('Saved title', exact=True)).to_be_visible()
     expect(draft).to_have_value('The next draft')
-    assert [item['text'] for item in conversations.messages(store, cid)] == ['Example question', 'Persist this message']
+    assert [item['text'] for item in conversations.messages(store, cid)] == [
+        'Example question', 'Persist this message', 'An agent reply during rename',
+    ]
     page.close()
 
 
@@ -512,6 +518,58 @@ def bulk_reference_save_loads_each_run_card_once(browser, root, passcode, store)
     page.get_by_role('button', name='Attach selected').click()
     expect(page.get_by_role('tabpanel').get_by_role('link', name=re.compile('Run of'))).to_have_count(2)
     assert sorted(loads) == sorted(f'/runs/{run["id"]}.json' for run in (first, second)), loads
+    page.close()
+
+
+def an_unavailable_attached_outcome_keeps_its_run_and_retry_order(browser, root, passcode, store):
+    earlier = seed_run(store, '#aadaef')
+    capture = repo.load_capture(store, earlier['capture_id'])
+    retry = seed_run(store, '#aadaef', capture=capture, pulls=[pull(SPINE)])
+    repo.save_run(store, dict(retry, order_at='2001-01-01T00:00:00+00:00'))
+    book = books.update(store, earlier, '1-1', mark_fields={'should_pull': True})['book']
+    cid = conversations.start(store, 'Outcome attribution', 'Synthetic question', [
+        {'kind': 'book', 'capture': capture['id'], 'book': book},
+        {'kind': 'run', 'id': earlier['id']}, {'kind': 'run', 'id': retry['id']},
+    ])
+    page = sign_in(browser, root, passcode)
+    blocked = f"**/runs/{earlier['id']}.json"
+    page.route(blocked, lambda route: route.fulfill(status=503))
+    page.goto(f'/conversations?id={cid}')
+    panel = page.get_by_role('tabpanel')
+    expect(panel.get_by_text('Outcome unavailable', exact=False)).to_be_visible()
+    expect(panel.get_by_role('link', name='Attached Run')).to_have_attribute('href', f"/runs?run={earlier['id']}")
+    expect(panel.get_by_text('made-up sale', exact=False)).to_be_visible()
+    page.unroute(blocked)
+    page.get_by_role('tab', name='Runs 2').click()
+    page.get_by_role('tab', name='Books 1').click()
+    expect(panel.get_by_text('Outcome unavailable', exact=False)).to_have_count(0)
+    expect(panel.locator('time')).to_have_count(2)
+    assert panel.locator('time').evaluate_all('nodes => nodes.map(node => node.dateTime)') == [
+        earlier['created'], retry['created'],
+    ]
+    page.close()
+
+
+def matching_titles_are_distinguishable_in_reference_pickers(browser, root, passcode, store):
+    first, second = [conversations.start(store, 'Matching title', 'Synthetic question', []) for _ in range(2)]
+    runs = [seed_run(store, tone) for tone in ('#cbc9f1', '#c9efcb')]
+    selected = books.update(store, runs[1], '1-1', mark_fields={'should_pull': True})['book']
+    books.update(store, runs[0], '1-1', mark_fields={'should_pull': True})
+    page = sign_in(browser, root, passcode)
+    page.goto('/conversations?' + urlencode({'add': 'run/' + runs[0]['id']}))
+    picker = page.get_by_role('combobox', name='Or add to an open conversation')
+    options = picker.get_by_role('option').filter(has_text='Matching title').all_text_contents()
+    assert len(set(options)) == 2
+    picker.select_option(label=next(text for text in options if second[:8] in text))
+    page.get_by_role('button', name='Add to conversation').click()
+    expect(page).to_have_url(re.compile(rf'id={second}'))
+    page.get_by_role('button', name='Add', exact=True).click()
+    only_second = page.get_by_role('checkbox', name=re.compile(r'Capture ' + runs[1]['capture_id'][:8]))
+    only_second.check()
+    page.get_by_role('button', name='Attach selected').click()
+    expect(page.get_by_role('tab', name='Books 1')).to_be_visible()
+    assert conversations.references(store, first) == []
+    assert {'kind': 'book', 'capture': runs[1]['capture_id'], 'book': selected} in conversations.references(store, second)
     page.close()
 
 
@@ -567,7 +625,7 @@ def acknowledges_only_the_newest_visible_text_and_retries(browser, root, passcod
     cid = conversations.start(store, 'Visible replies', 'A fixture question', [])
     [question] = conversations.messages(store, cid)
     conversations.reply(store, cid, question['at'], 'An earlier reply')
-    latest, _ = conversations.reply(store, cid, question['at'], 'The newest reply')
+    latest, _ = conversations.reply(store, cid, question['at'], '\n' * 8 + 'The newest reply')
     page = sign_in(browser, root, passcode)
     try:
         page.add_init_script("Object.defineProperty(document, 'visibilityState', {value: 'hidden', configurable: true})")
@@ -584,7 +642,8 @@ def acknowledges_only_the_newest_visible_text_and_retries(browser, root, passcod
         page.on('request', capture)
         page.evaluate("""() => {
           for (const item of document.querySelectorAll('.message[data-from="agent"]')) {
-            Object.assign(item.style, {position: 'fixed', top: (innerHeight - 30) + 'px'});
+            const offset = item.textContent.includes('The newest reply') ? 75 : 30;
+            Object.assign(item.style, {position: 'fixed', top: (innerHeight - offset) + 'px'});
           }
           delete document.visibilityState;
           document.dispatchEvent(new Event('visibilitychange'));
@@ -699,6 +758,8 @@ def main():
                     refresh_failures_after_a_save_keep_the_next_draft(browser, root, passcode, store)
                     initial_list_failure_leaves_recovered_detail_visible(browser, root, passcode, store)
                     bulk_reference_save_loads_each_run_card_once(browser, root, passcode, store)
+                    matching_titles_are_distinguishable_in_reference_pickers(browser, root, passcode, store)
+                    an_unavailable_attached_outcome_keeps_its_run_and_retry_order(browser, root, passcode, store)
                 check_live(browser, root, passcode, store, home, service)
                 if service:
                     acknowledges_only_the_newest_visible_text_and_retries(browser, root, passcode, store)

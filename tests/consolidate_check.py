@@ -8,8 +8,9 @@ from threading import Event
 import unittest
 from unittest.mock import patch
 
-from shelfscan import books, conversations, flowchart, repo, version
-from shelfscan.store import Conflict, LocalStore
+from shelfscan import books, conversations, flowchart, repo, reread, version
+from shelfscan.store import CONSOLIDATION, MIGRATING, Conflict, LocalStore
+from tools import deploy_preflight, talk
 from tools.consolidate import consolidate, merge
 from tests import emulator
 from tests.browser_fixture import seed_run, shelf_picture
@@ -57,6 +58,68 @@ class ConsolidateTests(unittest.TestCase):
             self.assertEqual(conversations.references(store, cid), [
                 {'kind': 'book', 'capture': first['id'], 'book': kept_book},
             ])
+
+    def test_a_retired_paid_job_keeps_its_results_when_an_unmarked_attachment_moves(self):
+        Path('var').mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir='var') as root:
+            store = emulator.store() if os.getenv('SHELFSCAN_TEST_AZURITE') == '1' else LocalStore(Path(root) / 'store')
+            if os.getenv('SHELFSCAN_TEST_AZURITE') == '1' and not store.container.exists():
+                store.container.create_container()
+            store.tables.create()
+            original = seed_run(store, '#b9d9f2')
+            duplicate = seed_run(store, '#b9d9f2')
+            kept, moved = original['capture_id'], duplicate['capture_id']
+            book = books.update(store, duplicate, '1-1', mark_fields={'note': 'Synthetic note'})['book']
+            thread = conversations.start(store, 'A retired read', 'Fixture question', [
+                {'kind': 'book', 'capture': moved, 'book': book}])
+            books.update(store, duplicate, '1-1', mark_fields={'note': ''})
+            self.assertNotIn((moved, book), books.feedback(store, moved))
+            partition = 'rerun:candidate:retired-' + moved
+            group = {'state': 'invalidated', 'capture': moved}
+            about = {'state': 'ready', 'generations': ['fixture'], 'reads_done': 1}
+            reread._set(store, partition, 'job_fixture_unfinished', group)
+            reread._set(store, partition, 'job_fixture_finished', {
+                'state': 'done', 'capture': moved, 'result': 'saved', 'outcome_count': 1, 'completion': 1,
+            })
+            store.tables.put('compare', partition, 'result_saved_book', {'outcome': 'pull'})
+            reread._set(store, partition, 'about', about)
+            with self.assertRaisesRegex(ValueError, 'pending rereads'):
+                merge(store, kept, moved, log=lambda _: None)
+            about['state'] = 'invalidated'
+            reread._set(store, partition, 'about', about)
+            paid = reread.completed_results(store, partition, about)
+            merge(store, kept, moved, log=lambda _: None)
+            refs = conversations.references(store, thread)
+            self.assertEqual(refs, [{'kind': 'book', 'capture': kept, 'book': book}])
+            self.assertEqual(store.tables.get('books', kept, book)['run_id'], duplicate['id'])
+            self.assertIsNone(talk.describe_books(store, refs)[0]['mark'])
+            self.assertEqual(reread.completed_results(store, partition, about), paid)
+            self.assertNotIn((kept, book), books.feedback(store, kept))
+
+    def test_rollout_and_consolidation_refuse_each_others_active_markers(self):
+        Path('var').mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir='var') as root:
+            store = emulator.store() if os.getenv('SHELFSCAN_TEST_AZURITE') == '1' else LocalStore(Path(root) / 'store')
+            if os.getenv('SHELFSCAN_TEST_AZURITE') == '1' and not store.container.exists():
+                store.container.create_container()
+            store.tables.create()
+            owner = 'c' * 32
+            deploy_preflight.begin_rollout(store, owner)
+            with self.assertRaisesRegex(Conflict, 'rollout or rollback'):
+                consolidate(store, apply=True, log=lambda _: None)
+            deploy_preflight.finish_rollout(store, owner)
+            first = seed_run(store, '#adc9ec')
+            duplicate = seed_run(store, '#adc9ec')
+            with patch('tools.consolidate._complete', side_effect=InterruptedError):
+                with self.assertRaises(InterruptedError):
+                    merge(store, first['capture_id'], duplicate['capture_id'], log=lambda _: None)
+            with self.assertRaisesRegex(Conflict, 'Finish Capture consolidation'):
+                deploy_preflight.begin_rollout(store, owner)
+            self.assertFalse(store.exists(MIGRATING))
+            self.assertTrue(store.exists(CONSOLIDATION))
+            merge(store, first['capture_id'], duplicate['capture_id'], log=lambda _: None)
+            self.assertFalse(store.exists(CONSOLIDATION))
+            self.assertTrue(conversations.start(store, 'Writes restored', 'Fixture question', []))
 
     def test_retrying_a_capture_merge_preserves_both_runs_and_the_newest_feedback_and_repairs_the_book_reference(self):
         Path('var').mkdir(exist_ok=True)

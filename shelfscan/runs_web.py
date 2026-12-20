@@ -6,7 +6,7 @@ from pathlib import Path
 
 from flask import Blueprint, abort, current_app, render_template, request, send_from_directory, url_for
 
-from . import books, compare, flowchart, images, repo, reread, version
+from . import books, compare, conversations, flowchart, images, repo, reread, version
 from .store import Conflict, NotFound
 
 PAGES = Path(version.HERE, 'pages')
@@ -129,7 +129,7 @@ def run_view(rid):
     run = _get_run(rid)
     cid = run['capture_id']
     capture = repo.load_capture(storage, cid)
-    records = books.feedback(storage, cid)
+    records = books.feedback(storage, cid, include=books.attached_books(storage, cid))
     placed, _ = books.placed(storage, run, records)
     scan_books = {sid: book for book, sid in placed.items()}
     scans = []
@@ -159,7 +159,10 @@ def run_view(rid):
             scan['reason_worked_out'] = True
     run.update(marked=sum(bool(records[(cid, book)]['mark']) for book in placed),
                starred=rid in _run_stars(storage), books_starred=sum(scan['starred'] for scan in scans))
-    response = {'run': run, 'photos': photos, 'spine_scans': scans,
+    order_at, created, run_id = repo._when(run)
+    response = {'run': run, 'order': [order_at.isoformat(timespec='microseconds'),
+                                     created.isoformat(timespec='microseconds'), run_id],
+                'photos': photos, 'spine_scans': scans,
                 'paths': {key: value for key, value in paths.items() if key != 'visits'} if paths else paths}
     selected = next((scan for scan in source_scans if scan['id'] == request.args.get('spine')), None)
     if selected is not None and run['version'] in flowchart.revisions():
@@ -280,7 +283,16 @@ def set_book_star():
 @bp.get('/marked.json')
 def marked_books():
     storage = store()
-    scope = compare.Scope(storage, include_stars=True)
+    thread = request.args.get('conversation')
+    attached = set()
+    if thread:
+        try:
+            conversations.conversation(storage, thread)
+        except NotFound:
+            abort(404)
+        attached = {(ref['capture'], ref['book']) for ref in conversations.references(storage, thread)
+                    if ref['kind'] == 'book'}
+    scope = compare.Scope(storage, include_stars=True, include_books=attached)
     records, runs = scope.records, scope.runs
     selected = request.args.get('version') or None
     labels = compare.label_map(storage, runs)
@@ -312,7 +324,7 @@ def marked_books():
                     counts[vid] += 1
             candidates = [pair for key, pair in seen[book].items() if key in selected_group]
             run_scan = max(candidates, key=lambda pair: repo._when(pair[0]), default=None) if selected_group else seen[book].get(selected)
-            if not run_scan or (only_marked and not record['mark']):
+            if not run_scan or (only_marked and not record['mark'] and (cid, book) not in attached):
                 continue
             run, scan = run_scan
             current_run, current_scan = finished.get(book, (None, None))

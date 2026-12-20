@@ -22,6 +22,11 @@ def missing(exc):
     return {'error': 'The conversation or reference is unavailable.'}, 404
 
 
+@bp.errorhandler(conversations.ReferenceUnavailable)
+def unavailable_reference(exc):
+    return {'error': str(exc)}, 404
+
+
 @bp.errorhandler(ValueError)
 def invalid(exc):
     return {'error': str(exc)}, 400

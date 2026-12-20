@@ -20,6 +20,7 @@ from tests import emulator
 from tests.browser_done_when import pull
 from tests.browser_fixture import SPINE, seed_run
 from tools import deploy_preflight, talk
+from tools.consolidate import merge
 from tests.candidate_fixture import publish_candidate
 
 
@@ -355,6 +356,111 @@ class ConversationChecks(unittest.TestCase):
         conversations.reply(self.store, cid, first['at'], 'Synthetic proposals', add=['token-fixture', 'different-branch'])
         _, refs = conversations.reply(self.store, cid, first['at'], 'Synthetic removal', drop=['token-fixture'])
         self.assertEqual(refs, [{'kind': 'flowchart', 'id': 'token-fixture'}])
+
+    def test_a_reply_requires_the_exact_send_option(self):
+        cid = self.start().json['id']
+        [first] = conversations.messages(self.store, cid)
+        words = ('reply', cid, '--after', first['at'], '--text', 'A synthetic reply')
+        self.assertFalse(self.talk(*words)['sent'])
+        flags = ['--azure'] if os.getenv('SHELFSCAN_TEST_AZURITE') == '1' else ['--local', self.store.root]
+        result = subprocess.run([sys.executable, '-m', 'tools.talk', *flags, *words, '--sen'],
+                                text=True, capture_output=True, timeout=15)
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(conversations.messages(self.store, cid), [first])
+        self.assertTrue(self.talk(*words, '--send')['sent'])
+
+    def test_a_stale_moved_book_attachment_explains_where_to_go(self):
+        kept = seed_run(self.store, '#9ac3dc')
+        moved = seed_run(self.store, '#9ac3dc')
+        bid = books.update(self.store, moved, '1-1', mark_fields={'should_pull': True})['book']
+        cid = self.start().json['id']
+        req = f"/conversations/{cid}/references/book/{moved['capture_id']}/{bid}"
+        merge(self.store, kept['capture_id'], moved['capture_id'], log=lambda _: None)
+        response = self.client.put(req)
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.json, {'error': 'This book moved. Open it from its current Capture.'})
+        self.assertEqual(self.client.get('/marked.json?conversation=fixture-missing').status_code, 404)
+        raw = self.client.put(f'/conversations/{cid}/references/book/fixture-missing/{bid}')
+        self.assertEqual(raw.status_code, 404)
+        self.assertEqual(raw.json, {'error': 'The conversation or reference is unavailable.'})
+
+    def test_preview_pins_one_release_while_scoring_two_candidates(self):
+        run = seed_run(self.store, '#e3cfe0')
+        book = books.update(self.store, run, '1-1', mark_fields={'should_pull': True})['book']
+        current = version.current()
+        key = f"{run['id']}_1-1"
+        replay.publish(self.store, current, {key: {'outcome': 'skipped'}})
+        names = ['pinned-first', 'pinned-second']
+        for name in names:
+            publish_candidate(self.store, dict(current, id=name), {key: {'outcome': 'pull'}}, branch=name)
+        cid = self.start(references=[{'kind': 'book', 'capture': run['capture_id'], 'book': book}]).json['id']
+        [first] = conversations.messages(self.store, cid)
+        read = replay.read
+        generations = []
+
+        def publish_after_read(store, partition, **kwargs):
+            result = read(store, partition, **kwargs)
+            if partition == current['id']:
+                generations.append(result[0]['made'])
+                if len(generations) == 1:
+                    replay.publish(store, current, {key: {'outcome': 'pull'}})
+            return result
+
+        with patch.object(replay, 'read', side_effect=publish_after_read):
+            result = talk.preview(self.store, cid, first['at'], 'Compare the candidates.', names, [])
+        self.assertEqual(len(generations), 1)
+        self.assertEqual([candidate['score']['before'] for candidate in result['candidates']], [0, 0])
+        self.assertEqual([candidate['score']['after'] for candidate in result['candidates']], [1, 1])
+
+    def test_show_preserves_an_unavailable_attached_outcome_and_the_available_latest_outcome(self):
+        old = seed_run(self.store, '#c8e8db')
+        capture = repo.load_capture(self.store, old['capture_id'])
+        newer = seed_run(self.store, '#c8e8db', capture=capture)
+        latest = seed_run(self.store, '#c8e8db', capture=capture, pulls=[pull(SPINE)])
+        book = books.update(self.store, newer, '1-1', mark_fields={'should_pull': True})['book']
+        repo.save_run(self.store, dict(latest, order_at='2001-01-01T00:00:00+00:00'))
+        cid = self.start(references=[{'kind': 'book', 'capture': capture['id'], 'book': book},
+                                     {'kind': 'run', 'id': old['id']}, {'kind': 'run', 'id': latest['id']}]).json['id']
+        older_results, _ = self.store.get_json(repo.results_key(capture['id'], old['id']))
+        self.store.delete(repo.results_key(capture['id'], old['id']))
+        [ref] = [row for row in self.talk('show', cid)['references'] if row['kind'] == 'book']
+        self.assertEqual([(outcome['run'], outcome.get('unavailable', False)) for outcome in ref['outcomes']],
+                         [(old['id'], True), (latest['id'], False)])
+        self.assertEqual(ref['latest_outcome']['run'], newer['id'])
+        self.store.put_json(repo.results_key(capture['id'], old['id']), older_results)
+        [ref] = [row for row in self.talk('show', cid)['references'] if row['kind'] == 'book']
+        self.assertEqual([outcome['run'] for outcome in ref['outcomes']], [old['id'], latest['id']])
+        self.assertTrue(all('scan' in outcome for outcome in ref['outcomes']))
+
+    def test_a_reply_before_message_insert_reports_confirmed_and_uncertain_reference_writes(self):
+        for id_ in ('partial-first', 'partial-second'):
+            publish_candidate(self.store, dict(version.current(), id=id_), {}, branch=id_)
+        cid = self.start().json['id']
+        [first] = conversations.messages(self.store, cid)
+        save = self.store.tables.put
+
+        def save_reference(table, partition, key, *args, **kwargs):
+            save(table, partition, key, *args, **kwargs)
+            if table == 'references' and key == 'flowchart:partial-second':
+                raise ServiceResponseError('Lost the result of storing the second Reference')
+
+        output = StringIO()
+        argv = ['talk', '--files', os.environ['SHELFSCAN_HOME'] + '/cli-exports',
+                'reply', cid, '--after', first['at'], '--text', 'Synthetic reply', '--send',
+                '--candidate', 'partial-first', '--candidate', 'partial-second']
+        with (patch.object(sys, 'argv', argv), patch.object(talk, 'open_store', return_value=self.store),
+              patch.object(self.store.tables, 'put', side_effect=save_reference), redirect_stdout(output)):
+            self.assertEqual(talk.main(), 1)
+        response = json.loads(output.getvalue())
+        self.assertFalse(response['sent'])
+        self.assertIn('Read the conversation', response['error'])
+        first_ref = {'kind': 'flowchart', 'id': 'partial-first'}
+        second_ref = {'kind': 'flowchart', 'id': 'partial-second'}
+        self.assertEqual(response['reference_effects'], {
+            'added': [first_ref], 'removed': [], 'uncertain': {'operation': 'add', 'reference': second_ref},
+        })
+        self.assertEqual(conversations.references(self.store, cid), [first_ref, second_ref])
+        self.assertEqual(conversations.messages(self.store, cid), [first])
 
     def test_an_interrupted_start_is_hidden_and_an_interrupted_delete_can_finish(self):
         original_put = self.store.tables.put

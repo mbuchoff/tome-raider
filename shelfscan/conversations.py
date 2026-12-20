@@ -71,13 +71,20 @@ def flowchart_publications(store):
     return released, active
 
 
+class ReferenceUnavailable(NotFound):
+    pass
+
+
 def _book_exists(store, cid, book):
     if repo.resolve_alias(store, cid):
-        raise NotFound('This book moved. Open it from its current Capture')
+        raise ReferenceUnavailable('This book moved. Open it from its current Capture.')
     repo.load_capture(store, cid)
-    fields = store.tables.get('marks', 'mark', f'{cid}_{book}')
+    try:
+        fields = store.tables.get('marks', 'mark', f'{cid}_{book}')
+    except NotFound:
+        fields = {}
     if not (fields.get('note') or isinstance(fields.get('should_pull'), bool)):
-        raise NotFound('Only a marked book can be attached')
+        raise ReferenceUnavailable('Only a marked Book can be attached. Mark it first.')
     store.tables.get('books', cid, book)
 
 
@@ -89,7 +96,7 @@ def _sme_reference(store, key, *, adding, publications=None):
         if ref['id'] in active:
             raise Conflict('Candidates are managed by the agent')
         if adding and ref['id'] not in released and all(ref['id'] != entry['id'] for entry in version.entries()):
-            raise NotFound('Flowchart is unavailable')
+            raise ReferenceUnavailable('This Flowchart is unavailable. Choose a released Flowchart.')
     elif adding and kind == 'run':
         repo.get_run(store, ref['id'])
     elif adding:
@@ -281,20 +288,39 @@ class UnconfirmedReply(Exception):
         self.at = at
 
 
+class UnsentReply(Exception):
+    def __init__(self, added, removed, uncertain):
+        super().__init__('The reply was not saved. Read the conversation and its References before trying again.')
+        self.effects = {'added': added, 'removed': removed}
+        if uncertain is not None:
+            self.effects['uncertain'] = uncertain
+
+
 def reply(store, cid, after, text, add=(), drop=()):
     at = None
     saving = False
+    added, removed = [], []
+    underway = None
     try:
         with store.mutate():
             plan = reply_plan(store, cid, after, text, add, drop)
             for key in sorted(plan.additions):
+                underway = {'operation': 'add', 'reference': _reference(key)}
                 store.tables.put('references', cid, key, {})
+                added.append(underway['reference'])
+                underway = None
             for key in sorted(plan.removals):
+                underway = {'operation': 'drop', 'reference': _reference(key)}
                 store.tables.delete('references', cid, key)
+                removed.append(underway['reference'])
+                underway = None
             saving = True
             at = _message(store, cid, plan.text, 'agent', latest=plan.last_at)
-    except (AzureError, Conflict) as exc:
-        if at is not None or (saving and isinstance(exc, AzureError)):
+    except (AzureError, OSError, Conflict, NotFound) as exc:
+        if at is not None or (saving and isinstance(exc, (AzureError, OSError))):
             raise UnconfirmedReply(at) from exc
+        uncertain = underway if isinstance(exc, (AzureError, OSError)) else None
+        if added or removed or uncertain is not None:
+            raise UnsentReply(added, removed, uncertain) from exc
         raise
     return at, plan.references()

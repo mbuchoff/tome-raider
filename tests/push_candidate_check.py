@@ -146,13 +146,18 @@ class CandidatePushChecks(unittest.TestCase):
                              'latest': 'fixture', 'candidates': [], 'unscored_books': []},
             'unrelated.json': {'from': 'system', 'text': 'An unrelated payload'},
         }
+        header = {'title': 'Fixture header', 'status': 'open'}
+        table_row = Path('store-tables', 'conversations', 'conversation', self.cid + '.json')
+        (self.checkout / table_row.parent).mkdir(parents=True)
+        saved[str(table_row)] = header
+        saved['ordinary-header.json'] = header
         for name, payload in saved.items():
             (self.checkout / name).write_text(json.dumps(payload))
         private = self.checkout / 'sample.txt'
         private.write_text('AccessKey=' + 'x' * 40)
         self.git('add', path.name, private.name, *saved)
         self.git('commit', '-qm', 'Synthetic private data')
-        self.assertEqual(public_check.check('main', 'HEAD', cwd=self.checkout), sorted([path.name, private.name, 'list.json', 'message.json', 'preview.json']))
+        self.assertEqual(public_check.check('main', 'HEAD', cwd=self.checkout), sorted([path.name, private.name, 'list.json', 'message.json', 'preview.json', str(table_row)]))
 
 
 if __name__ == '__main__':

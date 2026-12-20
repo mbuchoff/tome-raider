@@ -9,7 +9,8 @@
 .conversation-list a:hover strong { text-decoration: underline; }
 .conversation-list p { padding: .35rem .65rem; }
 .primary { display: inline-block; background: var(--accent); border: 1px solid var(--accent); border-radius: .35rem; color: white; font-weight: 650; padding: .45rem .7rem; text-decoration: none; }
-#conversation-status { margin: .4rem 0; }
+#conversation-status, #conversation-save-status:not(:empty) { margin: .4rem 0; }
+#conversation-save-status:empty { margin: 0; }
 #conversation-status:empty { margin-block: .5rem; }
 .messages { display: flex; flex-direction: column; gap: .65rem; margin: .9rem 0; padding: 0; list-style: none; }
 .message { align-self: start; max-width: 90%; padding: .6rem .8rem; border-radius: .7rem; background: #eef1ee; }

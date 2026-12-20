@@ -68,13 +68,25 @@ def copy(store):
             return verify(store)
         if not source or not names:
             raise Conflict('No legacy Sales data was found to copy')
+        pins = {}
+        for (_, name), row in source.items():
+            checksum = row.get('sha256')
+            if name not in names or not isinstance(checksum, str) or pins.get(name, checksum) != checksum:
+                raise Conflict('A legacy Sales row has a missing file or inconsistent checksum')
+            pins[name] = checksum
         store.tables.create_named((TABLE,))
         existing = _partitions(_rows(store, TABLE), {partition for partition, _ in source})
         if any(key not in source or source[key] != row for key, row in existing.items()):
             raise Conflict('A migrated Sales data set already contains a different row')
         files = {}
         for name in names:
-            data = store.get_bytes(SOURCE + name)
+            try:
+                data = store.get_bytes(SOURCE + name)
+            except NotFound as exc:
+                raise Conflict('A legacy Sales file disappeared during the copy') from exc
+            checksum = hashlib.sha256(data).hexdigest()
+            if name in pins and checksum != pins[name]:
+                raise Conflict('A legacy Sales file does not match its pinned checksum')
             key = DESTINATION + name
             if store.exists(key):
                 if store.get_bytes(key) != data:
@@ -82,7 +94,7 @@ def copy(store):
             else:
                 own()
                 store.put_bytes(key, data, if_none_match=True)
-            files[name] = hashlib.sha256(data).hexdigest()
+            files[name] = checksum
         for (partition, name), row in source.items():
             if (partition, name) not in existing:
                 own()

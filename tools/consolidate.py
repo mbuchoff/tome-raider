@@ -3,7 +3,7 @@ import argparse
 from collections import defaultdict
 
 from shelfscan import books, conversations, repo, reread
-from shelfscan.store import CONSOLIDATION, NotFound, open_store
+from shelfscan.store import CONSOLIDATION, MIGRATING, Conflict, NotFound, open_store
 
 
 def backfill(store, write=True, log=print):
@@ -42,12 +42,15 @@ def _date(record):
 
 def _plan(store, keep, dup):
     for partition, about in reread.partitions(store).items():
+        if about.get('state') == 'invalidated':
+            continue
         if any(group['state'] != 'done' and group['capture'] in (keep, dup)
                for group in reread.rows(store, partition, about).values()):
             raise ValueError('Finish pending rereads for both Captures before consolidation')
     books.recover_feedback(store, keep)
     books.recover_feedback(store, dup)
-    kept, gone = books.feedback(store, keep), books.feedback(store, dup)
+    kept = books.feedback(store, keep, include=books.attached_books(store, keep))
+    gone = books.feedback(store, dup, include=books.attached_books(store, dup))
     runs = {run['id']: run for run in repo.all_runs(store)}
     if any(not repo.readable(run) and run['capture_id'] in (keep, dup) for run in runs.values()):
         raise ValueError('Finish pending Runs for both Captures before consolidation')
@@ -114,6 +117,8 @@ def _merge(store, keep, dup, log):
 
 
 def _resume(store, log):
+    if store.exists(MIGRATING):
+        raise Conflict('Finish the rollout or rollback interval before consolidating Captures')
     try:
         plan = store.get_json(CONSOLIDATION)[0]
     except NotFound:

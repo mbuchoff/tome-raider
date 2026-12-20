@@ -220,6 +220,10 @@ def start(store, partition, home, limit, photo_cap, *, branch=None, quote=None):
                                  changes=entry['changes'],
                                  sales_data=version.sales_data_id(entry), inputs=inputs,
                                  source_commit=(version.baseline() or {}).get('sha'), photo_cap=photo_cap, limit=limit)
+        if branch and not existing:
+            publication = replay.about(store, replay.candidate_key(branch))
+            if publication and publication.get('version') == entry['id'] and publication.get('inputs') == inputs:
+                about['started_from'] = publication.get('started_from')
         if new_scope:
             basis = _pricing_basis(store)
             runs = repo.all_runs(store)

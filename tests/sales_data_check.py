@@ -1,4 +1,5 @@
 """Exercise the Sales data copy and its deployment verification."""
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -46,20 +47,21 @@ class SalesDataChecks(unittest.TestCase):
     def test_the_sales_data_copy_can_be_repeated_and_verified_after_the_old_table_is_removed(self):
         with TemporaryDirectory() as folder:
             store = LocalStore(Path(folder, 'store'))
-            store.tables.put(LEGACY_SALES_TABLE, 'fixture', 'sales.csv', {'order': 0, 'kind': 'sales'})
+            store.tables.put(LEGACY_SALES_TABLE, 'fixture', 'sales.csv', {'order': 0, 'kind': 'sales', 'sha256': hashlib.sha256(b'fixture').hexdigest()})
             store.put_bytes('reference/sales.csv', b'fixture')
             first = migrate_sales_data.copy(store)
             self.assertEqual(migrate_sales_data.copy(store), first)
             self.assertEqual(first['rows']['count'], 1)
             self.assertEqual(first['files']['count'], 1)
             store.tables.delete(LEGACY_SALES_TABLE, 'fixture', 'sales.csv')
-            store.tables.put('salesdata', 'later-set', 'different.csv', {'order': 0, 'kind': 'sales'})
+            store.tables.put('salesdata', 'later-set', 'different.csv', {'order': 0, 'kind': 'sales', 'sha256': hashlib.sha256(b'fixture').hexdigest()})
             self.assertEqual(migrate_sales_data.verify(store), first)
 
             store.tables.put('salesdata', 'fixture', 'extra.csv', {'order': 1, 'kind': 'sales'})
             with self.assertRaisesRegex(Conflict, 'membership'):
                 migrate_sales_data.verify(store)
-            store.tables.put(LEGACY_SALES_TABLE, 'fixture', 'sales.csv', {'order': 0, 'kind': 'sales'})
+            store.tables.put(LEGACY_SALES_TABLE, 'fixture', 'sales.csv',
+                             {'order': 0, 'kind': 'sales', 'sha256': hashlib.sha256(b'fixture').hexdigest()})
             with self.assertRaisesRegex(Conflict, 'membership'):
                 migrate_sales_data.copy(store)
             store.tables.delete('salesdata', 'fixture', 'extra.csv')
@@ -73,7 +75,7 @@ class SalesDataChecks(unittest.TestCase):
         with TemporaryDirectory() as folder:
             store = LocalStore(Path(folder, 'store'))
             for name in ('first', 'second'):
-                store.tables.put(LEGACY_SALES_TABLE, name, 'sales.csv', {'order': 0})
+                store.tables.put(LEGACY_SALES_TABLE, name, 'sales.csv', {'order': 0, 'sha256': hashlib.sha256(b'original').hexdigest()})
             source = migrate_sales_data.SOURCE + 'sales.csv'
             store.put_bytes(source, b'original')
             report = migrate_sales_data.copy(store)
@@ -81,17 +83,34 @@ class SalesDataChecks(unittest.TestCase):
             store.tables.delete(LEGACY_SALES_TABLE, 'second', 'sales.csv')
             with self.assertRaisesRegex(Conflict, 'inventory'):
                 migrate_sales_data.copy(store)
-            store.tables.put(LEGACY_SALES_TABLE, 'second', 'sales.csv', {'order': 0})
+            store.tables.put(LEGACY_SALES_TABLE, 'second', 'sales.csv', {'order': 0, 'sha256': hashlib.sha256(b'original').hexdigest()})
             store.put_bytes(source, b'changed')
             with self.assertRaisesRegex(Conflict, 'content'):
                 migrate_sales_data.copy(store)
             self.assertEqual(store.get_json(migrate_sales_data.RECEIPT), receipt)
             self.assertEqual(migrate_sales_data.verify(store), report)
 
+    def test_the_first_sales_copy_requires_the_pinned_source_file(self):
+        with TemporaryDirectory() as folder:
+            store = LocalStore(Path(folder, 'store'))
+            checksum = hashlib.sha256(b'expected').hexdigest()
+            store.put_bytes(migrate_sales_data.SOURCE + 'unrelated.json', b'{}')
+            store.tables.put(LEGACY_SALES_TABLE, 'fixture', 'sales.csv', {'order': 0, 'sha256': checksum})
+            with self.assertRaisesRegex(Conflict, 'missing file'):
+                migrate_sales_data.copy(store)
+            store.put_bytes(migrate_sales_data.SOURCE + 'sales.csv', b'changed')
+            with self.assertRaisesRegex(Conflict, 'pinned checksum'):
+                migrate_sales_data.copy(store)
+            self.assertFalse(store.exists(migrate_sales_data.RECEIPT))
+            self.assertFalse(store.exists('sales-data/sales.csv'))
+            store.put_bytes(migrate_sales_data.SOURCE + 'sales.csv', b'expected')
+            self.assertEqual(migrate_sales_data.copy(store), migrate_sales_data.verify(store))
+
     def test_existing_sales_data_with_different_bytes_stops_the_copy(self):
         with TemporaryDirectory() as folder:
             store = LocalStore(Path(folder, 'store'))
-            store.tables.put(LEGACY_SALES_TABLE, 'fixture', 'sales.csv', {'order': 0, 'kind': 'sales'})
+            store.tables.put(LEGACY_SALES_TABLE, 'fixture', 'sales.csv',
+                             {'order': 0, 'kind': 'sales', 'sha256': hashlib.sha256(b'expected').hexdigest()})
             store.put_bytes('reference/sales.csv', b'expected')
             store.put_bytes('sales-data/sales.csv', b'different')
             with self.assertRaises(Conflict):

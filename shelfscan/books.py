@@ -92,7 +92,12 @@ def match(sources, targets):
     return assigned, ambiguous
 
 
-def feedback(store, cid=None):
+def attached_books(store, cid):
+    return {key.rsplit(':', 1)[1] for _, key, _ in
+            store.tables.rows('references', prefix=f'book:{cid}:', columns=())}
+
+
+def feedback(store, cid=None, *, include=()):
     prefix = f'{cid}_' if cid else None
     marks_by_key = {row: fields for _, row, fields in store.tables.rows('marks', 'mark', prefix=prefix)}
     stars_by_key = {row: fields for _, row, fields in store.tables.rows('stars', 'book', prefix=prefix)}
@@ -100,7 +105,7 @@ def feedback(store, cid=None):
     for capture, book, fields in store.tables.rows('books', cid):
         key = f'{capture}_{book}'
         mark, star = marks_by_key.get(key), stars_by_key.get(key)
-        if mark or star:
+        if mark or star or book in include or (capture, book) in include:
             records[(capture, book)] = dict(fields, mark=mark, star=star)
     return records
 
@@ -162,7 +167,7 @@ def _update(store, run, spine_id, mark_fields, starred):
     cid, rid = run['capture_id'], run['id']
     if not any(s['id'] == spine_id for s in scans(store, run)):
         raise NotFound(spine_id)
-    records = feedback(store, cid)
+    records = feedback(store, cid, include=attached_books(store, cid))
     matched, _ = placed(store, run, records)
     book = next((book for book, scan in matched.items() if scan == spine_id), None)
     record = records.get((cid, book), {})
@@ -222,7 +227,7 @@ def _update(store, run, spine_id, mark_fields, starred):
             raise
         if anchor and record:
             store.tables.put('books', cid, book, anchor)
-        if not anchor:
+        if not anchor and not any(store.tables.rows('references', row_key=f'book:{cid}:{book}', columns=())):
             store.tables.delete('books', cid, book)
     return dict(book=book if mark or star else None, should_pull=mark.get('should_pull'), note=mark.get('note', ''),
                 at=mark.get('at'), starred=bool(star))

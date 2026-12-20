@@ -57,8 +57,23 @@ def export(source, folder):
             # Drawings and scan data can be replayed without copying the photos.
             target.put_bytes(key, source.get_bytes(key))
         counts['files'] = len(keys)
+        _verify_feedback(source, target)
         staging.rename(folder)
     return dict(counts)
+
+
+def _verify_feedback(source, target):
+    for table in ('books', 'marks', 'stars'):
+        captured = {(partition, row): fields for partition, row, fields in target.tables.rows(table)}
+        current = {(partition, row): fields for partition, row, fields in source.tables.rows(table)}
+        if captured != current:
+            raise ValueError('Feedback changed during export. Retry when the store is quiet.')
+    anchors = {f'{cid}_{bid}' for cid, bid, _ in target.tables.rows('books', columns=())}
+    for table, partition in (('marks', 'mark'), ('stars', 'book')):
+        if any(key not in anchors for _, key, _ in target.tables.rows(table, partition, columns=())):
+            raise ValueError('Feedback was missing a Book anchor during export. Retry when the store is quiet.')
+    if source.list('feedback/changes/'):
+        raise ValueError('Feedback was being updated during export. Retry when the store is quiet.')
 
 
 def main():

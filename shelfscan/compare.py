@@ -26,11 +26,11 @@ def _observed(store, run, scan):
 
 
 class Scope:
-    def __init__(self, store, *, include_stars=False, runs=None):
+    def __init__(self, store, *, include_stars=False, runs=None, include_books=()):
         self.store = store
         self.runs = repo.all_runs(store) if runs is None else runs
-        feedback = books.feedback(store)
-        self.records = {key: row for key, row in feedback.items() if row['mark'] or include_stars}
+        feedback = books.feedback(store, include=include_books)
+        self.records = {key: row for key, row in feedback.items() if row['mark'] or include_stars or key in include_books}
         self.by_run = {run['id']: run for run in self.runs}
         self.captures = {capture['id']: capture for capture in repo.captures(store)}
         self.by_capture = defaultdict(list)
@@ -120,7 +120,7 @@ def sides(store, runs, pinned=None):
                                     kind='rerun', scorable=True, done=row.get('done', 0), made=row.get('made'), untested=[],
                                     version=row.get('version') or target, flowchart=row.get('flowchart'),
                                     drawing=row.get('drawing'), changes=row.get('changes', []),
-                                    started_from=(published.get(target, {}).get('started_from') if target.startswith('candidate:') else None),
+                                    started_from=row.get('started_from'),
                                     candidate=row.get('candidate')))
         elif key.startswith('candidate:') and row.get('candidate') and row.get('made'):
             out.append(dict(id=key, label=f"candidate: {row['candidate']} · saved spine scans",
@@ -295,11 +295,9 @@ def own_counts(scope):
             for id_ in {r['version'] for r in scope.runs} if id_}
 
 
-def compare(scope, before, after):
-    left = Side(scope, before, draw=True)
-    right = left if before == after else Side(scope, after, draw=True)
+def marked_comparison(scope, left, right):
     score = dict(before=0, after=0, of=0, fixed=0, broken=0, still_right=0, still_wrong=0, unscored=0)
-    marked, moved, reached = [], [], []
+    marked, reached = [], []
     apart = {k: [] for k in ('missing', 'new', 'ambiguous', 'awaiting')}
     for (cid, book), record in scope.records.items():
         mark = record['mark']
@@ -331,6 +329,14 @@ def compare(scope, before, after):
             steps = sorted(set(second.get('untested', [])) - set(first.get('untested', [])))
             if steps:
                 reached.append(dict(capture=cid, book=book, title=row['title'], steps=steps))
+    return score, marked, apart, reached
+
+
+def compare(scope, before, after):
+    left = Side(scope, before, draw=True)
+    right = left if before == after else Side(scope, after, draw=True)
+    score, marked, apart, reached = marked_comparison(scope, left, right)
+    moved = []
     for cid, runs in scope.by_capture.items():
         covered_photos = set()
         for run in runs:

@@ -11,7 +11,7 @@ from unittest.mock import patch
 from zipfile import ZipFile
 
 from shelfscan import books, replay, repo, version
-from shelfscan.store import Conflict, LocalStore, MIGRATING
+from shelfscan.store import CONSOLIDATION, Conflict, LocalStore, MIGRATING
 from shelfscan.tables import LEGACY_SALES_TABLE
 from tools import copy_tables, deploy_preflight, release_check
 from tests import emulator
@@ -118,6 +118,11 @@ class CutoverChecks(unittest.TestCase):
             cli('tools.copy_tables', '--create')
             cli('tools.copy_tables', '--final-copy')
             activate()
+            store.put_json(CONSOLIDATION, {'keep': 'simulated-interrupted-consolidation'})
+            cli('tools.copy_tables', '--snapshot', saved, expected_failure='Finish Capture consolidation')
+            self.assertFalse(store.exists(MIGRATING))
+            self.assertFalse(Path(saved).exists())
+            store.delete(CONSOLIDATION)
             store.tables.create_named((LEGACY_SALES_TABLE,))
             store.tables.service.delete_table(LEGACY_SALES_TABLE)
             settings = {key: environment[key] for key in ('AZURE_STORAGE_CONNECTION_STRING', 'SHELFSCAN_CONTAINER')}

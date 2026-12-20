@@ -45,16 +45,15 @@ def _run(store, rid):
         return None
 
 
-def _book_placements(store, cid):
-    records = books.feedback(store, cid)
+def _book_placements(store, cid, attached):
+    records = books.feedback(store, cid, include=attached)
     runs = repo.list_runs(store, cid)
     sources = books.sources(store, cid, records, {run['id']: run for run in runs})
     placements = []
     for run in runs:
         mapped, _ = books.placed(store, run, records, sources)
-        if mapped:
-            scans = {scan['id']: scan for scan in books.scans(store, run)}
-            placements.append((run, {bid: scans[sid] for bid, sid in mapped.items()}))
+        scans = {scan['id']: scan for scan in books.scans(store, run)} if mapped else {}
+        placements.append((run, {bid: scans[sid] for bid, sid in mapped.items()}))
     return records, sources, placements
 
 
@@ -71,30 +70,38 @@ def _book(ref, linked_runs, placement):
     titles = {source['title']} if source.get('title') else set()
     title, author = source['title'], source['author']
     for run, scans in placements:
-        scan = scans.get(bid)
-        if scan is None:
-            continue
         attached = run['id'] in linked_runs
+        scan = scans.get(bid)
+        result = dict(run=run['id'], date=run['created'], version=run['version'])
+        if scan is None:
+            if attached:
+                outcomes.append(dict(result, unavailable=True))
+            continue
         if latest and not attached:
             continue
         if scan.get('title'):
             titles.add(scan['title'])
-        result = dict(run=run['id'], date=run['created'], version=run['version'], scan=scan['id'],
-                      outcome=scan['outcome'], value=scan.get('value'), reason=scan.get('reason'))
+        result.update(scan=scan['id'], outcome=scan['outcome'], value=scan.get('value'), reason=scan.get('reason'))
         if latest is None:
             latest = result
             title, author = scan['title'] or title, scan['author']
         if attached:
             outcomes.append(result)
+    outcomes.extend({'run': rid, 'unavailable': True} for rid, run in sorted(linked_runs.items()) if run is None)
     return dict(ref, title=title, titles=sorted(titles), author=author, mark=record['mark'],
                 source_run=source_rid, spine_scan=source['id'],
                 outcomes=outcomes or ([latest] if latest else []), latest_outcome=latest)
 
 
 def describe_books(store, refs):
-    linked = {ref['id'] for ref in refs if ref['kind'] == 'run'}
     requested = [ref for ref in refs if ref['kind'] == 'book']
-    placements = {cid: _book_placements(store, cid) for cid in {ref['capture'] for ref in requested}}
+    if not requested:
+        return []
+    linked = {ref['id']: _run(store, ref['id']) for ref in refs if ref['kind'] == 'run'}
+    attached = {}
+    for ref in requested:
+        attached.setdefault(ref['capture'], set()).add(ref['book'])
+    placements = {cid: _book_placements(store, cid, ids) for cid, ids in attached.items()}
     return [_book(ref, linked, placements[ref['capture']]) for ref in requested]
 
 
@@ -146,8 +153,8 @@ def _photos_and_steps(store, run, scan, folder, *, photos, steps):
         results = repo.load_results(store, cid, rid) or {}
         observed = {row['file']: row for row in results.get('photos', [])}
         output = {}
+        entry = next((entry for entry in version.entries() if entry['id'] == run['version']), None)
         for row in scans:
-            entry = next((entry for entry in version.entries() if entry['id'] == run['version']), None)
             if not entry:
                 output[row['id']] = paths.get('spine_scans', {}).get(row['id'])
                 continue
@@ -174,7 +181,8 @@ def _private_export(store, cid, refs, folder, *, photos, steps, run_books):
             else:
                 selections.add((ref['source_run'], ref['spine_scan']))
                 for outcome in ref['outcomes']:
-                    selections.add((outcome['run'], outcome['scan']))
+                    if not outcome.get('unavailable'):
+                        selections.add((outcome['run'], outcome['scan']))
                 if latest := ref.get('latest_outcome'):
                     selections.add((latest['run'], latest['scan']))
         for rid, sid in sorted(selections, key=lambda item: (item[0], item[1] or '')):
@@ -260,10 +268,14 @@ def preview(store, cid, after, text, add, drop):
     scores = []
     for name in sorted({row['candidate'] for key, row in candidates.items() if key in attached}):
         key = replay.candidate_key(name)
-        report = compare.compare(scope, latest['id'], key)
-        candidate = next((side for side in report['sides'] if side['id'] == key and side['version'] in attached), None)
-        if candidate is None or key not in report['drawings']:
+        try:
+            side = compare.Side(scope, key, draw=True)
+        except NotFound:
             continue
+        candidate = side.metadata
+        if candidate.get('version') not in attached or not candidate.get('chart'):
+            continue
+        score, _, _, _ = compare.marked_comparison(scope, latest_side, side)
         ref_key = f"flowchart:{candidate['version']}"
         others = []
         for other, _, _ in store.tables.rows('references', row_key=ref_key, columns=()):
@@ -274,7 +286,7 @@ def preview(store, cid, after, text, add, drop):
             except NotFound:
                 continue
         scores.append({'candidate': name, 'version': candidate['version'], 'made': candidate['made'],
-                       'started_from': candidate.get('started_from'), 'score': report['score'],
+                       'started_from': candidate.get('started_from'), 'score': score,
                        'other_conversations': others})
     return dict(id=cid, title=plan.conversation['title'], sent=False, text=plan.text, after=after, references=refs,
                 latest=latest['id'], candidates=scores, unscored_books=unscored)
@@ -323,7 +335,7 @@ def main():
     show.add_argument('--photos', action='store_true')
     show.add_argument('--steps', action='store_true')
     show.add_argument('--books', action='store_true')
-    reply = sub.add_parser('reply', help='Preview an answer, or save it with --send')
+    reply = sub.add_parser('reply', help='Preview an answer, or save it with --send', allow_abbrev=False)
     reply.add_argument('id')
     reply.add_argument('--after', required=True)
     reply.add_argument('--text', required=True)
@@ -357,6 +369,9 @@ def main():
                 else:
                     result['published_candidates'] = [branch for branch in args.candidate if branch in published]
         print(json.dumps(result, ensure_ascii=True))
+        return 1
+    except conversations.UnsentReply as exc:
+        print(json.dumps({'error': str(exc), 'sent': False, 'reference_effects': exc.effects}))
         return 1
     except conversations.UnconfirmedReply as exc:
         result = {'error': str(exc), 'sent': None}

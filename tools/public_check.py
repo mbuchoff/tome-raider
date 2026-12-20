@@ -59,6 +59,15 @@ def _json_token(match):
     return token
 
 
+def conversation_header(filename, row):
+    path = PurePosixPath(filename)
+    return (path.parts[-3:-1] == ('conversations', 'conversation')
+            and re.fullmatch(r'[a-f0-9]{32}\.json', path.name)
+            and isinstance(row, dict) and {'title', 'status'} <= row.keys() <= {'title', 'status', 'seen'}
+            and isinstance(row['title'], str) and row['status'] in ('open', 'closed')
+            and isinstance(row.get('seen', ''), str))
+
+
 def private_blob(filename, data):
     if SECRET.search(data):
         return True
@@ -67,7 +76,8 @@ def private_blob(filename, data):
         return True
     if suffix == '.json':
         try:
-            return private_payload(json.loads(data))
+            value = json.loads(data)
+            return conversation_header(filename, value) or private_payload(value)
         except (UnicodeDecodeError, ValueError):
             return False
     if suffix in ('.log', '.jsonl', '.ndjson', '.txt'):

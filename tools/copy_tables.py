@@ -10,7 +10,7 @@ import secrets
 from shelfscan import books, flowchart, sale_files, repo, replay, version
 from shelfscan.anthologies import Collections
 from shelfscan.sale_prices import DATA
-from shelfscan.store import BlobStore, Conflict, LocalStore, MIGRATING, NotFound, open_store, rollout_owner
+from shelfscan.store import BlobStore, Conflict, LocalStore, MIGRATING, NotFound, open_store, require_no_consolidation, rollout_owner
 
 CUTOVER = 'migration/table-switch.json'
 FINAL_COPY = 'migration/final-copy.json'
@@ -443,6 +443,7 @@ def main():
             raise ValueError('The destination blob container must already exist')
         destination.tables.create()
     with destination.mutate(maintenance=True) as own:
+        require_no_consolidation(destination)
         if args.snapshot:
             from tools.deploy_preflight import check_work
 
