@@ -40,6 +40,9 @@ export async function json(url, payload, method = payload === undefined ? 'GET' 
     options.body = JSON.stringify(payload);
   }
   const response = await fetch(url, options);
+  if (response.redirected && new URL(response.url).pathname === '/login') {
+    throw new Error('Sign in again to use Tome Raider.');
+  }
   if (!response.ok || response.redirected) {
     const detail = response.headers.get('Content-Type')?.includes('application/json') ? await response.json() : {};
     throw new Error(detail.error || `Request failed (${response.status}).`);

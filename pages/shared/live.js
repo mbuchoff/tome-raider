@@ -86,9 +86,11 @@ async function connect() {
   }
 }
 
+export const initialConversations = tab && !initialDelay ? refreshConversations() : Promise.resolve([]);
+
 if (tab) {
-  if (!initialDelay) refreshConversations().catch(() => {});
-  else setTimeout(() => refreshConversations().catch(() => {}), initialDelay);
+  initialConversations.catch(() => {});
+  if (initialDelay) setTimeout(() => refreshConversations().catch(() => {}), initialDelay);
   schedule(initialDelay);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') {

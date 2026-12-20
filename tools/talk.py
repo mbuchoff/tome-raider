@@ -192,9 +192,20 @@ def remove_deleted_exports(store, folder):
                 shutil.rmtree(directory)
 
 
+
+def _latest_release(store):
+    releases = replay.released_publications(store)
+    if not releases:
+        return flowchart.presentation(version.current())
+    latest = max(releases.values(), key=lambda row: version.label_order(row['label']))
+    entry = next((entry for entry in version.entries() if entry['id'] == latest['version']), None)
+    if entry:
+        return dict(flowchart.presentation(entry), label=latest['label'])
+    return {'id': latest['version'], 'label': latest['label'], 'flowchart': latest.get('flowchart')}
+
 def preview(store, cid, after, text, add, drop):
     row, text, _, _, refs, published = conversations.reply_plan(store, cid, after, text, add, drop)
-    latest = version.current()
+    latest = _latest_release(store)
     scope = compare.Scope(store)
     latest_side = compare.Side(scope, latest['id'])
     unscored = []
@@ -235,7 +246,7 @@ def _command(store, args):
         row = conversations.detail(store, args.id, at=args.at, after=args.after)
         row['id'] = args.id
         row['references'] = describe_references(store, row['references'])
-        row['latest'] = flowchart.presentation(version.current())
+        row['latest'] = _latest_release(store)
         if args.photos or args.steps or args.books:
             row['files'] = _private_export(store, args.id, row['references'], args.files,
                                             photos=args.photos, steps=args.steps, run_books=args.books)

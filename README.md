@@ -160,7 +160,8 @@ mark notes, photo ids, titles from other books and text from other conversations
   and point the Version's `sales_data` at its id. Published drawings, Version ids and Sales data assignments are immutable.
 - Use `python -m tests.versions_check` to verify the rule fingerprint. The check prints the new fingerprint for a
   version entry when the rules change. A comment-only tidy-up can update the newest entry’s fingerprint.
-- Run `python -m tools.replay --candidate BRANCH` from the candidate's checkout to publish a free comparison.
+- After approval, run `python -m tools.replay --azure --candidate BRANCH` from the candidate's checkout to publish its
+  free comparison to the shop's Compare page.
   For a paid candidate, `python -m tools.replay --paid BRANCH` prints the estimate first. Add `--confirm-paid --quote QUOTE` using the returned quotation to start the priced work. Resume a saved job with
   `--confirm-paid` and its original limits. The Mac uses its separate daily ledger.
 - `deploy.sh` expects the resources to exist. It checks committed code, verifies a free replay against the pinned

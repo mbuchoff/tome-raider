@@ -31,6 +31,12 @@ def about(store, partition):
     return decode(row, ABOUT_JSON)
 
 
+
+def released_publications(store):
+    """The free replays stored under their release ids."""
+    return {key: decode(row, ABOUT_JSON) for key, _, row in store.tables.rows('compare', row_key='about')
+            if key == row.get('version') and row.get('label')}
+
 def paid_changes(entry, chart):
     by_id = {n['id']: n for n in chart['nodes'] if n['kind'] == 'pay'}
     current_nodes = {node['id'] for node in chart['nodes']}

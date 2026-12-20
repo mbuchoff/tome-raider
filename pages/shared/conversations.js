@@ -1,6 +1,6 @@
 import {date, decision, json, publicationDate, runURL, versionURL} from './common.js';
 import {escape, renderFlowchart, wireFlowchart} from './flowchart.js';
-import {refreshConversations} from './live.js';
+import {initialConversations, refreshConversations} from './live.js';
 
 const params = new URLSearchParams(location.search);
 let cid = params.get('id');
@@ -28,6 +28,7 @@ const names = {sme: 'You', agent: 'Agent'};
 let current, refs = [], summaries = [], active = 'book', selecting = false;
 let referenceRead = 0, detailRead = 0, seen = '', queuedSeen = '';
 let versionData, markedData, runData, compareData;
+let pendingCards, cardsMarkup;
 const runs = new Map();
 
 function say(text, error = false) {
@@ -51,6 +52,10 @@ function list(rows) {
     ${closed.length ? `<h2>Closed</h2>${closed.map(entry).join('')}` : ''}`;
   if (nav.innerHTML !== markup && !focused) nav.innerHTML = markup;
 }
+
+nav.addEventListener('focusout', () => queueMicrotask(() => {
+  if (!nav.contains(document.activeElement)) list(summaries);
+}));
 
 function readList() {
   return refreshConversations().then(list);
@@ -186,6 +191,9 @@ function setupSidebar() {
     <section id="references-panel" role="tabpanel"><div class="reference-actions">
       <button type="button" data-add>Add</button></div><div data-picker></div><div data-cards></div></section>`;
   sidebar.addEventListener('click', sidebarClick);
+  sidebar.addEventListener('focusout', () => queueMicrotask(() => {
+    if (pendingCards) showCards(...pendingCards);
+  }));
   sidebar.addEventListener('keydown', event => {
     if (!event.target.matches('[role=tab]') || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
     const keys = Object.keys(types);
@@ -197,6 +205,17 @@ function setupSidebar() {
     chooseTab(keys[next]);
   });
   updateSidebar();
+}
+
+function showCards(cards, markup, seq) {
+  if (seq !== referenceRead || markup === cardsMarkup) return;
+  if (cards.contains(document.activeElement)) {
+    pendingCards = [cards, markup, seq];
+    return;
+  }
+  pendingCards = undefined;
+  cardsMarkup = markup;
+  cards.innerHTML = markup;
 }
 
 async function updateSidebar() {
@@ -215,9 +234,9 @@ async function updateSidebar() {
   try {
     const html = active === 'flowchart' ? await flowchartCards(items) :
       await Promise.all(items.map(active === 'book' ? bookCard : runCard));
-    if (seq === referenceRead) cards.innerHTML = html.join('') || `<p>No ${types[active].toLowerCase()} attached.</p>`;
+    showCards(cards, html.join('') || `<p>No ${types[active].toLowerCase()} attached.</p>`, seq);
   } catch {
-    if (seq === referenceRead) cards.textContent = 'References could not be loaded.';
+    showCards(cards, '<p>References could not be loaded.</p>', seq);
   }
 }
 
@@ -225,6 +244,7 @@ function chooseTab(kind) {
   if (active === kind) return;
   active = kind;
   closePicker();
+  cardsMarkup = undefined;
   sidebar.querySelector('[data-cards]').textContent = 'Loading…';
   updateSidebar();
 }
@@ -363,12 +383,10 @@ function newConversation() {
 
 const messageObserver = new IntersectionObserver(entries => {
   if (document.visibilityState !== 'visible') return;
-  for (const entry of entries) {
-    if (entry.isIntersecting && entry.intersectionRect.height >= Math.min(entry.boundingClientRect.height, 32)) {
-      see(entry.target.dataset.at);
-    }
-  }
-}, {threshold: [0, .1, .5, 1]});
+  const visible = entries.filter(entry => entry.isIntersecting &&
+    entry.intersectionRect.height >= Math.min(entry.boundingClientRect.height, 32));
+  see(visible.map(entry => entry.target.dataset.at).sort().at(-1));
+}, {threshold: [0, .002, .01, .05, .1, .5, 1]});
 
 async function see(at) {
   if (!at || at <= seen || at <= queuedSeen) return;
@@ -498,7 +516,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 try {
-  await readList();
+  list(await initialConversations);
   if (!cid && !adding) {
     cid = (summaries.find(row => row.status === 'open' && row.unread) ||
            summaries.find(row => row.status === 'open') || summaries[0])?.id;

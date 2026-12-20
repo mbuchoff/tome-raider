@@ -233,7 +233,9 @@ def reply_plan(store, cid, after, text, add, drop):
         raise Conflict('The message you read is unavailable. Read the conversation again.')
     if any(message['from'] == 'sme' and message['at'] > after for message in history):
         raise Conflict('The SME sent a newer message. Read it before replying.')
-    published = {row['candidate']: row for row in candidates(store).values() if row['version'] not in released()}
+    published_releases = replay.released_publications(store)
+    published = {row['candidate']: row for row in candidates(store).values()
+                 if row['version'] not in published_releases}
     additions, removals = set(add), set(drop)
     if additions & removals:
         raise ValueError('Choose either add or drop for each candidate')
@@ -241,7 +243,7 @@ def reply_plan(store, cid, after, text, add, drop):
         raise NotFound('Publish the candidate before attaching it')
     present_ids = {ref['id'] for ref in present if ref['kind'] == 'flowchart'}
     for name in removals:
-        if name not in published and (name in released() or name not in present_ids):
+        if name not in published and (name in published_releases or name not in present_ids):
             raise NotFound('Candidate unavailable. Use its branch name or the id of its missing flowchart.')
     remove_ids = {published[name]['version'] if name in published else name for name in removals}
     next_refs = {reference_key(ref): ref for ref in present

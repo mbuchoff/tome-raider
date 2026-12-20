@@ -33,6 +33,7 @@ class CandidateCommandChecks(unittest.TestCase):
                              ('fixture-catalogue.json', 'catalogue')], root / 'cache', data_dir=Path(version.HERE, 'data'))
             run = seed_run(store, '#abc')
             books.update(store, run, '1-1', mark_fields={'should_pull': True})
+            published = replay.publish(store, released, {f"{run['id']}_1-1": {'outcome': 'skipped'}})
             env = dict(os.environ, SHELFSCAN_HOME=str(root), PYTHONDONTWRITEBYTECODE='1')
             env.pop('AZURE_STORAGE_CONNECTION_STRING', None)
 
@@ -81,9 +82,17 @@ class CandidateCommandChecks(unittest.TestCase):
             self.assertEqual(about['started_from'], released['id'])
             self.assertEqual(about['chart'], flowchart.read(drawing))
             self.assertIn(f"{run['id']}_1-1", rows)
-            self.assertIsNone(replay.about(store, released['id']))
+            self.assertEqual(replay.about(store, released['id'])['made'], published['made'])
             conversation = conversations.start(store, 'Proposal fixture', 'A made-up question', [])
             first, = conversations.messages(store, conversation)
+            preview_line = [sys.executable, '-m', 'tools.talk', '--local', store.root, 'reply', conversation,
+                            '--after', first['at'], '--candidate', BRANCH, '--text', 'A made-up answer']
+            previewed = subprocess.run(preview_line, cwd=checkout, env=env, text=True, capture_output=True, timeout=20)
+            self.assertEqual(previewed.returncode, 0, previewed.stdout + previewed.stderr)
+            preview = json.loads(previewed.stdout)
+            self.assertEqual(preview['latest'], released['id'])
+            self.assertEqual(preview['candidates'][0]['version'], entry['id'])
+            self.assertEqual(conversations.messages(store, conversation), [first])
             _, saved = conversations.reply(store, conversation, first['at'], 'A made-up answer', [BRANCH])
             self.assertEqual(saved, [{'kind': 'flowchart', 'id': entry['id']}])
             release = subprocess.run([sys.executable, '-m', 'tools.replay', '--local', store.root],

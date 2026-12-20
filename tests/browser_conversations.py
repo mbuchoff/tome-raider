@@ -1,6 +1,7 @@
 """Exercise the SME's conversation page and a reply sent through the Web PubSub SDK."""
 import argparse
 from contextlib import nullcontext
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
@@ -9,7 +10,7 @@ import secrets
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
-from time import monotonic
+from time import monotonic, sleep
 from urllib.parse import urlencode, urlsplit
 
 from playwright.sync_api import expect, sync_playwright
@@ -73,7 +74,14 @@ def exercise_page(browser, root, passcode, store, axe):
     page.get_by_role('textbox', name='Title').fill('Revised fixture')
     page.get_by_role('button', name='Save title').click()
     expect(page.get_by_role('heading', name='Revised fixture')).to_be_visible()
-    page.get_by_role('textbox', name='Write to the agent').fill('A follow-up')
+    draft = page.get_by_role('textbox', name='Write to the agent')
+    draft.fill('A follow-up')
+    page.context.clear_cookies()
+    page.get_by_role('button', name='Send', exact=True).click()
+    expect(page.locator('#conversation-status')).to_contain_text('Sign in again')
+    expect(draft).to_have_value('A follow-up')
+    restored = page.request.post('/login', form={'passcode': passcode})
+    assert restored.ok
     page.get_by_role('button', name='Send', exact=True).click()
     expect(page.get_by_text('A follow-up', exact=True)).to_be_visible()
     page.get_by_role('button', name='Close', exact=True).click()
@@ -212,6 +220,117 @@ def candidate_page(browser, root, passcode, store, home, axe):
     conversations.change(store, cid, 'status', 'closed')
     conversations.delete(store, cid)
 
+
+
+def busy_note_keeps_the_live_badge(browser, root, passcode, store, home):
+    run = seed_run(store, '#dedfc9')
+    capture = run['capture_id']
+    busy = repo.start_run(store, capture, 2, paid_job='browser-fixture')
+    repo.save_run(store, dict(busy, status='running'))
+    cid = conversations.start(store, 'Busy page fixture', 'A made-up question', [])
+    first, = conversations.messages(store, cid)
+    page = sign_in(browser, root, passcode)
+    page.add_init_script("""
+      const OriginalSocket = window.WebSocket;
+      window.WebSocket = class extends OriginalSocket {
+        constructor(...args) {
+          super(...args);
+          sessionStorage.liveAttempts = String(Number(sessionStorage.liveAttempts || 0) + 1);
+          this.addEventListener('open', () => { window.liveConnected = true; });
+        }
+      };
+    """)
+    page.clock.install()
+    try:
+        page.goto(f"/captures/{capture}/images/1?run={run['id']}")
+        for _ in range(3):
+            page.locator('#busy-run').wait_for(state='attached')
+            with page.expect_navigation():
+                page.clock.run_for(4000)
+        assert page.evaluate('Number(sessionStorage.liveAttempts || 0)') == 0
+        page.get_by_text('Glass Meridian · skipped', exact=True).click()
+        note = page.get_by_role('textbox', name='Note')
+        note.fill('Keep this unsaved note')
+        note.blur()
+        page.clock.run_for(10001)
+        deadline = monotonic() + 5
+        while monotonic() < deadline:
+            if page.evaluate('window.liveConnected === true'):
+                break
+            sleep(.025)
+        else:
+            raise AssertionError('The page with the draft did not open a live connection')
+        sent = cli_reply(home, cid, first['at'], 'An answer while the image is busy.')
+        assert sent['notified']
+        expect(page.get_by_role('link', name='Conversations, 1 unread')).to_be_visible()
+        expect(note).to_have_value('Keep this unsaved note')
+    finally:
+        page.close()
+        store.tables.delete('runs', 'run', busy['id'])
+        conversations.change(store, cid, 'status', 'closed')
+        conversations.delete(store, cid)
+
+def retry_spacing(browser, root, passcode, service):
+    page = sign_in(browser, root, passcode)
+    page.add_init_script("""
+      const OriginalSocket = window.WebSocket;
+      window.fixtureSockets = [];
+      window.WebSocket = class extends OriginalSocket {
+        constructor(...args) {
+          super(...args);
+          const observed = {closed: false, opened: false};
+          window.fixtureSockets.push(observed);
+          this.addEventListener('close', () => { observed.closed = true; });
+          this.addEventListener('open', () => { observed.opened = true; });
+        }
+      };
+    """)
+    instant = datetime.now(timezone.utc)
+    page.clock.install(time=instant)
+    page.clock.pause_at(instant + timedelta(seconds=1))
+    service.allow_connections = False
+
+    def count():
+        return page.evaluate('window.fixtureSockets.length')
+
+    def wait_for_socket(index, event):
+        deadline = monotonic() + 3
+        while monotonic() < deadline:
+            if page.evaluate('([index, event]) => window.fixtureSockets[index]?.[event]', [index, event]):
+                return
+            sleep(.025)
+        raise AssertionError(f'WebSocket attempt {index + 1} never reported {event}')
+
+    try:
+        page.goto('/runs')
+        page.clock.run_for(1)
+        wait_for_socket(0, 'closed')
+        delays = [5000, 10000, 20000, 40000, 80000, 160000, *([300000] * 11)]
+        assert sum(delays) > 3600000
+        for attempt, delay in enumerate(delays, 1):
+            page.clock.run_for(delay - 1)
+            assert count() == attempt, f'WebSocket retried before {delay} ms'
+            page.clock.run_for(1)
+            wait_for_socket(attempt, 'closed')
+
+        page.evaluate("""() => {
+          Object.defineProperty(document, 'visibilityState', {value: 'hidden', configurable: true});
+          document.dispatchEvent(new Event('visibilitychange'));
+        }""")
+        attempts = count()
+        page.clock.run_for(360000)
+        assert count() == attempts
+        service.allow_connections = True
+        page.evaluate("""() => {
+          delete document.visibilityState;
+          document.dispatchEvent(new Event('visibilitychange'));
+        }""")
+        page.clock.run_for(1)
+        wait_for_socket(attempts, 'opened')
+    finally:
+        service.allow_connections = True
+        page.close()
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--axe', type=Path, required=True)
@@ -244,6 +363,9 @@ def main():
                 exercise_page(browser, root, passcode, store, args.axe)
                 candidate_page(browser, root, passcode, store, home, args.axe)
             check_live(browser, root, passcode, store, home, service)
+            if service:
+                retry_spacing(browser, root, passcode, service)
+                busy_note_keeps_the_live_badge(browser, root, passcode, store, home)
             browser.close()
     print('Browser conversations passed with the real test hub.' if args.real_service else
           'Browser conversations passed with the local Web PubSub service.')

@@ -6,13 +6,13 @@ import unittest
 from unittest.mock import patch
 
 from shelfscan import books, conversations, flowchart, repo, version
-from shelfscan.store import LocalStore
+from shelfscan.store import Conflict, LocalStore
 from tools.consolidate import consolidate
 from tests import emulator
 
 
 class ConsolidateTests(unittest.TestCase):
-    def test_merging_captures_with_identical_photos_keeps_both_runs_the_newer_mark_and_the_newer_book_star(self):
+    def test_retrying_a_capture_merge_preserves_both_runs_and_the_newest_feedback_and_repairs_the_book_reference(self):
         Path('var').mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir='var') as root:
             store = emulator.store() if os.getenv('SHELFSCAN_TEST_AZURITE') == '1' else LocalStore(Path(root) / 'store')
@@ -49,14 +49,27 @@ class ConsolidateTests(unittest.TestCase):
                 {'kind': 'book', 'capture': duplicate, 'book': duplicate_book},
             ])
             conversations.change(store, attached, 'status', 'closed')
+            open_conversation = conversations.start(store, 'Another outcome', 'A fixture conversation', [])
             other_book = books.update(store, moved, '1-2', mark_fields={'note': 'Different spine'})['book']
             self.assertIn([kept, duplicate], consolidate(store, log=lambda _: None))
+            delete = store.tables.delete
+            def interrupt(table, partition, key, **options):
+                if table == 'references' and key.startswith(f'book:{duplicate}:'):
+                    raise OSError('Interrupted at the book reference transfer')
+                return delete(table, partition, key, **options)
+            with patch.object(store.tables, 'delete', side_effect=interrupt):
+                with self.assertRaises(OSError):
+                    consolidate(store, apply=True, log=lambda _: None)
+            with self.assertRaisesRegex(Conflict, 'undergoing maintenance'):
+                conversations.change_reference(store, open_conversation, {'kind': 'book', 'capture': duplicate, 'book': duplicate_book},
+                                                adding=True)
             consolidate(store, apply=True, log=lambda _: None)
             self.assertEqual(repo.resolve_alias(store, duplicate), kept)
             self.assertEqual(conversations.references(store, attached), [
                 {'kind': 'book', 'capture': kept, 'book': original_book},
             ])
             self.assertEqual(conversations.conversation(store, attached)['status'], 'closed')
+            self.assertEqual(conversations.references(store, open_conversation), [])
             self.assertEqual({run['id'] for run in repo.list_runs(store, kept)}, {keeper['id'], moved['id']})
             for run, results, paths, annotation in reports:
                 with self.subTest(run=run['id']):

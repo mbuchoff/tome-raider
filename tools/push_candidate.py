@@ -91,11 +91,11 @@ def _remote(store):
 
 
 def push(store, cid):
-    head = git('rev-parse', '--verify', 'HEAD^{commit}')
     branch = git('branch', '--show-current')
     if not branch or branch == 'main':
         raise Conflict('Check out the candidate branch before pushing')
     replay.candidate_key(branch)
+    head = git('rev-parse', '--verify', f'refs/heads/{branch}^{{commit}}')
     _remote(store)
     phrases = conversation_phrases(store, cid)
     _check_text(branch, phrases)
