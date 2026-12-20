@@ -323,7 +323,7 @@ async function saveFrom(button, work) {
 }
 
 function composer(label, button) {
-  return `<form data-message><label>${label}<textarea name="text" required maxlength="10000"></textarea></label>
+  return `<form data-message><label>${label}<textarea name="text" required></textarea></label>
     <button class="primary" type="submit">${button}</button></form>`;
 }
 
@@ -334,8 +334,8 @@ function newConversation() {
   if (initial) refs.push(initial);
   const open = summaries.filter(row => row.status === 'open');
   body.innerHTML = `<h2>New conversation</h2><form data-start>
-    <label>Title<input name="title" required maxlength="100"></label>
-    <label>Message<textarea name="text" required maxlength="10000"></textarea></label>
+    <label>Title<input name="title" required></label>
+    <label>Message<textarea name="text" required></textarea></label>
     <button class="primary" type="submit">Start conversation</button></form>
     ${initial && open.length ? `<form data-join>
       <label>Or add to an open conversation<select name="conversation">
@@ -404,7 +404,7 @@ function setupConversation() {
   body.innerHTML = `<h2 data-title></h2><div class="controls">
     <span data-turn></span><button type="button" data-rename>Rename</button>
     <button type="button" data-toggle></button><button type="button" data-delete>Delete</button></div>
-    <form data-title-form hidden class="inline-form"><label>Title<input name="title" required maxlength="100"></label>
+    <form data-title-form hidden class="inline-form"><label>Title<input name="title" required></label>
       <div class="controls"><button type="submit">Save title</button><button type="button" data-cancel>Cancel</button></div></form>
     <ol class="messages" aria-label="Messages"></ol>${composer('Write to the agent', 'Send')}`;
   const form = body.querySelector('[data-message]');
@@ -470,11 +470,10 @@ async function refreshDetail({announce = false, updateList = true} = {}) {
   if (!open) closePicker();
   renderMessages(data.messages);
   const previousAt = previous?.messages.at(-1)?.at || '';
-  if (announce) {
-    const replyArrived = data.messages.some(message => message.from === 'agent' && message.at > previousAt);
-    say(replyArrived ? 'New agent reply.' : '');
-  }
-  if (!previous || JSON.stringify(refs) !== JSON.stringify(data.references) || previous.status !== data.status || announce) {
+  const replyArrived = data.messages.some(message => message.from === 'agent' && message.at > previousAt);
+  if (announce && replyArrived) say('New agent reply.');
+  else if (status.textContent === 'Loading agent reply…') say('');
+  if (!previous || JSON.stringify(refs) !== JSON.stringify(data.references) || previous.status !== data.status || replyArrived) {
     refs = data.references;
     markedData = compareData = versionData = undefined;
     runs.clear();
@@ -486,7 +485,7 @@ async function refreshDetail({announce = false, updateList = true} = {}) {
 document.addEventListener('conversation-update', ({detail}) => {
   detail.rows.then(list).catch(() => {});
   if (!cid || (detail.conversation && detail.conversation !== cid)) return;
-  if (detail.conversation) say('Loading agent reply…');
+  if (detail.conversation && !queuedSeen) say('Loading agent reply…');
   refreshDetail({announce: Boolean(current), updateList: false}).catch(error => say(error.message, true));
 });
 

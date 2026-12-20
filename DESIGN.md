@@ -1,4 +1,4 @@
-# Captures, Runs and feedback
+# Captures, Runs, feedback and conversations
 
 The [glossary](GLOSSARY.md) defines the terms used by the app. Blob and table clients come from the same store
 configuration. The local folder stand-in stores each table row as a separate JSON file.
@@ -13,7 +13,10 @@ configuration. The local folder stand-in stores each table row as a separate JSO
 | marks | mark | capture id and Book id | Optional Boolean answer, note, date |
 | stars | run or book | Run id or capture id and Book id | Date |
 | salesdata | sales data id | file name | File role, order, SHA-256, count and sale dates |
-| compare | version, candidate, reread job or label reservation | generation, Run and spine scan id, job key or about | Replay outcomes and paths, reread progress and reserved labels |
+| compare | version, candidate, reread job or label reservation | generation, Run and spine scan id, job key or about | Replay outcomes and paths, reread progress, reserved labels and the release a candidate started from |
+| conversations | conversation | conversation id | Title, open or closed, last agent reply visible to the SME |
+| messages | conversation id | UTC timestamp at microsecond precision | Sender and text |
+| references | conversation id | Book key, Run id or Version id with its kind | The key identifies the attached item |
 
 Values with nested data use JSON text. Run and capture settings are stored once each. Results contain each spine scan
 in photo order. A spine scan id uses its Capture photo number and its position among the readings of that photo.
@@ -48,3 +51,20 @@ job item. The ledger is checked before each fresh read and a malformed ledger pa
 shop rereads are ordinary Runs. A Mac candidate instead keeps its artifacts in the candidate namespace until a
 successful deployment promotes the matching reads. Candidate settings, photo fingerprints, source Runs and version
 metadata must match before promotion.
+
+## Conversations
+
+The website and the agent's command share validation and the write lock used by feedback and capture consolidation.
+A message timestamp is later than the last message even if the writers' clocks disagree. The list projects only
+the message sender and timestamp to derive the newest message and unread reply. The app saves a reply's seen state
+only when its page reports the exact timestamp. A Web PubSub notice carries the conversation id. The signed-in app
+reloads conversation text and state over HTTP.
+
+The conversation row is written last when starting and removed last when deleting. An interrupted start stays out of
+the list, and an interrupted delete can be retried. Agent replies save idempotent reference changes before the message.
+Closing prevents new messages and reference changes. Consolidation moves attached Books using the same mapping as
+their marks, including Books attached to a closed conversation.
+
+A Flowchart Reference keeps the same Version id as a Candidate moves into the release list. Publication checks id
+ownership under a shared publisher lock and stores the candidate's detailed drawing separately from the drawing used
+to score a replay.

@@ -180,11 +180,13 @@ def change(store, cid, field, value):
             if seen['from'] != 'agent':
                 raise ValueError('Choose the time of an agent reply')
             if value <= row.get('seen', ''):
-                return
+                return False
         else:
             raise ValueError('Choose title, status or seen')
-        if row.get(field) != value:
-            store.tables.put('conversations', PARTITION, cid, dict(row, **{field: value}))
+        if row.get(field) == value:
+            return False
+        store.tables.put('conversations', PARTITION, cid, dict(row, **{field: value}))
+        return True
 
 
 def change_reference(store, cid, ref, *, adding):

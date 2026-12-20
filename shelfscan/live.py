@@ -13,9 +13,13 @@ log = logging.getLogger(__name__)
 
 @lru_cache(maxsize=4)
 def _client(connection, hub):
-    return WebPubSubServiceClient.from_connection_string(
-        connection, hub=hub, retry_total=0, connection_timeout=5, read_timeout=10,
-    )
+    try:
+        return WebPubSubServiceClient.from_connection_string(
+            connection, hub=hub, retry_total=0, connection_timeout=5, read_timeout=10,
+        )
+    except (KeyError, ValueError) as exc:
+        log.warning('Invalid Web PubSub configuration (%s)', type(exc).__name__)
+        return None
 
 
 def client():

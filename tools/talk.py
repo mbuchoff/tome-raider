@@ -52,26 +52,37 @@ def _book(store, ref, linked_runs):
     if bid not in source:
         return dict(ref, unavailable=True, mark=record['mark'])
     scan, source_rid = source[bid]
-    outcomes = []
-    for rid in linked_runs or [source_rid]:
-        run = _run(store, rid)
-        if not run or run['capture_id'] != cid:
-            continue
+    def outcome(run):
         mapped, _ = books.placed(store, run, {(cid, bid): record}, source)
         selected = next((row for row in books.scans(store, run) if row['id'] == mapped.get(bid)), None)
         if selected:
-            outcomes.append(dict(run=rid, date=run['created'], version=run['version'], scan=selected['id'],
-                                 outcome=selected['outcome'], value=selected.get('value'), reason=selected.get('reason')))
-    if not outcomes and linked_runs:
-        return _book(store, ref, [])
+            return dict(run=run['id'], date=run['created'], version=run['version'], scan=selected['id'],
+                        outcome=selected['outcome'], value=selected.get('value'), reason=selected.get('reason'))
+        return None
+
+    outcomes, latest = [], None
+    linked = set(linked_runs)
+    for run in repo.list_runs(store, cid):
+        if latest and not linked:
+            break
+        attached = run['id'] in linked
+        linked.discard(run['id'])
+        if not latest or attached:
+            result = outcome(run)
+            if result:
+                latest = latest or result
+                if attached:
+                    outcomes.append(result)
     return dict(ref, title=scan['title'], author=scan['author'], mark=record['mark'],
-                source_run=source_rid, spine_scan=scan['id'], outcomes=outcomes)
+                source_run=source_rid, spine_scan=scan['id'],
+                outcomes=outcomes or ([latest] if latest else []), latest_outcome=latest)
 
 
 def describe_references(store, refs):
     linked = [ref['id'] for ref in refs if ref['kind'] == 'run']
-    available = conversations.candidates(store)
-    released = {entry['id']: entry for entry in version.entries()}
+    includes_flowchart = any(ref['kind'] == 'flowchart' for ref in refs)
+    available = conversations.candidates(store) if includes_flowchart else {}
+    released = {entry['id']: entry for entry in version.entries()} if includes_flowchart else {}
     result = []
     for ref in refs:
         if ref['kind'] == 'book':
@@ -141,6 +152,8 @@ def _private_export(store, cid, refs, folder, *, photos, steps, run_books):
                 selections.add((ref['source_run'], ref['spine_scan']))
                 for outcome in ref['outcomes']:
                     selections.add((outcome['run'], outcome['scan']))
+                if latest := ref.get('latest_outcome'):
+                    selections.add((latest['run'], latest['scan']))
         for rid, sid in sorted(selections, key=lambda item: (item[0], item[1] or '')):
             run = _run(store, rid)
             if not run:

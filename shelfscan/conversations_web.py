@@ -11,6 +11,12 @@ def store():
     return current_app.config['STORE']
 
 
+@bp.after_request
+def no_cache(response):
+    response.headers['Cache-Control'] = 'private, no-store'
+    return response
+
+
 @bp.errorhandler(NotFound)
 def missing(exc):
     return {'error': 'The conversation or reference is unavailable.'}, 404
@@ -35,7 +41,7 @@ def page():
 
 @bp.get('/live.json')
 def live_url():
-    return {'url': live.access_url()}, 200, {'Cache-Control': 'private, no-store'}
+    return {'url': live.access_url()}
 
 
 @bp.get('/conversations.json')
@@ -65,7 +71,9 @@ def change(cid):
     if len(data) != 1:
         raise ValueError('Choose one of title, status or seen')
     field, value = next(iter(data.items()))
-    conversations.change(store(), cid, field, value)
+    changed = conversations.change(store(), cid, field, value)
+    if changed and field == 'seen':
+        live.notify(cid)
     return {'ok': True}
 
 

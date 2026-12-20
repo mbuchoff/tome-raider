@@ -1,0 +1,131 @@
+"""Check a candidate commit against its conversation, then push that exact commit."""
+import argparse
+import json
+from pathlib import Path
+import re
+import subprocess
+from unicodedata import normalize
+from urllib.parse import urlsplit
+
+from shelfscan import conversations, replay, version
+from shelfscan.store import BlobStore, Conflict, NotFound, open_store
+from tools import public_check, talk
+
+PUBLIC_ORIGINS = {
+    'https://github.com/mbuchoff/tome-raider',
+    'https://github.com/mbuchoff/tome-raider.git',
+    'git@github.com:mbuchoff/tome-raider',
+    'git@github.com:mbuchoff/tome-raider.git',
+    'ssh://git@github.com/mbuchoff/tome-raider.git',
+}
+
+
+def git(*args):
+    return subprocess.check_output(['git', '-C', version.HERE, *args], stderr=subprocess.DEVNULL).decode(errors='replace').strip()
+
+
+def _words(text):
+    return tuple(re.findall(r'[^\W_]+', normalize('NFKC', text).casefold()))
+
+
+def _windows(words, width):
+    return (words[index:index + width] for index in range(len(words) - width + 1))
+
+
+def conversation_phrases(store, cid):
+    row = conversations.detail(store, cid)
+    requested_books = [ref for ref in row['references'] if ref['kind'] == 'book']
+    phrasing = {}
+    for ref in talk.describe_references(store, requested_books):
+        if ref.get('unavailable') or not ref.get('title'):
+            raise Conflict('An attached book is unavailable. Ask before pushing the candidate.')
+        words = _words(ref['title'])
+        if not words:
+            raise Conflict('An attached book title could not be checked. Ask before pushing the candidate.')
+        phrasing.setdefault(len(words), set()).add(words)
+    for message in row['messages']:
+        if message['from'] == 'sme':
+            phrasing.setdefault(6, set()).update(_windows(_words(message['text']), 6))
+    return phrasing
+
+
+def _check_text(text, phrases):
+    words = _words(text)
+    if any(terms.intersection(_windows(words, width)) for width, terms in phrases.items()):
+        raise Conflict('Candidate history matches a book title or SME message. Ask before pushing the candidate.')
+
+
+def _changed_text(commit):
+    patch = git('show', '--format=', '--no-ext-diff', '--no-textconv', '--diff-merges=first-parent',
+                '--text', '--unified=0', commit, '--')
+    for hunk in re.split(r'(?m)^(?:diff --git |@@).*$\n?', patch):
+        if not hunk or hunk.startswith(('index ', 'new file ', 'deleted file ', 'similarity index ')):
+            continue
+        for sign in ('+', '-'):
+            yield '\n'.join(line[1:] for line in hunk.splitlines() if line.startswith(sign))
+
+
+def _remote(store):
+    read = git('remote', 'get-url', 'origin')
+    write = git('remote', 'get-url', '--push', 'origin')
+    if read in PUBLIC_ORIGINS and write in PUBLIC_ORIGINS:
+        if not isinstance(store, BlobStore):
+            raise Conflict('A public push must check the conversation in the production store')
+        table = urlsplit(store.tables.service.url)
+        if (store.identity != 'https://norrisshelfcbcaaf.blob.core.windows.net/shelfscan'
+                or table.scheme != 'https' or table.hostname != 'norrisshelfcbcaaf.table.core.windows.net'):
+            raise Conflict('A public push must check the conversation in the production store')
+        return
+    if not isinstance(store, BlobStore) or talk._emulator(store):
+        def local_path(url):
+            if url.startswith('file://'):
+                parsed = urlsplit(url)
+                return Path(parsed.path).resolve() if not parsed.netloc else None
+            if ':' in url:
+                return None
+            return Path(version.HERE, url).resolve()
+        source, target = local_path(read), local_path(write)
+        if source and source == target and source.is_dir():
+            return
+    raise Conflict('Origin must be Tome Raider on GitHub, or one local remote for a disposable test')
+
+
+def push(store, cid):
+    head = git('rev-parse', '--verify', 'HEAD^{commit}')
+    branch = git('branch', '--show-current')
+    if not branch or branch == 'main':
+        raise Conflict('Check out the candidate branch before pushing')
+    replay.candidate_key(branch)
+    _remote(store)
+    phrases = conversation_phrases(store, cid)
+    _check_text(branch, phrases)
+    git('fetch', '--no-tags', '--prune', 'origin', '+refs/heads/*:refs/remotes/origin/*')
+    base = git('rev-parse', '--verify', 'refs/remotes/origin/main')
+    if public_check.check(base, head, cwd=version.HERE):
+        raise Conflict('Candidate history contains material restricted from the public repository')
+    known = git('for-each-ref', '--format=%(objectname)', 'refs/remotes/origin').splitlines()
+    unpublished = git('rev-list', head, '--not', *known).splitlines()
+    for commit in unpublished:
+        _check_text(git('show', '--no-patch', '--format=%B', commit), phrases)
+        for text in _changed_text(commit):
+            _check_text(text, phrases)
+    git('push', 'origin', f'{head}:refs/heads/{branch}')
+    return {'branch': branch, 'commit': head}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('conversation', help='Conversation id to check')
+    parser.add_argument('--local', help='Use a disposable local store and local Git remote')
+    args = parser.parse_args()
+    try:
+        result = push(open_store(args.local), args.conversation)
+    except (Conflict, NotFound, ValueError, OSError, subprocess.CalledProcessError):
+        print(json.dumps({'error': 'The candidate could not be checked and pushed. Ask before pushing it.'}))
+        return 1
+    print(json.dumps(result))
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

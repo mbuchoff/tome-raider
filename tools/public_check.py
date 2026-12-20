@@ -5,9 +5,9 @@ from pathlib import PurePosixPath
 import re
 import subprocess
 
-RESTRICTED = {'apikey.md', 'anthropic.md', 'azure.md', 'azure-storage.md', 'shelfscan.md', 'admin-claude-key.md'}
+RESTRICTED = {'apikey.md', 'anthropic.md', 'azure.md', 'azure-storage.md', 'shelfscan.md', 'admin-claude-key.md', 'web-pubsub.md'}
 SECRET = re.compile(
-    rb'sk-ant-(?:api|admin)[0-9]{2}-[A-Za-z0-9_-]{35,}|AccountKey=[A-Za-z0-9+/]{44,}={0,2}'
+    rb'(?<![a-zA-Z])AccessKey=[A-Za-z0-9+/=_-]{32,}|sk-ant-(?:api|admin)[0-9]{2}-[A-Za-z0-9_-]{35,}|AccountKey=[A-Za-z0-9+/]{44,}={0,2}'
 )
 SCRIPT_DATA_TOKEN = re.compile(r""" "(?:\\.|[^"\\])*" | '(?:\\.|[^'\\])*' | ,(?=\s*[}\]]) """, re.X)
 
@@ -17,6 +17,7 @@ PRIVATE_PAYLOADS = (
     {'file', 'readings', 'pulls'}, {'run_id', 'book', 'verdict'}, {'run_id', 'spine_scan', 'should_pull'},
     {'photos', 'price_version', 'cost'}, {'photos', 'photos_read', 'version', 'capture_id'},
     {'capture', 'run', 'version', 'pulls', 'leads'}, {'capture_id', 'created', 'baseline', 'status'},
+    {'title', 'status', 'messages', 'references'}, {'from', 'at', 'text'},
 )
 IMAGES = {'.png', '.jpg', '.jpeg', '.heic', '.webp', '.gif', '.avif', '.tif', '.tiff', '.bmp'}
 REPORT_TEMPLATES = {'templates/image.html', 'templates/report.html'}
@@ -91,15 +92,15 @@ def private_name(name):
             any(component in ('store-copy', '.factory', 'sales-photos', 'var', '.env-secrets') for component in path.parts))
 
 
-def _git(*args):
-    return subprocess.check_output(['git', *args])
+def _git(*args, cwd=None):
+    return subprocess.check_output(['git', *args], cwd=cwd)
 
 
-def check(base, head):
-    commits = _git('rev-list', f'{base}..{head}' if base else head).decode().splitlines()
+def check(base, head, *, cwd=None):
+    commits = _git('rev-list', f'{base}..{head}' if base else head, cwd=cwd).decode().splitlines()
     issues, inspected = set(), set()
     for commit in commits:
-        for entry in _git('ls-tree', '-r', '-z', commit).split(b'\0'):
+        for entry in _git('ls-tree', '-r', '-z', commit, cwd=cwd).split(b'\0'):
             if not entry:
                 continue
             metadata, name = entry.split(b'\t', 1)
@@ -110,7 +111,7 @@ def check(base, head):
             filename = name.decode(errors='replace')
             if private_name(filename):
                 issues.add(filename)
-            elif private_blob(filename, _git('cat-file', 'blob', blob.decode())):
+            elif private_blob(filename, _git('cat-file', 'blob', blob.decode(), cwd=cwd)):
                 issues.add(filename)
     return sorted(issues)
 

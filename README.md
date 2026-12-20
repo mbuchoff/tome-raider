@@ -98,21 +98,80 @@ usable listing photos.
 .venv/bin/python -m tools.replay --local "$SHELFSCAN_HOME/store"
 ```
 
+## Conversations
+
+The SME can open Conversations from the top bar or use a Discuss link next to a Run, an Outcome or a Flowchart.
+Discussing an Outcome attaches both the marked Book and the Run that produced it. Adding a Reference to an
+open conversation keeps the draft. Send a Message when you want the Agent to answer. Closed conversations can
+be reopened or deleted. Deleting a conversation leaves its Candidates in Compare.
+
+The Agent uses the paired Azure storage connection on the Mac. Use `--local /path/to/store` to work against a
+scratch store instead. The commands print JSON. Reading here leaves the SME's unread count alone.
+
+```sh
+python -m tools.talk --azure
+python -m tools.talk --azure list --all
+python -m tools.talk --azure show CONVERSATION_ID
+python -m tools.talk --azure show CONVERSATION_ID --photos --steps --books
+python -m tools.talk --azure reply CONVERSATION_ID --after MESSAGE_TIME --text "Reply text" --candidate BRANCH
+```
+
+The last command previews the answer and reports the current candidate scores and books awaiting replay.
+Use the exact message time from `show`. Use `--at` or `--after` on `show` to read one message or the messages
+after that time. Private photos, spine crops, paths and book lists requested from `show` go under ignored
+`var/conversations/`. A later command removes those copies when the conversation is deleted.
+
+Get approval before publishing a candidate to live Compare or sending a reply. Confirm the preview and score, then
+run the reply from a clean checkout at `origin/main` with `--send`. Use `--candidate` or `--drop` with a candidate's
+branch name to attach or remove it. If a newer SME message arrived, read it before replying. For immediate delivery
+to open app pages, load `SHELFSCAN_WEB_PUBSUB` from the private `web-pubsub.md` into the CLI's environment. Keep
+the connection string out of command history and process arguments. Replies remain saved during a live outage.
+
+The app uses Azure Web PubSub for reply notices. A page reports an unread reply once it has been visible on screen.
+Opening a conversation in the app can clear the SME's number. A reply's text can take up to about a minute to load
+when the app is asleep.
+
+## Candidate replays
+
+On the candidate branch, append one Version and give it a detailed drawing in `data/flowchart-revisions.json`. The
+free replay records the release where the branch left `origin/main`. A replacement under the same candidate name
+keeps the Version id. Publishing a chosen candidate as a release uses its same id and effective inputs, with
+`SHELFSCAN_CANDIDATE` set to the chosen branch during deploy.
+
+```sh
+# From the main checkout, read a private copy outside the public repository.
+python -m tools.export_store /private/path/to/store-export
+# From the candidate checkout, score against the copy.
+python -m tools.replay --local /private/path/to/store-export/store --candidate BRANCH
+python -m tools.push_candidate CONVERSATION_ID
+```
+
+The push command reads the conversation and checks the candidate branch name, new commit messages and changed
+lines for attached Book titles and six-word sequences from the SME. It also runs the public repository check.
+If it cannot complete the check or finds a match, ask before pushing. Keep shop data out of public Git, including
+mark notes, photo ids, titles from other books and text from other conversations.
+
 ## Versions, sales data and deployments
 
 - Append a Version in `data/versions.json` when decisions can change. A new or removed flowchart box increments the
   whole number. Changes inside a box increment the minor number. Restore earlier rules by giving them a new Version.
 - Store Sales files under new names, register their roles and order using
   `python -m tools.sales_data SET --file sales:NAME --file supplementary:NAME --file catalogue:NAME`,
-  and point the Version at the Sales data id. Published drawings, Version ids and Sales data assignments are immutable.
+  and point the Version's `sales_data` at its id. Published drawings, Version ids and Sales data assignments are immutable.
 - Use `python -m tests.versions_check` to verify the rule fingerprint. The check prints the new fingerprint for a
   version entry when the rules change. A comment-only tidy-up can update the newest entry’s fingerprint.
 - Run `python -m tools.replay --candidate BRANCH` from the candidate's checkout to publish a free comparison.
   For a paid candidate, `python -m tools.replay --paid BRANCH` prints the estimate first. Add `--confirm-paid --quote QUOTE` using the returned quotation to start the priced work. Resume a saved job with
   `--confirm-paid` and its original limits. The Mac uses its separate daily ledger.
 - `deploy.sh` expects the resources to exist. It checks committed code, verifies a free replay against the pinned
-  sales data, and publishes the replay before sending the archive. It promotes compatible Mac rereads only after
-  the code deploy succeeds. The existing isolated Azure profile and private app settings files are required.
+  Sales data, and publishes the replay before sending the archive. It promotes compatible Mac rereads after the
+  code deploy succeeds. Set `AZURE_CONFIG_DIR` to the isolated Azure profile and `SHELFSCAN_PRIVATE_DIR` to the
+  folder with the private application settings files. The default private folder is the checkout's parent.
+- Run `./deploy.sh --missing-tables` with the paired Azure storage connection for the pre-deploy approval.
+  A forward deploy creates any missing `conversations`, `messages` and `references` tables. It requires
+  `web-pubsub.md` and waits for pending scans and paid rereads to finish before publishing.
+- To switch off live updates with approval, run `SHELFSCAN_LIVE=off ./deploy.sh --settings-only`. Run the same
+  command without `SHELFSCAN_LIVE` to restore them. The app catches up on page load or when a page becomes visible.
 
 Before the first deploy that reads Sales data from the new storage names, copy it with
 `python -m tools.migrate_sales_data --azure`. The command copies the old table and files without replacing any different

@@ -1,18 +1,19 @@
 #!/usr/bin/env bash
 # Deploys the Tome Raider proof of concept to Azure App Service on the Free (F1) tier, in the personal subscription only.
 #
-# Reads ../azure.md (service principal), ../anthropic.md (Claude API key), ../admin-claude-key.md (optional: an Admin API key,
-# used only to read the account's spending for the "credit left" figure), ../azure-storage.md (optional: the storage
-# account's connection string, where captures, runs and marks are kept) and ../shelfscan.md (app name, passcode and
-# session secret). Each run records its flowchart version. App settings are passed through a private file.
+# Reads private files from SHELFSCAN_PRIVATE_DIR, defaulting to the checkout's parent.
+# azure.md supplies the service principal, anthropic.md the Claude API key, and admin-claude-key.md an optional Admin API key,
+# used only for spending. azure-storage.md supplies the paired store, shelfscan.md the app name and sign-in settings,
+# and web-pubsub.md the live connection. App settings are passed through a private file.
 #
-# usage: AZURE_CONFIG_DIR=<an isolated az profile folder> ./deploy.sh [--settings-only | --rollback INVENTORY]
+# usage: AZURE_CONFIG_DIR=<an isolated az profile folder> ./deploy.sh [--missing-tables | --settings-only | --rollback INVENTORY]
+#   --missing-tables  list the missing conversation tables without creating them
 #   --rollback        package the pinned legacy build using the current private rollback inventory
 #   --settings-only   update the app settings (for example after rotating an Anthropic key) without redeploying code
 set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-NORRIS=$(cd "$HERE/.." && pwd)
+PRIVATE_DIR=${SHELFSCAN_PRIVATE_DIR:-$(cd "$HERE/.." && pwd)}
 RG=norris-bookshelf
 PLAN=norris-shelfscan-centralus
 : "${AZURE_CONFIG_DIR:?set AZURE_CONFIG_DIR to an isolated az profile folder, so a work login is never used}"
@@ -23,11 +24,20 @@ PYTHON=${SHELFSCAN_PYTHON:-python3}
 mode="${1:-}"
 case "$mode" in
   "") [ "$#" -eq 0 ] || exit 2 ;;
-  --settings-only) [ "$#" -eq 1 ] || exit 2 ;;
+  --missing-tables|--settings-only) [ "$#" -eq 1 ] || exit 2 ;;
   --rollback) [ "$#" -eq 2 ] && [ -f "$2" ] || exit 2 ;;
-  *) echo "Usage: $0 [--settings-only | --rollback INVENTORY]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [--missing-tables | --settings-only | --rollback INVENTORY]" >&2; exit 2 ;;
 esac
 : "${AZURE_STORAGE_CONNECTION_STRING:?use the same paired connection used during cutover}"
+if [ "$mode" = "--missing-tables" ]; then
+  exec "$PYTHON" -m tools.deploy_preflight missing
+fi
+if [ "$mode" != "--rollback" ] && { [ -z "$mode" ] || [ "${SHELFSCAN_LIVE:-}" != off ]; }; then
+  if [ ! -s "$PRIVATE_DIR/web-pubsub.md" ]; then
+    echo "The private web-pubsub.md file is required." >&2
+    exit 1
+  fi
+fi
 if [ -n "$(git status --porcelain)" ]; then
   echo "Commit your changes before deploying." >&2
   exit 1
@@ -38,13 +48,13 @@ if [ -z "$mode" ]; then
   "$PYTHON" -m tests.versions_check --main "$MAIN"
   "$PYTHON" -m tools.public_check --base "$MAIN"
 fi
-set -a; . "$NORRIS/azure.md"; set +a
+set -a; . "$PRIVATE_DIR/azure.md"; set +a
 case "$AZURE_TENANT_ID" in 5d70cd3b*) echo "refusing: that is the ParcelShield tenant" >&2; exit 1;; esac
 az login --service-principal -u "$AZURE_CLIENT_ID" -p "$AZURE_CLIENT_SECRET" --tenant "$AZURE_TENANT_ID" -o none
 az account set -s "$AZURE_SUBSCRIPTION_ID"
 
 # Resource provisioning is a separate operation.
-set -a; . "$NORRIS/shelfscan.md"; set +a
+set -a; . "$PRIVATE_DIR/shelfscan.md"; set +a
 APP="$SHELFSCAN_APP"
 az appservice plan show -g "$RG" -n "$PLAN" -o none
 az webapp show -g "$RG" -n "$APP" -o none
@@ -53,7 +63,7 @@ az webapp show -g "$RG" -n "$APP" -o none
 mkdir -p var
 umask 077
 TMP=$(mktemp -d "$HERE/var/deploy.XXXXXX"); trap 'rm -rf "$TMP"' EXIT
-"$PYTHON" - "$NORRIS/anthropic.md" "$TMP/settings.json" "$NORRIS/admin-claude-key.md" "$NORRIS/azure-storage.md" <<'EOF'
+"$PYTHON" - "$PRIVATE_DIR/anthropic.md" "$TMP/settings.json" "$PRIVATE_DIR/admin-claude-key.md" "$PRIVATE_DIR/azure-storage.md" "$PRIVATE_DIR/web-pubsub.md" "$mode" <<'EOF'
 import json, os, re, sys
 key = re.search(r'sk-ant-[A-Za-z0-9_-]+', open(sys.argv[1]).read()).group(0)
 admin = re.search(r'sk-ant-admin[A-Za-z0-9_-]+', open(sys.argv[3]).read()) if os.path.exists(sys.argv[3]) else None
@@ -64,6 +74,21 @@ if admin: s['ANTHROPIC_ADMIN_KEY'] = admin.group(0)
 storage = re.search(r'AZURE_STORAGE_CONNECTION_STRING=(\S+)', open(sys.argv[4]).read())
 if not storage: sys.exit('azure-storage.md has no AZURE_STORAGE_CONNECTION_STRING= line')
 s.update(AZURE_STORAGE_CONNECTION_STRING=storage.group(1), SHELFSCAN_CONTAINER=os.environ.get('SHELFSCAN_CONTAINER') or 'shelfscan')
+if sys.argv[6] != '--rollback':
+    if os.environ.get('SHELFSCAN_LIVE') == 'off':
+        s['SHELFSCAN_WEB_PUBSUB'] = 'off'
+    else:
+        from azure.messaging.webpubsubservice import WebPubSubServiceClient
+
+        with open(sys.argv[5]) as stream:
+            connection = re.search(r'^SHELFSCAN_WEB_PUBSUB=(\S+)$', stream.read(), re.MULTILINE)
+        if not connection:
+            sys.exit('web-pubsub.md has no SHELFSCAN_WEB_PUBSUB= line')
+        try:
+            WebPubSubServiceClient.from_connection_string(connection.group(1), hub='conversations')
+        except ValueError:
+            sys.exit('web-pubsub.md has an invalid Web PubSub connection string')
+        s['SHELFSCAN_WEB_PUBSUB'] = connection.group(1)
 json.dump([{'name': k, 'value': v, 'slotSetting': False} for k, v in s.items()], open(sys.argv[2], 'w'))
 EOF
 if [ "$mode" = "--rollback" ]; then
@@ -75,18 +100,9 @@ fi
 STARTUP=app:app
 if [ -z "$mode" ]; then
   export SHELFSCAN_HOME="$TMP"
-  active=$("$PYTHON" - <<'EOF'
-from shelfscan import repo
-from shelfscan.store import open_store
-print('active' if any(run['status'] in ('queued', 'running') for run in repo.all_runs(open_store())) else 'idle')
-EOF
-)
-  if [ "$active" != idle ] && [ "$active" != active ]; then exit 1; fi
-  if [ "$active" = active ]; then
-    echo "A Run is queued or running. Deploy and restart it on the new version? [y/N]" >&2
-    read -r answer
-    case "$answer" in y|Y|yes|YES) ;; *) exit 1 ;; esac
-  fi
+  "$PYTHON" -m tools.migrate_sales_data --azure --verify
+  "$PYTHON" -m tools.deploy_preflight check-work
+  "$PYTHON" -m tools.deploy_preflight missing
   "$PYTHON" -m tools.replay --prepare "$TMP/replay.json" --by deploy.sh --azure
 fi
 
@@ -114,6 +130,8 @@ def revision_header(response):
 """)
 EOF
   if [ -z "$mode" ]; then
+    "$PYTHON" -m tools.deploy_preflight check-work
+    "$PYTHON" -m tools.deploy_preflight create
     "$PYTHON" -m tools.replay --publish "$TMP/replay.json" --by deploy.sh --azure
   fi
 fi
@@ -133,7 +151,7 @@ if [ "$mode" != "--settings-only" ]; then health="$health?version=$REVISION"; fi
 for i in $(seq 1 "${SHELFSCAN_READY_ATTEMPTS:-40}"); do
   : > "$TMP/health.headers"
   code=$(curl -s -D "$TMP/health.headers" -o /dev/null -w '%{http_code}' --max-time 60 "$health" || true)
-  served=$(awk 'tolower($1) == "x-shelfscan-commit:" {sub(/$/, "", $2); print $2}' "$TMP/health.headers")
+  served=$(awk 'tolower($1) == "x-shelfscan-commit:" {sub(/[[:space:]]+$/, "", $2); print $2}' "$TMP/health.headers")
   if [ "$code" = 200 ] && { [ "$mode" = "--settings-only" ] || [ "$served" = "$REVISION" ]; }; then
     if [ -z "$mode" ] && [ -n "${SHELFSCAN_CANDIDATE:-}" ]; then
       "$PYTHON" -m tools.promote_candidate --candidate "$SHELFSCAN_CANDIDATE"

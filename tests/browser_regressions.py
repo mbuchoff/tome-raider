@@ -196,7 +196,7 @@ def candidate_promotion(page, store, home):
     entry = version.current()
     inputs = version.inputs(store, entry, verify_bytes=True)
     sibling = 'sibling-' + secrets.token_hex(4)
-    replay.publish(store, entry, {}, branch=sibling, inputs=inputs)
+    replay.publish(store, dict(entry, id=sibling), {}, branch=sibling, inputs=inputs)
     try:
         promote(store, branch)
     except Conflict:

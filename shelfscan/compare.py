@@ -120,12 +120,15 @@ def sides(store, runs, pinned=None):
                     out.append(dict(id=key, label=f"{name} · rerun ({row.get('done', 0)} of {row.get('total', 0)})",
                                     kind='rerun', scorable=True, done=row.get('done', 0), made=row.get('made'), untested=[],
                                     version=row.get('version') or target, flowchart=row.get('flowchart'),
-                                    drawing=row.get('drawing'), changes=row.get('changes', [])))
+                                    drawing=row.get('drawing'), changes=row.get('changes', []),
+                                    started_from=(published.get(target, {}).get('started_from') if target.startswith('candidate:') else None),
+                                    candidate=row.get('candidate')))
         elif key.startswith('candidate:') and row.get('candidate') and row.get('made'):
             out.append(dict(id=key, label=f"candidate: {row['candidate']} · saved spine scans",
                             kind='replay', scorable=True, made=row['made'], untested=row.get('untested', []),
                             changes=row.get('changes', []), flowchart=row.get('flowchart'),
-                            drawing=row.get('drawing'), version=row.get('version', key)))
+                            drawing=row.get('drawing'), version=row.get('version', key),
+                            started_from=row.get('started_from'), candidate=row['candidate']))
     return out
 
 
@@ -138,9 +141,9 @@ def flowchart_changes(before, after):
     def is_candidate(side):
         return side['id'].startswith(('candidate:', 'rerun:candidate:'))
 
-    # A new candidate version branches from the latest released rules.
-    selected = sorted({positions.get(side['version'], len(entries) - 1) for side in (before, after)
-                       if side.get('version') in positions or is_candidate(side)})
+    sides = (before, after)
+    known = (side.get('started_from') if is_candidate(side) else side.get('version') for side in sides)
+    selected = sorted({positions[key] for key in known if key in positions})
     if len(selected) == 2:
         earlier, later = selected
         changes = [change for entry in entries[earlier + 1:later + 1] for change in entry['changes']]

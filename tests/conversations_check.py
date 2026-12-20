@@ -13,7 +13,8 @@ from unittest.mock import patch
 from shelfscan import books, conversations, replay, repo, version
 from shelfscan.store import LocalStore, NotFound
 from tests import emulator
-from tests.browser_fixture import seed_run
+from tests.browser_done_when import pull
+from tests.browser_fixture import SPINE, seed_run
 
 
 class ConversationChecks(unittest.TestCase):
@@ -179,6 +180,23 @@ class ConversationChecks(unittest.TestCase):
         conversations.delete(self.store, cid)
         self.talk()
         self.assertFalse(export.exists())
+
+    def test_the_agent_reads_the_latest_outcome_and_its_steps_when_an_older_run_is_attached(self):
+        older = seed_run(self.store, '#cba')
+        capture = repo.load_capture(self.store, older['capture_id'])
+        book = books.update(self.store, older, '1-1', mark_fields={'should_pull': True})['book']
+        newer = seed_run(self.store, '#cba', capture=capture, pulls=[pull(SPINE)])
+        conversation = conversations.start(self.store, 'An older outcome', 'A made-up question', [
+            {'kind': 'run', 'id': older['id']},
+            {'kind': 'book', 'capture': capture['id'], 'book': book},
+        ])
+        details = self.talk('show', conversation, '--steps')
+        reference = next(ref for ref in details['references'] if ref['kind'] == 'book')
+        self.assertEqual([(row['run'], row['outcome']) for row in reference['outcomes']], [(older['id'], 'skipped')])
+        self.assertEqual((reference['latest_outcome']['run'], reference['latest_outcome']['outcome']),
+                         (newer['id'], 'pull'))
+        directory = Path(details['files']['directory'])
+        self.assertTrue((directory / f"{newer['id']}-1-1" / 'steps.json').is_file())
 
     def test_an_interrupted_start_is_hidden_and_an_interrupted_delete_can_finish(self):
         original_put = self.store.tables.put

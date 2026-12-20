@@ -2,10 +2,11 @@
 from pathlib import Path
 import tempfile
 import unittest
+import os
 from unittest.mock import patch
 
 from shelfscan import books, compare, flowchart, repo, replay, reread, version
-from shelfscan.store import LocalStore
+from shelfscan.store import Conflict, LocalStore
 
 
 class CompareChecks(unittest.TestCase):
@@ -102,6 +103,47 @@ class CompareChecks(unittest.TestCase):
                                          (origin, observed['id'], observed_at))
                         self.assertEqual((row['source_run'], row['source_at']), (source['id'], source_at))
                         self.assertIsNone(row['run_id'])
+
+    def test_candidates_keep_their_ids_and_a_release_can_only_use_the_selected_candidate_with_the_same_inputs(self):
+        with tempfile.TemporaryDirectory() as root:
+            store = LocalStore(Path(root) / 'store')
+            release = version.current()
+            candidate = dict(release, id='fixture-candidate')
+            inputs = {'logic': 'fixture'}
+            with self.assertRaises(Conflict):
+                replay.publish(store, release, {}, branch='first')
+            replay.publish(store, release, {})
+            with self.assertRaises(Conflict):
+                replay.publish(store, release, {}, branch='first', started_from=release['id'])
+            first = replay.publish(store, candidate, {}, branch='first', inputs=inputs, started_from=release['id'])
+            with self.assertRaises(Conflict):
+                replay.publish(store, dict(candidate, id='different-id'), {}, branch='first')
+            with self.assertRaises(Conflict):
+                replay.publish(store, candidate, {}, branch='second')
+            replacement = replay.publish(store, candidate, {'fixture_1-1': {'outcome': 'pull'}}, branch='first',
+                                         inputs=inputs, started_from=release['id'])
+            self.assertNotEqual(replacement['made'], first['made'])
+            self.assertEqual(replay.read(store, 'candidate:first')[1]['fixture_1-1']['outcome'], 'pull')
+            with patch.dict(os.environ, SHELFSCAN_CANDIDATE=''):
+                with self.assertRaises(Conflict):
+                    replay.publish(store, candidate, {}, inputs=inputs)
+            with patch.dict(os.environ, SHELFSCAN_CANDIDATE='first'), patch.object(version, 'entries',
+                                                                                  return_value=[*version.entries(), candidate]):
+                with self.assertRaises(Conflict):
+                    replay.publish(store, candidate, {}, inputs={'logic': 'wrong'})
+                published = replay.publish(store, candidate, {}, inputs=inputs)
+                self.assertEqual(published['version'], candidate['id'])
+
+    def test_compare_lists_the_releases_between_a_candidate_start_and_the_selected_release(self):
+        entries = version.entries()
+        start, latest = entries[-4], entries[-1]
+        candidate_change = {'step': 'rules', 'type': 'rule', 'text': 'Candidate fixture'}
+        candidate_side = {'id': 'candidate:fixture', 'version': 'fixture-candidate', 'changes': [candidate_change],
+                          'started_from': start['id']}
+        release_side = {'id': latest['id'], 'version': latest['id'], 'changes': latest['changes']}
+        expected = [change for release in entries[-3:] for change in release['changes']]
+        self.assertEqual(compare.flowchart_changes(release_side, candidate_side), [*expected, candidate_change])
+        self.assertEqual(compare.flowchart_changes(release_side, dict(candidate_side, started_from=None)), [candidate_change])
 
     @staticmethod
     def save_run(store, cid, readings):

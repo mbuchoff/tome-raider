@@ -2,6 +2,7 @@
 from collections import Counter
 from functools import lru_cache
 import hashlib
+import os
 import json
 import re
 import secrets
@@ -167,15 +168,43 @@ def publication(store, partition):
         return {}, None
 
 
+def _check_publication(store, key, branch, previous, inputs, started_from):
+    releases = {entry['id'] for entry in version.entries()}
+    if branch and started_from and key == version.current()['id']:
+        # The candidate command validates the one appended entry in its own checkout.
+        releases.discard(key)
+    releases.update(row['version'] for _, _, row in store.tables.rows('compare', 'labels'))
+    active = {partition: decode(row, ABOUT_JSON)
+              for partition, _, row in store.tables.rows('compare', row_key='about')
+              if row.get('version') == key}
+    if branch:
+        if previous and previous['version'] != key:
+            raise Conflict('A new try must keep the candidate Version id')
+        if key in releases or key in active:
+            raise Conflict('The candidate Version id belongs to a release')
+        own = candidate_key(branch)
+        if any(partition.startswith('candidate:') and partition != own for partition in active):
+            raise Conflict('The Version id belongs to a different candidate')
+    else:
+        selected = os.environ.get('SHELFSCAN_CANDIDATE')
+        allowed = candidate_key(selected) if selected else None
+        for partition, row in active.items():
+            if partition.startswith('candidate:') and (partition != allowed or inputs is None or row.get('inputs') != inputs):
+                raise Conflict('The release Version id belongs to a candidate with different selection or inputs')
+
+
 def publish(store, entry, rows, *, branch=None, by='replay tool', inputs=None, expected=_CURRENT,
-            cutover=None, source=None):
+            cutover=None, source=None, started_from=None):
     if not version.valid_id(entry['id']):
         raise ValueError('Unsupported or reserved Version ID')
     partition = candidate_key(branch) if branch else entry['id']
-    with store.mutate(scope='publish:' + partition, maintenance=True) as publisher:
+    with (store.mutate(scope='replay-publication', maintenance=True),
+          store.mutate(scope='publish:' + partition, maintenance=True) as publisher):
         _clean_retired(store, partition, publisher)
         chart = flowchart.read(entry['flowchart'])
+        presentation = flowchart.presentation(entry)
         previous, etag = publication(store, partition)
+        _check_publication(store, entry['id'], branch, previous, inputs, started_from)
         if expected is not _CURRENT and expected != etag:
             raise Conflict('The replay changed after this publication was prepared')
         if not branch and previous.get('inputs') and decode(previous, ABOUT_JSON)['inputs'] != inputs:
@@ -192,9 +221,11 @@ def publish(store, entry, rows, *, branch=None, by='replay tool', inputs=None, e
                       changes=entry['changes'], untested=paid_changes(entry, chart))
         if branch:
             fields['drawing'] = f'compare/{partition}/{made}/flowchart.json'
+            fields['flowchart'] = presentation['flowchart']
+            fields['started_from'] = started_from
         schedule_cleanup(store, partition, made, (f'{made}_',), drawing=fields.get('drawing'))
         if branch:
-            store.put_json(fields['drawing'], chart, if_none_match=True)
+            store.put_json(fields['drawing'], flowchart.read(presentation['flowchart']), if_none_match=True)
         if not branch:
             fields['label'] = previous.get('label') or reserve_label(store, entry)
         store.tables.write_batch('compare', partition, [(f'{made}_{key}', encode(row, REPLAY_JSON)) for key, row in rows.items()])
