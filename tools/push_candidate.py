@@ -24,8 +24,12 @@ class CandidatePushRejected(Conflict):
     pass
 
 
+def _git_output(*args):
+    return subprocess.check_output(['git', '-C', version.HERE, *args], stderr=subprocess.DEVNULL)
+
+
 def git(*args):
-    return subprocess.check_output(['git', '-C', version.HERE, *args], stderr=subprocess.DEVNULL).decode(errors='replace').strip()
+    return _git_output(*args).decode(errors='replace').strip()
 
 
 def _words(text):
@@ -64,6 +68,19 @@ def _check_text(text, phrases):
     if any(terms.intersection(_windows(_words(spelling), width))
            for spelling in spellings for width, terms in phrases.items()):
         raise Conflict('Candidate history matches a book title or SME message. Ask before pushing the candidate.')
+
+
+def _changed_paths(commit):
+    # Disabling rename detection reports the old path as deleted and the new path as added.
+    output = _git_output('diff-tree', '--root', '--no-commit-id', '-r', '-z', '--name-only', '--no-renames',
+                         '--no-relative', '--no-color', '--no-ext-diff', '--no-textconv',
+                         '--ignore-submodules=none', '--diff-merges=first-parent', commit, '--')
+    if output and not output.endswith(b'\0'):
+        raise Conflict('Could not read changed filenames. Ask before pushing the candidate.')
+    try:
+        return output.decode('utf-8').split('\0')[:-1]
+    except UnicodeDecodeError as exc:
+        raise Conflict('A changed filename could not be checked. Ask before pushing the candidate.') from exc
 
 
 def _changed_text(commit):
@@ -160,6 +177,8 @@ def push(store, cid):
     unpublished = git('rev-list', head, '--not', *known).splitlines()
     for commit in unpublished:
         _check_text(git('show', '--no-patch', '--format=%B', commit), phrases)
+        for path in _changed_paths(commit):
+            _check_text(path, phrases)
         for text in _changed_text(commit):
             _check_text(text, phrases)
     _remote(store)

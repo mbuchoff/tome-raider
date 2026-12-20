@@ -152,8 +152,9 @@ python -m tools.replay --local /private/path/to/store-export/store --candidate B
 python -m tools.push_candidate CONVERSATION_ID
 ```
 
-The push command reads the conversation and checks the candidate branch name, new commit messages and changed
-lines for attached Book titles and six-word sequences from the SME. It also runs the public repository check.
+The push command reads the conversation and checks the candidate branch name. For each unpublished commit it checks
+the message, the changed lines, and the paths of changed files, including both paths of a rename. It looks for
+attached Book titles and six-word sequences from the SME. It also runs the public repository check.
 If it cannot complete the check or finds a match, ask before pushing. Keep shop data out of public Git, including
 mark notes, photo ids, titles from other books and text from other conversations.
 
