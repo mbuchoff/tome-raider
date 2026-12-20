@@ -1,17 +1,63 @@
 """Merge two captures with distinct Runs and overlapping feedback."""
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import tempfile
+from threading import Event
 import unittest
 from unittest.mock import patch
 
 from shelfscan import books, conversations, flowchart, repo, version
 from shelfscan.store import Conflict, LocalStore
-from tools.consolidate import consolidate
+from tools.consolidate import consolidate, merge
 from tests import emulator
+from tests.browser_fixture import seed_run, shelf_picture
 
 
 class ConsolidateTests(unittest.TestCase):
+    def test_a_book_attached_while_a_merge_waits_keeps_its_reference_under_the_retained_capture(self):
+        Path('var').mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir='var') as root:
+            store = emulator.store() if os.getenv('SHELFSCAN_TEST_AZURITE') == '1' else LocalStore(Path(root) / 'store')
+            store.tables.create()
+            photo = shelf_picture('#e3d6cc')
+            first = repo.create_capture(store, [('first.jpg', photo)], {'category': 'rare'}, created='2026-01-01T00:00:00+00:00')
+            duplicate = repo.create_capture(store, [('second.jpeg', photo)], {'category': 'rare'}, created='2026-01-02T00:00:00+00:00')
+            kept = seed_run(store, '#e3d6cc', capture=first)
+            moved = seed_run(store, '#e3d6cc', capture=duplicate)
+            kept_book = books.update(store, kept, '1-1', mark_fields={'should_pull': True})['book']
+            moved_book = books.update(store, moved, '1-1', mark_fields={'should_pull': True})['book']
+            cid = conversations.start(store, 'Discuss the copy', 'Does this outcome match?', [])
+            selected = {'kind': 'book', 'capture': duplicate['id'], 'book': moved_book}
+            validated, merge_requested = Event(), Event()
+            original_validate, original_mutate = conversations._sme_reference, store.mutate
+
+            def hold_attachment(*args, **options):
+                original_validate(*args, **options)
+                validated.set()
+                if not merge_requested.wait(timeout=5):
+                    raise AssertionError('The merge never reached the shared write lock')
+
+            @contextmanager
+            def observe_merge(*args, **options):
+                if options.get('maintenance'):
+                    merge_requested.set()
+                with original_mutate(*args, **options) as guard:
+                    yield guard
+
+            with (patch.object(conversations, '_sme_reference', side_effect=hold_attachment),
+                  patch.object(store, 'mutate', side_effect=observe_merge), ThreadPoolExecutor(max_workers=2) as workers):
+                attachment = workers.submit(conversations.change_reference, store, cid, selected, adding=True)
+                self.assertTrue(validated.wait(timeout=5))
+                consolidation = workers.submit(merge, store, first['id'], duplicate['id'], log=lambda _: None)
+                self.assertEqual(attachment.result(timeout=10), [selected])
+                consolidation.result(timeout=10)
+
+            self.assertEqual(conversations.references(store, cid), [
+                {'kind': 'book', 'capture': first['id'], 'book': kept_book},
+            ])
+
     def test_retrying_a_capture_merge_preserves_both_runs_and_the_newest_feedback_and_repairs_the_book_reference(self):
         Path('var').mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir='var') as root:

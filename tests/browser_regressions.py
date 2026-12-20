@@ -20,12 +20,12 @@ from tests.browser_fixture import read_shelf, refuse_provider, seed_run
 
 
 @contextmanager
-def running_app(home, name):
+def running_app(home, name, *, checkout=None):
     port = home / f'{name}.port'
     log = home / f'{name}.log'
     with log.open('w') as output:
         process = subprocess.Popen([sys.executable, '-m', 'tests.browser_fixture', str(port)],
-                                   stdout=output, stderr=subprocess.STDOUT)
+                                   cwd=checkout, stdout=output, stderr=subprocess.STDOUT)
         try:
             deadline = time.monotonic() + 12
             while time.monotonic() < deadline and process.poll() is None:

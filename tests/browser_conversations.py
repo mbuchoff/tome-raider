@@ -11,15 +11,17 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from time import monotonic, sleep
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
 from shelfscan import books, conversations, flowchart, replay, repo, version
 from tests import emulator
-from tests.browser_fixture import seed_run
+from tests.browser_done_when import pull
+from tests.browser_fixture import SPINE, seed_run
 from tests.browser_journey import check_accessibility
 from tests.browser_regressions import running_app, sign_in
+from tests.candidate_fixture import git, new_checkout, pin_drawing, sales_data, tool
 from tests.live_service import live_service
 
 LITERAL = '<img src=x onerror="window.scriptRan=true">'
@@ -108,6 +110,99 @@ def exercise_page(browser, root, passcode, store, axe):
     assert saved['messages'][0]['text'] == text
     conversations.change(store, cid, 'status', 'closed')
     conversations.delete(store, cid)
+    page.close()
+
+
+def discussing_an_outcome_keeps_its_run_and_recovers_from_an_interrupted_attachment(browser, root, passcode, store):
+    older = seed_run(store, '#e8ddc1', old=True)
+    capture = repo.load_capture(store, older['capture_id'])
+    book = books.update(store, older, '1-1', mark_fields={'note': 'Check the edition'})['book']
+    newer = seed_run(store, '#e8ddc1', capture=capture, pulls=[pull(SPINE)])
+    oldest = {'kind': 'run', 'id': older['id']}
+    latest = {'kind': 'run', 'id': newer['id']}
+    attached_book = {'kind': 'book', 'capture': capture['id'], 'book': book}
+    page = sign_in(browser, root, passcode)
+    page.goto('/runs?' + urlencode({'run': older['id'], 'spine_scan': '1-1'}))
+    page.get_by_role('link', name='Discuss this outcome').click()
+    page.get_by_role('textbox', name='Title').fill('The older outcome')
+    page.get_by_role('textbox', name='Message').fill('Which outcome fits this book?')
+    page.get_by_role('button', name='Start conversation').click()
+    expect(page).to_have_url(re.compile(r'/conversations\?id=[a-f0-9]+$'))
+    cid = parse_qs(urlsplit(page.url).query)['id'][0]
+    assert conversations.references(store, cid) == [attached_book, oldest]
+
+    for selected, expected in (('', newer), (older['version'], older)):
+        page.goto('/marked?' + urlencode({'capture': capture['id'], 'book': book, 'version': selected}))
+        link = page.get_by_role('link', name='Discuss this outcome')
+        expect(link).to_be_visible()
+        assert parse_qs(urlsplit(link.get_attribute('href')).query)['run'] == [expected['id']]
+        link.click()
+        page.get_by_role('combobox', name='Or add to an open conversation').select_option(cid)
+        add = page.get_by_role('button', name='Add to conversation', exact=True)
+        if not selected:
+            path = f"/conversations/{cid}/references/book/{capture['id']}/{book}"
+            assert page.request.delete(path).ok
+            page.route('**/conversations/*/references/book/**', lambda route: route.fulfill(
+                status=503, json={'error': 'The book could not be saved'}), times=1)
+            add.click()
+            expect(page.locator('#conversation-status')).to_have_text('The book could not be saved')
+            assert conversations.references(store, cid) == sorted([oldest, latest], key=lambda ref: ref['id'])
+        add.click()
+        expect(page.get_by_role('heading', name='The older outcome')).to_be_visible()
+        assert conversations.references(store, cid) == [attached_book, *sorted([oldest, latest], key=lambda ref: ref['id'])]
+
+    outcomes = page.get_by_role('tabpanel')
+    expect(outcomes.get_by_text(re.compile(r' · skipped$'))).to_be_visible()
+    expect(outcomes.get_by_text(re.compile(r' · pull\b'))).to_be_visible()
+    assert outcomes.locator('time').evaluate_all('nodes => nodes.map(node => node.dateTime)') == [
+        newer['created'], older['created'],
+    ]
+
+    for url, label, ref in (
+        ('/runs?' + urlencode({'run': older['id']}), 'Discuss this run', oldest),
+        ('/flowcharts?' + urlencode({'version': older['version']}), 'Discuss this flowchart',
+         {'kind': 'flowchart', 'id': older['version']}),
+    ):
+        page.goto(url)
+        page.get_by_role('link', name=label, exact=True).click()
+        page.get_by_role('textbox', name='Title').fill(label)
+        page.get_by_role('textbox', name='Message').fill('A question about the linked item')
+        page.get_by_role('button', name='Start conversation').click()
+        expect(page).to_have_url(re.compile(r'/conversations\?id=[a-f0-9]+$'))
+        linked = parse_qs(urlsplit(page.url).query)['id'][0]
+        assert conversations.references(store, linked) == [ref]
+    page.close()
+
+
+def missing_book_mark_run_and_flowchart_leave_the_conversation_usable(browser, root, passcode, store):
+    run = seed_run(store, '#dfecec')
+    capture = run['capture_id']
+    book = books.update(store, run, '1-1', mark_fields={'note': 'Fixture note'}, starred=True)['book']
+    cid = conversations.start(store, 'References removed', 'The conversation stays available', [
+        {'kind': 'book', 'capture': capture, 'book': book}, {'kind': 'run', 'id': run['id']},
+    ])
+    store.tables.delete('marks', 'mark', f'{capture}_{book}')
+    page = sign_in(browser, root, passcode)
+    page.goto(f'/conversations?id={cid}')
+    panel = page.get_by_role('tabpanel')
+    expect(panel.get_by_text('Mark unavailable', exact=True)).to_be_visible()
+
+    store.tables.delete('books', capture, book)
+    store.tables.delete('runs', 'run', run['id'])
+    store.tables.put('references', cid, 'flowchart:removed-fixture-version', {})
+    page.reload()
+    expect(panel.get_by_text('Book or mark unavailable')).to_be_visible()
+    panel.get_by_role('button', name='Remove book').click()
+    expect(page.get_by_role('tab', name='Books 0')).to_be_visible()
+    page.get_by_role('tab', name='Runs 1').click()
+    expect(panel.get_by_text('Run unavailable')).to_be_visible()
+    panel.get_by_role('button', name='Remove run').click()
+    expect(page.get_by_role('tab', name='Runs 0')).to_be_visible()
+    page.get_by_role('tab', name='Flowcharts 1').click()
+    expect(panel.get_by_text('Flowchart no longer available')).to_be_visible()
+    page.get_by_role('textbox', name='Write to the agent').fill('A message after the references disappeared')
+    page.get_by_role('button', name='Send', exact=True).click()
+    expect(page.get_by_text('A message after the references disappeared', exact=True)).to_be_visible()
     page.close()
 
 
@@ -216,9 +311,69 @@ def candidate_page(browser, root, passcode, store, home, axe):
     expect(drawing).to_be_visible()
     expect(drawing.locator('[data-step="g_match"].changed.selected')).to_be_visible()
     drawing.get_by_role('button', name='Close', exact=True).click()
+    store.tables.delete('compare', partition, 'about')
+    chat.reload()
+    chat.get_by_role('tab', name='Flowcharts 1').click()
+    expect(panel.get_by_text('Flowchart no longer available')).to_be_visible()
     chat.close()
     conversations.change(store, cid, 'status', 'closed')
     conversations.delete(store, cid)
+
+
+def a_promoted_candidate_becomes_a_removable_released_flowchart(browser, store, home, passcode):
+    checkout = home / 'release-checkout'
+    new_checkout(checkout)
+    branch = 'candidate/browser-release'
+    git(checkout, 'checkout', '-qb', branch)
+
+    released = version.current()
+    candidate = dict(released, id='browser-released-proposal', fingerprint=version.expected_fingerprint(released),
+                     changes=[{'step': 'g_match', 'type': 'rule', 'text': 'Use the revised edition sales'}])
+    pin_drawing(checkout, candidate, released)
+    (checkout / 'data' / 'versions.json').write_text(json.dumps([*version.entries(), candidate]))
+    git(checkout, 'add', 'data')
+    git(checkout, 'commit', '-qm', 'Add the fixture candidate')
+
+    sales_data(store, version.sales_data_id(released), 150, home)
+    run = seed_run(store, '#decfb7', old=True)
+    book = books.update(store, run, '1-1', mark_fields={'should_pull': True})['book']
+    publication = tool(checkout, 'replay', '--azure', '--candidate', branch)
+    assert publication.returncode == 0, publication.stdout + publication.stderr
+    partition = replay.candidate_key(branch)
+    assert replay.read(store, partition)[1][f"{run['id']}_1-1"]['outcome'] == 'pull'
+
+    cid = conversations.start(store, 'Review this proposal', 'Could the outcome improve?', [
+        {'kind': 'book', 'capture': run['capture_id'], 'book': book},
+    ])
+    first, = conversations.messages(store, cid)
+    reply = cli_reply(home, cid, first['at'], 'Here is the candidate for review.', '--candidate', branch)
+    assert reply['sent']
+    with running_app(home, 'candidate-before-release') as root:
+        page = sign_in(browser, root, passcode)
+        page.goto(f'/conversations?id={cid}')
+        page.get_by_role('tab', name='Flowcharts 1').click()
+        panel = page.get_by_role('tabpanel')
+        expect(panel.get_by_text('Candidate', exact=True)).to_be_visible()
+        expect(panel.get_by_role('button', name='Remove flowchart')).to_have_count(0)
+        page.close()
+
+    released_replay = tool(checkout, 'replay', '--azure', SHELFSCAN_CANDIDATE=branch)
+    assert released_replay.returncode == 0, released_replay.stdout + released_replay.stderr
+    promotion = tool(checkout, 'promote_candidate', '--candidate', branch)
+    assert promotion.returncode == 0, promotion.stdout + promotion.stderr
+    assert replay.about(store, partition) is None
+
+    with running_app(home, 'candidate-after-release', checkout=checkout) as root:
+        page = sign_in(browser, root, passcode)
+        page.goto(f'/conversations?id={cid}')
+        page.get_by_role('tab', name='Flowcharts 1').click()
+        panel = page.get_by_role('tabpanel')
+        expect(panel.get_by_role('link', name=re.compile(r'^Flowchart v\d'))).to_have_attribute(
+            'href', f"/flowcharts?version={candidate['id']}")
+        expect(panel.get_by_text('Candidate', exact=True)).to_have_count(0)
+        panel.get_by_role('button', name='Remove flowchart').click()
+        expect(page.get_by_role('tab', name='Flowcharts 0')).to_be_visible()
+        page.close()
 
 
 
@@ -357,15 +512,20 @@ def main():
         os.environ.pop('ANTHROPIC_ADMIN_KEY', None)
         if service:
             os.environ['SHELFSCAN_WEB_PUBSUB'] = service.connection
-        with running_app(home, 'conversations') as root, sync_playwright() as playwright:
+        with sync_playwright() as playwright:
             browser = playwright.chromium.launch()
+            with running_app(home, 'conversations') as root:
+                if service:
+                    exercise_page(browser, root, passcode, store, args.axe)
+                    discussing_an_outcome_keeps_its_run_and_recovers_from_an_interrupted_attachment(browser, root, passcode, store)
+                    missing_book_mark_run_and_flowchart_leave_the_conversation_usable(browser, root, passcode, store)
+                    candidate_page(browser, root, passcode, store, home, args.axe)
+                check_live(browser, root, passcode, store, home, service)
+                if service:
+                    retry_spacing(browser, root, passcode, service)
+                    busy_note_keeps_the_live_badge(browser, root, passcode, store, home)
             if service:
-                exercise_page(browser, root, passcode, store, args.axe)
-                candidate_page(browser, root, passcode, store, home, args.axe)
-            check_live(browser, root, passcode, store, home, service)
-            if service:
-                retry_spacing(browser, root, passcode, service)
-                busy_note_keeps_the_live_badge(browser, root, passcode, store, home)
+                a_promoted_candidate_becomes_a_removable_released_flowchart(browser, store, home, passcode)
             browser.close()
     print('Browser conversations passed with the real test hub.' if args.real_service else
           'Browser conversations passed with the local Web PubSub service.')

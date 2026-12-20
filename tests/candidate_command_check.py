@@ -1,111 +1,125 @@
 """Exercise candidate publication in a disposable Git checkout and paired store."""
 import json
-import os
 from pathlib import Path
-import shutil
-import subprocess
-import sys
 from tempfile import TemporaryDirectory
 import unittest
 
-from shelfscan import books, conversations, flowchart, replay, sale_files, version
+from shelfscan import books, conversations, flowchart, replay, version
 from shelfscan.store import LocalStore
-from tests.browser_fixture import seed_run
+from tests.browser_fixture import SPINE, seed_run
+from tests.candidate_fixture import git, new_checkout, pin_drawing, sales_data, tool
 
 BRANCH = 'candidate/fixture'
 
 
 class CandidateCommandChecks(unittest.TestCase):
-    def test_the_replay_command_requires_the_candidate_branch_its_one_new_version_and_a_detailed_drawing(self):
+    def setUp(self):
         Path('var').mkdir(exist_ok=True)
-        with TemporaryDirectory(dir='var') as directory:
-            root = Path(directory).resolve()
-            checkout = root / 'checkout'
-            checkout.mkdir()
-            for name in ('tools', 'shelfscan', 'data'):
-                shutil.copytree(Path(version.HERE, name), checkout / name,
-                                ignore=shutil.ignore_patterns('__pycache__'))
-            store = LocalStore(root / 'store')
-            released = version.current()
-            store.put_bytes('sales-data/fixture-sales.csv', b'Title,Sold Price\nGlass Meridian by Ivy Hill,90\n')
-            store.put_json('sales-data/fixture-catalogue.json', {'works': []})
-            sale_files.write(store, version.sales_data_id(released), [('fixture-sales.csv', 'sales'),
-                             ('fixture-catalogue.json', 'catalogue')], root / 'cache', data_dir=Path(version.HERE, 'data'))
-            run = seed_run(store, '#abc')
-            books.update(store, run, '1-1', mark_fields={'should_pull': True})
-            published = replay.publish(store, released, {f"{run['id']}_1-1": {'outcome': 'skipped'}})
-            env = dict(os.environ, SHELFSCAN_HOME=str(root), PYTHONDONTWRITEBYTECODE='1')
-            env.pop('AZURE_STORAGE_CONNECTION_STRING', None)
+        self.home = Path(self.enterContext(TemporaryDirectory(dir='var'))).resolve()
+        self.checkout = self.home / 'checkout'
+        new_checkout(self.checkout)
+        self.store = LocalStore(self.home / 'store')
+        self.release = version.current()
+        self.versions = self.checkout / 'data' / 'versions.json'
+        self.history = json.loads(self.versions.read_text())
+        self.candidate = dict(self.release, id='candidate-fixture', fingerprint=version.expected_fingerprint(self.release))
+        sales_data(self.store, version.sales_data_id(self.release), 1, self.home)
+        self.run = seed_run(self.store, '#abc')
+        book = books.update(self.store, self.run, '1-1', mark_fields={'should_pull': True})['book']
+        self.book = {'kind': 'book', 'capture': self.run['capture_id'], 'book': book}
+        self.key = f"{self.run['id']}_1-1"
+        self.publication = replay.publish(self.store, self.release, {self.key: {'outcome': 'skipped'}})
+        self.partition = replay.candidate_key(BRANCH)
 
-            def git(*args):
-                return subprocess.check_output(['git', *args], cwd=checkout, text=True, stderr=subprocess.PIPE).strip()
+    def start_branch(self):
+        git(self.checkout, 'checkout', '-qb', BRANCH)
 
-            def command(branch=BRANCH):
-                return subprocess.run([sys.executable, '-m', 'tools.replay', '--local', store.root, '--candidate', branch],
-                                      cwd=checkout, env=env, text=True, capture_output=True, timeout=20)
+    def write_versions(self, *entries):
+        self.versions.write_text(json.dumps([*self.history, *entries]))
 
-            git('init', '-qb', 'main')
-            git('config', 'user.name', 'Fixture')
-            git('config', 'user.email', 'fixture@example.invalid')
-            git('add', '.')
-            git('commit', '-qm', 'Released fixtures')
-            git('remote', 'add', 'origin', str(checkout))
-            git('fetch', '-q', 'origin', 'main')
-            wrong = command()
-            self.assertNotEqual(wrong.returncode, 0)
-            self.assertIn('Check out the candidate branch', wrong.stderr)
+    def commit_candidate(self):
+        self.write_versions(self.candidate)
+        pin_drawing(self.checkout, self.candidate, self.release)
+        git(self.checkout, 'add', 'data')
+        git(self.checkout, 'commit', '-qm', 'Update fixture candidate')
 
-            git('checkout', '-qb', BRANCH)
-            missing = command()
-            self.assertNotEqual(missing.returncode, 0)
-            self.assertIn('append exactly one', missing.stderr)
+    def replay_candidate(self):
+        return tool(self.checkout, 'replay', '--local', self.store.root, '--candidate', BRANCH, SHELFSCAN_HOME=str(self.home))
 
-            metadata = checkout / 'data' / 'versions.json'
-            historical = json.loads(metadata.read_text())
-            entry = dict(released, id='candidate-fixture', fingerprint=version.expected_fingerprint(released))
-            extra = dict(entry, id='second-fixture')
-            metadata.write_text(json.dumps([*historical, entry, extra]))
-            self.assertIn('append exactly one', command().stderr)
-            metadata.write_text(json.dumps([*historical, entry]))
-            self.assertIn('needs its own detailed flowchart', command().stderr)
+    def test_publishing_a_candidate_requires_its_branch_one_new_version_and_a_detailed_flowchart(self):
+        wrong = self.replay_candidate()
+        self.assertNotEqual(wrong.returncode, 0)
+        self.assertIn('Check out the candidate branch', wrong.stderr)
 
-            revisions = checkout / 'data' / 'flowchart-revisions.json'
-            pinned = json.loads(revisions.read_text())
-            drawing = flowchart.presentation(released)['flowchart']
-            pinned[entry['id']] = {'flowchart': drawing}
-            revisions.write_text(json.dumps(pinned))
-            git('add', 'data')
-            git('commit', '-qm', 'Add fixture candidate')
-            completed = command()
-            self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
-            about, rows = replay.read(store, replay.candidate_key(BRANCH), draw=True)
-            self.assertEqual(about['started_from'], released['id'])
-            self.assertEqual(about['chart'], flowchart.read(drawing))
-            self.assertIn(f"{run['id']}_1-1", rows)
-            self.assertEqual(replay.about(store, released['id'])['made'], published['made'])
-            conversation = conversations.start(store, 'Proposal fixture', 'A made-up question', [])
-            first, = conversations.messages(store, conversation)
-            preview_line = [sys.executable, '-m', 'tools.talk', '--local', store.root, 'reply', conversation,
-                            '--after', first['at'], '--candidate', BRANCH, '--text', 'A made-up answer']
-            previewed = subprocess.run(preview_line, cwd=checkout, env=env, text=True, capture_output=True, timeout=20)
-            self.assertEqual(previewed.returncode, 0, previewed.stdout + previewed.stderr)
-            preview = json.loads(previewed.stdout)
-            self.assertEqual(preview['latest'], released['id'])
-            self.assertEqual(preview['candidates'][0]['version'], entry['id'])
-            self.assertEqual(conversations.messages(store, conversation), [first])
-            _, saved = conversations.reply(store, conversation, first['at'], 'A made-up answer', [BRANCH])
-            self.assertEqual(saved, [{'kind': 'flowchart', 'id': entry['id']}])
-            release = subprocess.run([sys.executable, '-m', 'tools.replay', '--local', store.root],
-                                     cwd=checkout, env=dict(env, SHELFSCAN_CANDIDATE=BRANCH),
-                                     text=True, capture_output=True, timeout=20)
-            self.assertEqual(release.returncode, 0, release.stdout + release.stderr)
-            command_line = [sys.executable, '-m', 'tools.promote_candidate', '--local', store.root, '--candidate', BRANCH]
-            promoted = subprocess.run(command_line, cwd=checkout, env=env, text=True, capture_output=True, timeout=20)
-            self.assertEqual(promoted.returncode, 0, promoted.stdout + promoted.stderr)
-            self.assertIsNone(replay.about(store, replay.candidate_key(BRANCH)))
-            self.assertEqual(conversations.references(store, conversation), saved)
-            self.assertIsNotNone(replay.about(store, entry['id']))
+        self.start_branch()
+        missing = self.replay_candidate()
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn('append exactly one', missing.stderr)
 
+        self.write_versions(self.candidate, dict(self.candidate, id='second-fixture'))
+        self.assertIn('append exactly one', self.replay_candidate().stderr)
+        self.write_versions(self.candidate)
+        self.assertIn('needs its own detailed flowchart', self.replay_candidate().stderr)
+
+        self.commit_candidate()
+        completed = self.replay_candidate()
+        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+        about, rows = replay.read(self.store, self.partition, draw=True)
+        self.assertEqual(about['started_from'], self.release['id'])
+        drawing = flowchart.presentation(self.release)['flowchart']
+        self.assertEqual(about['chart'], flowchart.read(drawing))
+        self.assertIn(self.key, rows)
+        self.assertEqual(replay.about(self.store, self.release['id'])['made'], self.publication['made'])
+
+    def test_preview_uses_a_revised_candidate_and_current_marks_without_publishing_a_release_or_reply(self):
+        self.start_branch()
+        self.commit_candidate()
+        first = self.replay_candidate()
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        self.assertEqual(replay.read(self.store, self.partition)[1][self.key]['outcome'], 'not pulled')
+
+        sales_data(self.store, 'candidate-sales', 150, self.home)
+        self.candidate['sales_data'] = 'candidate-sales'
+        self.commit_candidate()
+        second = self.replay_candidate()
+        self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
+        self.assertEqual(replay.read(self.store, self.partition)[1][self.key]['outcome'], 'pull')
+
+        late = seed_run(self.store, '#decaab', readings=[dict(SPINE, title='Winter Orchard')])
+        late_id = books.update(self.store, late, '1-1', mark_fields={'should_pull': False})['book']
+        late_book = {'kind': 'book', 'capture': late['capture_id'], 'book': late_id}
+        conversation = conversations.start(self.store, 'Proposal fixture', 'A made-up question', [self.book, late_book])
+        [message] = conversations.messages(self.store, conversation)
+
+        def preview():
+            result = tool(self.checkout, 'talk', '--local', self.store.root, 'reply', conversation, '--after', message['at'],
+                          '--candidate', BRANCH, '--text', 'A made-up answer.', SHELFSCAN_HOME=str(self.home))
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            return json.loads(result.stdout)
+
+        before = preview()
+        self.assertEqual(before['latest'], self.release['id'])
+        self.assertEqual(before['candidates'][0]['version'], self.candidate['id'])
+        self.assertEqual(before['candidates'][0]['score']['after'], 1)
+        books.update(self.store, self.run, '1-1', mark_fields={'should_pull': False})
+        after = preview()
+        self.assertEqual(after['candidates'][0]['score']['after'], 0)
+        self.assertEqual([book['book'] for book in after['unscored_books']], [late_id])
+        self.assertEqual(conversations.messages(self.store, conversation), [message])
+        self.assertEqual(replay.about(self.store, self.release['id'])['made'], self.publication['made'])
+
+    def test_the_agent_refuses_to_send_to_azure_from_a_candidate_checkout(self):
+        self.start_branch()
+        self.commit_candidate()
+        conversation = conversations.start(self.store, 'Proposal fixture', 'A made-up question', [])
+        [message] = conversations.messages(self.store, conversation)
+        connection = ('DefaultEndpointsProtocol=https;AccountName=fixture;AccountKey=ZmFrZQ==;'
+                      'BlobEndpoint=https://azure-fixture.invalid;TableEndpoint=https://azure-fixture.invalid')
+        result = tool(self.checkout, 'talk', '--azure', 'reply', conversation, '--after', message['at'],
+                      '--text', 'A made-up answer.', '--send', AZURE_STORAGE_CONNECTION_STRING=connection)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertTrue(result.stdout, result.stderr)
+        self.assertIn('origin/main', json.loads(result.stdout)['error'])
 
 
 if __name__ == '__main__':
