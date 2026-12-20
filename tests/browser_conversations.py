@@ -18,7 +18,7 @@ from playwright.sync_api import expect, sync_playwright
 from shelfscan import books, conversations, flowchart, live, replay, repo, version
 from tests import emulator
 from tests.browser_done_when import pull
-from tests.browser_fixture import SPINE, seed_run
+from tests.browser_fixture import SPINE, seed_competing_books, seed_run
 from tests.browser_journey import check_accessibility
 from tests.browser_regressions import running_app, sign_in
 from tests.candidate_fixture import publish_candidate, git, new_checkout, pin_drawing, sales_data, tool
@@ -86,6 +86,8 @@ def the_sme_can_start_rename_close_reopen_and_delete_a_conversation(browser, roo
     assert restored.ok
     page.get_by_role('button', name='Send', exact=True).click()
     expect(page.get_by_text('A follow-up', exact=True)).to_be_visible()
+    expect(page.locator('#conversation-save-status')).to_have_text('Message sent.')
+    expect(page.locator('#conversation-status')).not_to_contain_text('Sign in again')
     page.get_by_role('button', name='Close', exact=True).click()
     expect(page.get_by_role('textbox', name='Write to the agent')).to_have_count(0)
     page.get_by_role('button', name='Reopen', exact=True).click()
@@ -521,30 +523,69 @@ def attach_selected_loads_each_selected_run_only_once(browser, root, passcode, s
     page.close()
 
 
-def an_unavailable_outcome_keeps_its_run_link_and_appears_in_run_order_when_loaded(browser, root, passcode, store):
+def save_note_on_the_image_page_updates_the_note_for_the_same_book_shown_on_the_conversation_card(browser, root, passcode, store):
+    run, marked, retained = seed_competing_books(store)
+    rid, capture = run['id'], marked['capture']
+    cid = conversations.start(store, 'Discuss the marked copy', 'Fixture message', [marked, {'kind': 'run', 'id': rid}])
+    exact_book = retained['book']
+    exact_anchor = store.tables.get('books', capture, exact_book)
+    page = sign_in(browser, root, passcode)
+    page.goto(f'/conversations?id={cid}')
+    card = page.get_by_role('tabpanel')
+    expect(card.get_by_text('Check the edition')).to_be_visible()
+    expect(card.get_by_text('Made-up sale', exact=False)).to_be_visible()
+    expect(card.locator(f'a[href="/runs?run={rid}&spine_scan=1-2"]')).to_be_visible()
+
+    page.goto(f'/captures/{capture}/images/1?run={rid}')
+    correct = page.locator('details').filter(has_text='Glass Meridian revised · pull')
+    correct.locator('summary').click()
+    note = correct.get_by_role('textbox', name='Note')
+    expect(note).to_have_value('Check the edition')
+    note.fill('Check the binding')
+    with page.expect_response(lambda response: response.request.method == 'PATCH' and response.url.endswith('/1-2/mark')) as saved:
+        correct.get_by_role('button', name='Save note').click()
+    assert saved.value.ok and saved.value.json()['book'] == marked['book']
+    assert store.tables.get('marks', 'mark', f"{capture}_{marked['book']}")['note'] == 'Check the binding'
+    assert store.tables.get('books', capture, exact_book) == exact_anchor
+    assert (capture, exact_book) not in books.feedback(store, capture)
+    page.close()
+
+
+def when_a_runs_outcomes_fail_to_load_its_link_stays_under_the_book_from_its_capture(browser, root, passcode, store):
     earlier = seed_run(store, '#aadaef')
     capture = repo.load_capture(store, earlier['capture_id'])
     retry = seed_run(store, '#aadaef', capture=capture, pulls=[pull(SPINE)])
     repo.save_run(store, dict(retry, order_at='2001-01-01T00:00:00+00:00'))
     book = books.update(store, earlier, '1-1', mark_fields={'should_pull': True})['book']
+    other = seed_run(store, '#cadeee', readings=[dict(SPINE, title='Different shelf')])
+    other_book = books.update(store, other, '1-1', mark_fields={'should_pull': False})['book']
+    unknown = repo.start_run(store, other['capture_id'], 2)['id']
     cid = conversations.start(store, 'Outcome attribution', 'Synthetic question', [
         {'kind': 'book', 'capture': capture['id'], 'book': book},
+        {'kind': 'book', 'capture': other['capture_id'], 'book': other_book},
         {'kind': 'run', 'id': earlier['id']}, {'kind': 'run', 'id': retry['id']},
+        {'kind': 'run', 'id': unknown},
     ])
+    store.tables.delete('runs', 'run', unknown)
     page = sign_in(browser, root, passcode)
     blocked = f"**/runs/{earlier['id']}.json"
     page.route(blocked, lambda route: route.fulfill(status=503))
     page.goto(f'/conversations?id={cid}')
     panel = page.get_by_role('tabpanel')
-    expect(panel.get_by_text('Outcome unavailable', exact=False)).to_be_visible()
-    expect(panel.get_by_role('link', name='Attached Run')).to_have_attribute('href', f"/runs?run={earlier['id']}")
-    expect(panel.get_by_text('made-up sale', exact=False)).to_be_visible()
+    related = panel.locator('.reference-card').filter(has=page.get_by_role('link', name='Glass Meridian', exact=True))
+    unrelated = panel.locator('.reference-card').filter(has=page.get_by_role('link', name='Different shelf', exact=True))
+    expect(related.get_by_text('Outcome unavailable', exact=False)).to_be_visible()
+    expect(related.get_by_role('link', name='Attached Run')).to_have_attribute('href', f"/runs?run={earlier['id']}")
+    expect(related.get_by_text('made-up sale', exact=False)).to_be_visible()
+    expect(unrelated.get_by_text('Outcome unavailable', exact=False)).to_have_count(0)
+    expect(unrelated.locator(f'a[href="/runs?run={other["id"]}&spine_scan=1-1"]')).to_be_visible()
     page.unroute(blocked)
-    page.get_by_role('tab', name='Runs 2').click()
-    page.get_by_role('tab', name='Books 1').click()
+    page.get_by_role('tab', name='Runs 3').click()
+    expect(panel.get_by_role('link', name='Run unavailable')).to_have_attribute('href', f'/runs?run={unknown}')
+    page.get_by_role('tab', name='Books 2').click()
     expect(panel.get_by_text('Outcome unavailable', exact=False)).to_have_count(0)
-    expect(panel.locator('time')).to_have_count(2)
-    assert panel.locator('time').evaluate_all('nodes => nodes.map(node => node.dateTime)') == [
+    expect(related.locator('time')).to_have_count(2)
+    assert related.locator('time').evaluate_all('nodes => nodes.map(node => node.dateTime)') == [
         earlier['created'], retry['created'],
     ]
     page.close()
@@ -621,7 +662,7 @@ def an_incoming_reply_updates_the_badge_and_keeps_the_unsaved_note_while_a_run_i
         conversations.change(store, cid, 'status', 'closed')
         conversations.delete(store, cid)
 
-def reading_the_newest_visible_reply_retries_a_failed_seen_update_for_that_reply(browser, root, passcode, store):
+def a_seen_update_waits_for_visible_reply_words_and_a_closed_dialog_then_retries_on_failure(browser, root, passcode, store):
     cid = conversations.start(store, 'Visible replies', 'A fixture question', [])
     [question] = conversations.messages(store, cid)
     conversations.reply(store, cid, question['at'], 'An earlier reply')
@@ -759,11 +800,14 @@ def main():
                     when_the_conversation_list_fails_the_open_conversation_and_draft_stay_visible(browser, root, passcode, store)
                     attach_selected_loads_each_selected_run_only_once(browser, root, passcode, store)
                     the_sme_can_choose_the_intended_conversation_and_book_when_titles_match(browser, root, passcode, store)
-                    an_unavailable_outcome_keeps_its_run_link_and_appears_in_run_order_when_loaded(browser, root, passcode, store)
+                    save_note_on_the_image_page_updates_the_note_for_the_same_book_shown_on_the_conversation_card(
+                        browser, root, passcode, store)
+                    when_a_runs_outcomes_fail_to_load_its_link_stays_under_the_book_from_its_capture(
+                        browser, root, passcode, store)
                 a_live_reply_appears_without_reload_and_reading_it_clears_the_conversations_badge_on_runs(
                     browser, root, passcode, store, home, service)
                 if service:
-                    reading_the_newest_visible_reply_retries_a_failed_seen_update_for_that_reply(browser, root, passcode, store)
+                    a_seen_update_waits_for_visible_reply_words_and_a_closed_dialog_then_retries_on_failure(browser, root, passcode, store)
                     live_retries_back_off_from_five_seconds_to_five_minutes_and_pause_while_the_tab_is_hidden(browser, root, passcode)
                     an_incoming_reply_updates_the_badge_and_keeps_the_unsaved_note_while_a_run_is_in_progress(browser, root, passcode, store, home)
             if service:

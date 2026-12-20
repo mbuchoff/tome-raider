@@ -354,7 +354,7 @@ def image_page(cid, n):
     if not 1 <= n <= len(capture['photos']): abort(404)
     runs, run, results = chosen_run(cid)
     ph = next((p for p in (results or {}).get('photos', []) if p['file'] == capture['photos'][n - 1]['file']), None)
-    records = books.feedback(store, cid) if ph else {}
+    records = books.placement_records(store, cid) if ph else {}
     mapped, _ = books.placed(store, run, records) if ph else ({}, set())
     by_scan = {sid: book for book, sid in mapped.items()}
     spines = [

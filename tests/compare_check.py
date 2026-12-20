@@ -174,6 +174,44 @@ class CompareChecks(unittest.TestCase):
             export_store.export(source, root / 'copy')
             self.assertEqual(len(books.feedback(LocalStore(root / 'copy' / 'store'))), 1)
 
+    def test_a_scoring_export_refuses_a_marked_book_without_its_anchor_run_or_spine_scan(self):
+        for copy_state in ('missing run', 'pending run', 'missing scan'):
+            with self.subTest(copy_state=copy_state), tempfile.TemporaryDirectory(dir=Path(version.HERE).parent) as directory:
+                root = Path(directory)
+                source = LocalStore(root / 'source')
+                run = seed_run(source, '#cecdda')
+                cid, rid = run['capture_id'], run['id']
+                if copy_state == 'missing run':
+                    source.tables.delete('runs', 'run', rid)
+                elif copy_state == 'pending run':
+                    repo.save_run(source, dict(run, status='running'))
+                saved = source.tables.rows
+                marked = False
+                result_path = repo.results_key(cid, rid)
+                results = repo.load_results(source, cid, rid)
+
+                def finish_during_copy(table, *args, **kwargs):
+                    nonlocal marked
+                    if table == 'books' and not marked:
+                        marked = True
+                        repo.save_run(source, run)
+                        books.update(source, run, '1-1', mark_fields={'should_pull': True})
+                        if copy_state == 'missing scan':
+                            source.put_json(result_path, {'photos': []})
+                    return saved(table, *args, **kwargs)
+
+                with patch.object(source.tables, 'rows', finish_during_copy):
+                    with self.assertRaisesRegex(ValueError, 'readable Run or saved spine scan'):
+                        export_store.export(source, root / 'copy')
+                self.assertFalse((root / 'copy').exists())
+                source.put_json(result_path, results)
+                with patch.object(source, 'mutate', side_effect=AssertionError('An export must read the source')):
+                    export_store.export(source, root / 'copy')
+                copied = LocalStore(root / 'copy' / 'store')
+                [(captured, _)] = books.feedback(copied)
+                self.assertEqual(captured, cid)
+                self.assertEqual([scan['id'] for scan in books.scans(copied, repo.get_run(copied, rid))], ['1-1'])
+
     def test_paid_results_keep_their_starting_release_when_the_current_candidate_replay_starts_from_a_newer_release(self):
         with tempfile.TemporaryDirectory(dir='var') as directory:
             store = LocalStore(Path(directory) / 'store')

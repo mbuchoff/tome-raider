@@ -161,7 +161,7 @@ def _delete_mark(target, cid, book):
     key = f'{cid}_{book}'
     target.tables.delete('marks', 'mark', key)
     if _json_table(target, 'stars', 'book', key) is None:
-        target.tables.delete('books', cid, book)
+        books.delete_unreferenced_anchor(target, cid, book)
 
 
 def _matches_snapshot(target, cid, book, previous):

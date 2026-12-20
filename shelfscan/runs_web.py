@@ -106,12 +106,13 @@ def run_rows():
         cats = {p.get('category') for p in photos} | {cat for p in photos for cat in (p.get('overrides') or {}).values()}
         placed, _ = scope.placements.get(run['id'], ({}, set()))
         scans = scope.scans(run) if placed else {}
-        marks = {book: records[(cid, book)]['mark'] for book in placed if records[(cid, book)]['mark']}
+        feedback = {book: records[(cid, book)] for book in placed if (cid, book) in records}
+        marks = {book: row['mark'] for book, row in feedback.items() if row['mark']}
         disagrees = sum(mark['should_pull'] != (scans[placed[book]]['outcome'] in ('pull', 'lead'))
                         for book, mark in marks.items() if 'should_pull' in mark)
         out.append({k: run[k] for k in fields} | dict(capture=cid, photos=len(photos), cats=sorted(c for c in cats if c),
                    marked=len(marks), disagrees=disagrees, starred=run['id'] in starred,
-                   books_starred=sum(bool(records[(cid, book)]['star']) for book in placed)))
+                   books_starred=sum(bool(row['star']) for row in feedback.values())))
     return {'runs': out}
 
 
@@ -129,7 +130,7 @@ def run_view(rid):
     run = _get_run(rid)
     cid = run['capture_id']
     capture = repo.load_capture(storage, cid)
-    records = books.feedback(storage, cid, include=books.attached_books(storage, cid))
+    records = books.placement_records(storage, cid)
     placed, _ = books.placed(storage, run, records)
     scan_books = {sid: book for book, sid in placed.items()}
     scans = []
@@ -318,7 +319,9 @@ def marked_books():
                 if run['version'] == current and run['status'] == 'done':
                     finished.setdefault(book, (run, scans[sid]))
         for book, (source, source_rid) in reference.items():
-            record = records[(cid, book)]
+            record = records.get((cid, book))
+            if record is None:
+                continue
             for vid in seen[book]:
                 if vid and record['mark']:
                     counts[vid] += 1

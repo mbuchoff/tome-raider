@@ -9,6 +9,7 @@ from unittest.mock import patch
 from shelfscan import books, flowchart, pipeline, sale_files, replay, repo, reread, version
 from shelfscan.sale_prices import DATA
 from shelfscan.store import Conflict, LocalStore
+from tests.candidate_fixture import publish_candidate
 from tools import deploy_preflight
 from tools.promote_candidate import promote
 
@@ -60,6 +61,32 @@ class RereadTests(unittest.TestCase):
 
     def start(self, quote):
         return reread.start(self.store, self.partition, self.home, 10, 2, quote=quote)
+
+    def test_paid_rereads_record_the_starting_release_only_from_a_candidate_replay_with_matching_inputs(self):
+        release = version.current()
+
+        def read(storage, capture, run, _client, _work, _write_bytes, write_json):
+            results = {'photos': [{'file': capture['photos'][0]['file'], 'readings': self.readings}]}
+            write_json('results.json', results)
+            write_json('paths.json', flowchart.freeze(capture['photos'], results, release['flowchart']))
+            return {'status': 'done', 'finished': repo.now_iso('microseconds')}
+
+        for branch, matches in (('matching-paid', True), ('changed-paid', False)):
+            entry = dict(release, id=branch)
+            with self.subTest(branch=branch), patch.object(version, 'current', return_value=entry):
+                actual = version.inputs(self.store, entry, verify_bytes=True)
+                inputs = actual if matches else dict(actual, logic='changed')
+                expected = release['id'] if matches else None
+                publish_candidate(self.store, entry, {}, branch=branch, inputs=inputs, started_from=release['id'])
+                partition = 'rerun:' + replay.candidate_key(branch)
+                quote = reread.status(self.store, partition, self.home, 10, 2)['quote']
+                self.assertTrue(reread.start(self.store, partition, self.home, 10, 2, branch=branch, quote=quote))
+                self.assertEqual(reread.partitions(self.store)[partition].get('started_from'), expected)
+                with patch.object(pipeline, 'read_capture', side_effect=read) as reader:
+                    reread.work(self.store, partition, self.home, 10, 2, None, self.home / 'work')
+                self.assertEqual(reader.call_count, 2)
+                saved = reread.partitions(self.store)[partition]
+                self.assertEqual((saved['state'], saved.get('started_from')), ('done', expected))
 
     def test_marking_a_book_in_another_capture_requires_a_new_quote_before_starting_paid_rereads(self):
         initial = self.status()

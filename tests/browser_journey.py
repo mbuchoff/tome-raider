@@ -37,7 +37,7 @@ def tab_to(page, link):
     raise AssertionError('The spine link was not reachable by Tab')
 
 
-def main_navigation_highlights_the_open_page_and_is_hidden_at_sign_in(page, store, axe):
+def main_navigation_highlights_the_open_section_and_leaves_all_tabs_unhighlighted_on_image_and_collections(page, store, axe):
     tabs = [('Scan', '/'), ('Runs', '/runs'), ('Flowcharts', '/flowcharts'),
             ('Marked books', '/marked'), ('Compare', '/compare'), ('Conversations', '/conversations')]
     page.goto('/')
@@ -320,7 +320,8 @@ def main():
                 paid_candidate_reads_appear_in_runs_only_after_a_matching_release_and_complete_files(page, store, home)
                 compare_keeps_showing_the_previous_candidate_when_publishing_its_replacement_is_interrupted(page, store)
                 feedback_journey(page, store, options.axe)
-                main_navigation_highlights_the_open_page_and_is_hidden_at_sign_in(page, store, options.axe)
+                main_navigation_highlights_the_open_section_and_leaves_all_tabs_unhighlighted_on_image_and_collections(
+                    page, store, options.axe)
                 compare_shows_flowcharts_for_the_selected_versions_and_candidates(page, store, options.axe, before, after)
             browser.close()
     print('Browser checks passed: paid resume, candidate promotion, interrupted replay, feedback, main tabs and Compare flowcharts')

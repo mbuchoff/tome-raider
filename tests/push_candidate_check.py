@@ -126,7 +126,7 @@ class CandidatePushChecks(unittest.TestCase):
         with self.assertRaisesRegex(Conflict, 'matches a book title'):
             push_candidate.push(self.store, cid)
 
-    def test_a_title_from_an_attached_run_blocks_candidate_push_even_with_colored_and_relative_git_diffs(self):
+    def test_an_attached_books_title_from_its_linked_run_blocks_push_with_colored_and_relative_git_diffs(self):
         with patch.object(version, 'HERE', str(Path(__file__).resolve().parents[1])):
             anchor = seed_run(self.store, '#dea', readings=[dict(SPINE, title='Glass Library Meridian')])
             capture = repo.load_capture(self.store, anchor['capture_id'])

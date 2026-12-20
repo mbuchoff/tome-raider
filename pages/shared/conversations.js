@@ -84,12 +84,14 @@ function inOrder(work) {
 }
 
 function cardData(references) {
-  let catalogue, marked;
+  let catalogue, marked, listed;
   const runs = new Map();
   return {
     references,
     versions: () => catalogue ??= versions(),
     books: () => marked ??= markedBooks(cid),
+    listedRuns: () => listed ??= availableRuns().then(rows => new Map(rows.map((run, index) =>
+      [run.id, {capture: run.capture, index}]))).catch(() => new Map()),
     run: id => {
       if (!runs.has(id)) runs.set(id, json('/runs/' + encodeURIComponent(id) + '.json').catch(() => null));
       return runs.get(id);
@@ -111,10 +113,14 @@ async function bookCard(ref, data) {
   const book = all.find(row => row.capture === ref.capture && row.book === ref.book);
   const attached = data.references.filter(row => row.kind === 'run');
   const details = await Promise.all(attached.map(row => data.run(row.id)));
+  const listed = details.some(detail => !detail) ? await data.listedRuns() : null;
   const linked = details.map((detail, index) => ({detail, id: attached[index].id}))
-    .filter(row => !row.detail || row.detail.run.capture_id === ref.capture)
+    .filter(row => (row.detail?.run.capture_id ?? listed?.get(row.id)?.capture) === ref.capture)
     .map(row => ({...row, scan: row.detail?.spine_scans.find(scan => scan.book === ref.book)}));
-  linked.sort((a, b) => orderRuns(a.detail, b.detail));
+  linked.sort((a, b) => {
+    const first = listed?.get(a.id), second = listed?.get(b.id);
+    return first && second ? first.index - second.index : orderRuns(a.detail, b.detail);
+  });
   const outcomes = [...linked];
   if (!linked.some(row => row.scan) && book) {
     const detail = await data.run(book.run_id);
@@ -157,7 +163,7 @@ function orderRuns(a, b) {
 
 async function runCard(ref, data) {
   const detail = await data.run(ref.id);
-  if (!detail) return `<div class="reference-card"><div>Run unavailable</div>${removeButton(ref)}</div>`;
+  if (!detail) return `<div class="reference-card"><a href="${escape(runURL(ref.id))}">Run unavailable</a>${removeButton(ref)}</div>`;
   const {run, photos} = detail;
   const version = (await data.versions()).get(run.version);
   return `<div class="reference-card">${photos[0] ? `<img class="reference-image" src="${escape(photos[0].address)}" alt="">` : ''}
@@ -640,6 +646,7 @@ function setupConversation() {
 async function refreshSaved(message) {
   clearTimeout(savedRefresh);
   const notice = ++saveRevision;
+  if (status.classList.contains('error')) say('');
   saveStatus.textContent = message;
   try {
     await refreshDetail();

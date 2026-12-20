@@ -9,7 +9,7 @@ import time
 from PIL import Image
 from werkzeug.serving import make_server
 
-from shelfscan import flowchart, repo, version
+from shelfscan import books, conversations, flowchart, repo, version
 
 
 SPINE = {'title': 'Glass Meridian', 'author': 'Ivy Hill', 'shelf': 1, 'x0': 51, 'y0': 15, 'x1': 75, 'y1': 140,
@@ -49,6 +49,23 @@ def seed_run(store, tone, *, rotated=False, count=1, old=False, entry=None, read
     run.update(version=entry['id'], status='done', finished=repo.now_iso('microseconds'), **repo.run_counts(result))
     repo.save_run(store, run)
     return run
+
+
+def seed_competing_books(store):
+    older = seed_run(store, '#a9b')
+    cid = older['capture_id']
+    book = books.update(store, older, '1-1', mark_fields={'should_pull': True, 'note': 'Check the edition'})['book']
+    shifted = dict(SPINE, x0=58, x1=82, pos=2, title='Glass Meridian revised')
+    pull = {'book': shifted, 'label': shifted['title'], 'n': 1, 'thumb': 'photo1_annotated.jpg', 'links': {},
+            'copies': [], 'assessment': {'decision': 'pull', 'value': 120, 'reason': 'Made-up sale', 'quick': []}}
+    newer = seed_run(store, '#a9b', capture=repo.load_capture(store, cid), readings=[SPINE, shifted], pulls=[pull])
+    exact = 'exact-anchor'
+    store.tables.put('books', cid, exact, {'run_id': newer['id'], 'spine_scan': '1-1'})
+    store.tables.put('marks', 'mark', f'{cid}_{exact}', {'should_pull': False})
+    retained = {'kind': 'book', 'capture': cid, 'book': exact}
+    conversations.start(store, 'Reserve the exact scan', 'Fixture message', [retained])
+    books.update(store, newer, '1-1', mark_fields={'should_pull': None})
+    return newer, {'kind': 'book', 'capture': cid, 'book': book}, retained
 
 
 def add_fixture_versions():

@@ -10,10 +10,10 @@ import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from shelfscan import books, replay, repo, version
-from shelfscan.store import CONSOLIDATION, Conflict, LocalStore, MIGRATING
+from shelfscan import books, conversations, replay, repo, version
+from shelfscan.store import CONSOLIDATION, Conflict, LocalStore, MIGRATING, NotFound
 from shelfscan.tables import LEGACY_SALES_TABLE
-from tools import copy_tables, deploy_preflight, release_check
+from tools import copy_tables, deploy_preflight, release_check, talk
 from tests import emulator
 from tests.deploy_check import DeployChecks
 
@@ -118,6 +118,9 @@ class CutoverChecks(unittest.TestCase):
             cli('tools.copy_tables', '--create')
             cli('tools.copy_tables', '--final-copy')
             activate()
+            store.tables.service.delete_table('references')
+            self.assertEqual(books.placed(store, repo.load_run(store, cid, rid))[0], {'fixture-book': '1-1'})
+            store.tables.create_named(('references',))
             store.put_json(CONSOLIDATION, {'keep': 'simulated-interrupted-consolidation'})
             cli('tools.copy_tables', '--snapshot', saved, expected_failure='Finish Capture consolidation')
             self.assertFalse(store.exists(MIGRATING))
@@ -172,7 +175,7 @@ class CutoverChecks(unittest.TestCase):
             cli('tools.copy_tables', '--since', saved, '--final-copy', expected_failure='open rollback interval')
             cli('tools.copy_tables', '--activate', expected_failure='matching completed final copy')
 
-    def test_activating_the_table_store_requires_the_latest_replay_and_keeps_marks_and_stars_removed_during_rollback(self):
+    def test_returning_to_tables_requires_the_latest_replay_and_retains_an_unmarked_book_reference(self):
         base = Path('var')
         base.mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir=base) as folder:
@@ -192,9 +195,14 @@ class CutoverChecks(unittest.TestCase):
 
             book = {'shelf': 1, 'x0': 5, 'x1': 10, 'y0': 2, 'y1': 30, 'title': 'Sample Title'}
             mark = {'run_id': rid, 'book': dict(book, photo=1), 'verdict': 'worth', 'at': at}
-            legacy.put_json(repo.results_key(cid, rid), {'photos': [{'file': 'upload2.jpg', 'readings': [book]}]})
+            retained = dict(book, title='Keep reference', x0=20, x1=25)
+            unreferenced = dict(book, title='Remove anchor', x0=30, x1=35)
+            retained_mark = dict(mark, book=dict(retained, photo=1))
+            legacy.put_json(repo.results_key(cid, rid), {'photos': [{'file': 'upload2.jpg',
+                                                                   'readings': [book, retained, unreferenced]}]})
             legacy.put_json(repo.run_key(cid, rid), dict(run, status='done'))
-            legacy.put_json(repo.marks_key(cid), {'sample-book': mark})
+            legacy.put_json(repo.marks_key(cid), {'sample-book': mark, 'referenced': retained_mark,
+                                                 'unreferenced': dict(mark, book=dict(unreferenced, photo=1))})
             legacy.put_json(repo.STARS_KEY, {rid: {'at': at}})
             copy_tables.copy(legacy, current, root / 'cache', sales_data=False, final=True)
             anchor = current.tables.get('books', cid, 'sample-book')
@@ -210,7 +218,7 @@ class CutoverChecks(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'final replay'):
                     copy_tables.activate(current)
                 previous, current_entry = version.entries()[-2:]
-                rows = {f'{rid}_2-1': {'outcome': 'skipped'}}
+                rows = {f'{rid}_2-{i}': {'outcome': 'skipped'} for i in range(1, 4)}
                 replay.publish(current, previous, rows, inputs=effective, cutover=token)
                 with self.assertRaisesRegex(ValueError, f'final replay for {current_entry["id"]}'):
                     copy_tables.activate(current)
@@ -227,6 +235,8 @@ class CutoverChecks(unittest.TestCase):
             current.tables.put('marks', 'mark', f'{cid}_sample-book', {'should_pull': True, 'note': 'Newer table answer',
                                                                       'at': '2026-12-02T12:00:00+00:00'})
             current.tables.put('stars', 'book', f'{cid}_sample-book', {'at': at})
+            ref = {'kind': 'book', 'capture': cid, 'book': 'referenced'}
+            thread = conversations.start(current, 'Discuss the retained copy', 'Fixture message', [ref])
             snapshot = copy_tables.snapshot(legacy, current)
             self.assertEqual(snapshot['stars'][rid], snapshot['table_stars'][rid])
             legacy.put_json(repo.STARS_KEY, {})
@@ -236,6 +246,21 @@ class CutoverChecks(unittest.TestCase):
             self.assertEqual(list(current.tables.rows('marks', 'mark')), [])
             self.assertEqual(list(current.tables.rows('stars', 'run')), [])
             self.assertEqual(current.tables.get('books', cid, 'sample-book'), anchor)
+            with self.assertRaises(NotFound):
+                current.tables.get('books', cid, 'unreferenced')
+            self.assertEqual(conversations.references(current, thread), [ref])
+            [book_ref] = talk.describe_books(current, [ref])
+            self.assertIsNone(book_ref['mark'])
+            self.assertEqual((book_ref['latest_outcome']['run'], book_ref['latest_outcome']['scan']), (rid, '2-2'))
+
+            snapshot = copy_tables.snapshot(legacy, current)
+            legacy.put_json(repo.marks_key(cid), {'returning-id': dict(retained_mark, note='Check again',
+                                                                     at='2026-12-03T12:00:00+00:00')})
+            copy_tables.copy(legacy, current, root / 'cache', previous=snapshot, sales_data=False)
+            self.assertEqual(current.tables.get('marks', 'mark', f'{cid}_referenced')['note'], 'Check again')
+            with self.assertRaises(NotFound):
+                current.tables.get('books', cid, 'returning-id')
+            self.assertEqual(conversations.references(current, thread), [ref])
             wrong = LocalStore(root / 'another')
             with self.assertRaisesRegex(ValueError, 'different storage'):
                 copy_tables.copy(legacy, wrong, root / 'cache', previous=snapshot, sales_data=False)

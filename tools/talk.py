@@ -45,8 +45,8 @@ def _run(store, rid):
         return None
 
 
-def _book_placements(store, cid, attached):
-    records = books.feedback(store, cid, include=attached)
+def _book_placements(store, cid):
+    records = books.placement_records(store, cid)
     runs = repo.list_runs(store, cid)
     sources = books.sources(store, cid, records, {run['id']: run for run in runs})
     placements = []
@@ -87,7 +87,6 @@ def _book(ref, linked_runs, placement):
             title, author = scan['title'] or title, scan['author']
         if attached:
             outcomes.append(result)
-    outcomes.extend({'run': rid, 'unavailable': True} for rid, run in sorted(linked_runs.items()) if run is None)
     return dict(ref, title=title, titles=sorted(titles), author=author, mark=record['mark'],
                 source_run=source_rid, spine_scan=source['id'],
                 outcomes=outcomes or ([latest] if latest else []), latest_outcome=latest)
@@ -97,11 +96,8 @@ def describe_books(store, refs):
     requested = [ref for ref in refs if ref['kind'] == 'book']
     if not requested:
         return []
-    linked = {ref['id']: _run(store, ref['id']) for ref in refs if ref['kind'] == 'run'}
-    attached = {}
-    for ref in requested:
-        attached.setdefault(ref['capture'], set()).add(ref['book'])
-    placements = {cid: _book_placements(store, cid, ids) for cid, ids in attached.items()}
+    linked = {ref['id'] for ref in refs if ref['kind'] == 'run'}
+    placements = {cid: _book_placements(store, cid) for cid in {ref['capture'] for ref in requested}}
     return [_book(ref, linked, placements[ref['capture']]) for ref in requested]
 
 

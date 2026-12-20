@@ -6,6 +6,8 @@ import re
 from threading import RLock
 import secrets
 
+from azure.core.exceptions import ResourceNotFoundError
+
 from . import flowchart, repo
 from .store import NotFound
 
@@ -92,9 +94,24 @@ def match(sources, targets):
     return assigned, ambiguous
 
 
-def attached_books(store, cid):
-    return {key.rsplit(':', 1)[1] for _, key, _ in
-            store.tables.rows('references', prefix=f'book:{cid}:', columns=())}
+def _book_references(store, **filters):
+    try:
+        yield from store.tables.rows('references', columns=(), **filters)
+    except ResourceNotFoundError as exc:
+        if exc.error_code != 'TableNotFound':
+            raise
+
+
+def placement_records(store, cid=None):
+    """Active feedback and all Book References that can reserve a spine."""
+    prefix = f'book:{cid}:' if cid is not None else 'book:'
+    attached = {tuple(key.split(':')[1:]) for _, key, _ in _book_references(store, prefix=prefix)}
+    return feedback(store, cid, include=attached)
+
+
+def delete_unreferenced_anchor(store, cid, book):
+    if next(_book_references(store, row_key=f'book:{cid}:{book}'), None) is None:
+        store.tables.delete('books', cid, book)
 
 
 def feedback(store, cid=None, *, include=()):
@@ -105,7 +122,7 @@ def feedback(store, cid=None, *, include=()):
     for capture, book, fields in store.tables.rows('books', cid):
         key = f'{capture}_{book}'
         mark, star = marks_by_key.get(key), stars_by_key.get(key)
-        if mark or star or book in include or (capture, book) in include:
+        if mark or star or (capture, book) in include:
             records[(capture, book)] = dict(fields, mark=mark, star=star)
     return records
 
@@ -129,9 +146,9 @@ def sources(store, cid, records, runs=None):
 
 def placed(store, run, records=None, reference=None):
     cid = run['capture_id']
-    if records is None:
-        records = feedback(store, cid)
     if reference is None:
+        if records is None:
+            records = placement_records(store, cid)
         reference = sources(store, cid, records)
     mapped, ambiguous = match({book: (s, rid == run['id']) for book, (s, rid) in reference.items()}, scans(store, run))
     return mapped, ambiguous
@@ -167,7 +184,7 @@ def _update(store, run, spine_id, mark_fields, starred):
     cid, rid = run['capture_id'], run['id']
     if not any(s['id'] == spine_id for s in scans(store, run)):
         raise NotFound(spine_id)
-    records = feedback(store, cid, include=attached_books(store, cid))
+    records = placement_records(store, cid)
     matched, _ = placed(store, run, records)
     book = next((book for book, scan in matched.items() if scan == spine_id), None)
     record = records.get((cid, book), {})
@@ -227,7 +244,7 @@ def _update(store, run, spine_id, mark_fields, starred):
             raise
         if anchor and record:
             store.tables.put('books', cid, book, anchor)
-        if not anchor and not any(store.tables.rows('references', row_key=f'book:{cid}:{book}', columns=())):
-            store.tables.delete('books', cid, book)
+        if not anchor:
+            delete_unreferenced_anchor(store, cid, book)
     return dict(book=book if mark or star else None, should_pull=mark.get('should_pull'), note=mark.get('note', ''),
                 at=mark.get('at'), starred=bool(star))

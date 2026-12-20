@@ -9,8 +9,8 @@ import tempfile
 
 from azure.core.exceptions import ResourceNotFoundError
 
-from shelfscan import repo, version
-from shelfscan.store import LocalStore, open_store
+from shelfscan import books, repo, version
+from shelfscan.store import LocalStore, NotFound, open_store
 from shelfscan.tables import CONVERSATION_TABLES, LEGACY_SALES_TABLE, NAMES
 
 
@@ -68,12 +68,27 @@ def _verify_feedback(source, target):
         current = {(partition, row): fields for partition, row, fields in source.tables.rows(table)}
         if captured != current:
             raise ValueError('Feedback changed during export. Retry when the store is quiet.')
-    anchors = {f'{cid}_{bid}' for cid, bid, _ in target.tables.rows('books', columns=())}
+    anchors = {f'{cid}_{bid}': (cid, row) for cid, bid, row in target.tables.rows('books')}
+    feedback = set()
     for table, partition in (('marks', 'mark'), ('stars', 'book')):
-        if any(key not in anchors for _, key, _ in target.tables.rows(table, partition, columns=())):
-            raise ValueError('Feedback was missing a Book anchor during export. Retry when the store is quiet.')
+        feedback.update(key for _, key, _ in target.tables.rows(table, partition, columns=()))
+    if feedback - anchors.keys():
+        raise ValueError('Feedback was missing a Book anchor during export. Retry when the store is quiet.')
     if source.list('feedback/changes/'):
         raise ValueError('Feedback was being updated during export. Retry when the store is quiet.')
+    scans_by_run = {}
+    for key in feedback:
+        cid, anchor = anchors[key]
+        run_key = cid, anchor['run_id']
+        if run_key not in scans_by_run:
+            try:
+                run = repo.load_run(target, *run_key)
+                scans_by_run[run_key] = {scan['id'] for scan in books.scans(target, run)}
+            except (NotFound, KeyError):
+                scans_by_run[run_key] = set()
+        if anchor['spine_scan'] not in scans_by_run[run_key]:
+            raise ValueError('Feedback was missing its readable Run or saved spine scan during export. '
+                             'Retry when the store is quiet.')
 
 
 def main():

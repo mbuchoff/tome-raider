@@ -29,8 +29,9 @@ class Scope:
     def __init__(self, store, *, include_stars=False, runs=None, include_books=()):
         self.store = store
         self.runs = repo.all_runs(store) if runs is None else runs
-        feedback = books.feedback(store, include=include_books)
-        self.records = {key: row for key, row in feedback.items() if row['mark'] or include_stars or key in include_books}
+        anchors = books.placement_records(store)
+        self.records = {key: row for key, row in anchors.items()
+                        if row['mark'] or (include_stars and row['star']) or key in include_books}
         self.by_run = {run['id']: run for run in self.runs}
         self.captures = {capture['id']: capture for capture in repo.captures(store)}
         self.by_capture = defaultdict(list)
@@ -39,7 +40,7 @@ class Scope:
         self._scans = {}
         by_capture_record = defaultdict(dict)
         active = {cid for cid, _ in self.records}
-        for key, row in feedback.items():
+        for key, row in anchors.items():
             if key[0] in active:
                 by_capture_record[key[0]][key] = row
         for run in self.runs:

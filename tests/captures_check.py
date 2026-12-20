@@ -88,7 +88,7 @@ class CaptureRoutes(unittest.TestCase):
         self.assertIs(saved.json['should_pull'], False)
         self.assertEqual(self.client.get(f'/captures/{self.cid}/thumbs/md/upload2.jpg').mimetype, 'image/jpeg')
 
-    def test_marks_book_stars_and_run_stars_save_from_pages_open_before_or_after_deploy(self):
+    def test_legacy_and_current_feedback_requests_each_save_marks_book_stars_and_run_stars(self):
         rid = self.run['id']
         book = {'run_id': rid, 'spine_scan': '2-1'}
         scan = f'/runs/{rid}/spine-scans/2-1'

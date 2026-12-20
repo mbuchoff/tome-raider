@@ -18,7 +18,7 @@ from shelfscan import books, conversations, replay, repo, version
 from shelfscan.store import Conflict, LocalStore
 from tests import emulator
 from tests.browser_done_when import pull
-from tests.browser_fixture import SPINE, seed_run
+from tests.browser_fixture import SPINE, seed_competing_books, seed_run
 from tools import deploy_preflight, talk
 from tools.consolidate import merge
 from tests.candidate_fixture import publish_candidate
@@ -56,16 +56,13 @@ class ConversationChecks(unittest.TestCase):
         })
 
     def test_reading_after_a_message_time_returns_only_later_messages_in_that_conversation_in_order(self):
-        self.assertEqual(self.web.test_client().post('/conversations', json={}).status_code, 302)
-        rid = seed_run(self.store, '#ddd')['id']
-        ref = {'kind': 'run', 'id': rid}
         anchor = '2026-01-01T00:00:00.000000+00:00'
         successors = [
             {'at': '2026-01-01T00:00:00.000001+00:00', 'from': 'sme', 'text': 'One more detail.'},
             {'at': '2026-01-01T00:00:00.000002+00:00', 'from': 'sme', 'text': 'A final detail.'},
         ]
         with patch.object(repo, 'now_iso', return_value=anchor):
-            response = self.start(references=[ref])
+            response = self.start()
             self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
             cid = response.json['id']
             path = f'/conversations/{cid}'
@@ -78,6 +75,15 @@ class ConversationChecks(unittest.TestCase):
                                              json={'text': 'Unrelated detail.'}).status_code, 200)
         self.assertEqual(conversations.messages(self.store, cid, at=successors[0]['at']), successors[:1])
         self.assertEqual(conversations.messages(self.store, cid, after=anchor), successors)
+
+    def test_the_sme_can_rename_close_reopen_and_delete_a_conversation_and_its_references(self):
+        self.assertEqual(self.web.test_client().post('/conversations', json={}).status_code, 302)
+        rid = seed_run(self.store, '#ddd')['id']
+        ref = {'kind': 'run', 'id': rid}
+        response = self.start(references=[ref])
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+        cid = response.json['id']
+        path = f'/conversations/{cid}'
         self.assertEqual(self.client.patch(path, json={'title': 'Revised question'}).json, {'ok': True})
         self.assertEqual(self.client.delete(path).status_code, 409)
         self.assertEqual(self.client.patch(path, json={'status': 'closed'}).status_code, 200)
@@ -95,7 +101,7 @@ class ConversationChecks(unittest.TestCase):
         self.assertEqual(list(self.store.tables.rows('references', cid)), [])
         self.assertEqual(repo.get_run(self.store, rid)['id'], rid)
 
-    def test_start_conversation_accepts_a_100_character_title_a_10000_character_message_and_100_repeated_references(self):
+    def test_start_conversation_refuses_blank_overlong_or_invalid_titles_messages_and_references(self):
         current = version.current()['id']
         ref = {'kind': 'flowchart', 'id': current}
         for fields in ({'title': ''}, {'title': 'x' * 101}, {'text': ' '}, {'text': 'x' * 10001},
@@ -104,12 +110,19 @@ class ConversationChecks(unittest.TestCase):
                        {'references': [{'kind': 'flowchart', 'id': 'missing'}]}):
             with self.subTest(fields=repr(fields)[:85]):
                 self.assertIn(self.start(**fields).status_code, (400, 404))
+
+    def test_start_conversation_accepts_a_100_character_title_a_10000_character_message_and_100_repeated_references(self):
+        ref = {'kind': 'flowchart', 'id': version.current()['id']}
         response = self.start(title='x' * 100, text='📚' * 10000, references=[ref] * 100)
         self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
         cid = response.json['id']
         data = self.client.get(f'/conversations/{cid}.json').json
+        self.assertEqual(data['title'], 'x' * 100)
         self.assertEqual(data['messages'][0]['text'], '📚' * 10000)
         self.assertEqual(data['references'], [ref])
+
+    def test_the_sme_cannot_send_a_message_as_the_agent(self):
+        cid = self.start().json['id']
         self.assertEqual(self.client.post(f'/conversations/{cid}/messages', json={'from': 'agent', 'text': 'Invalid author'}).status_code, 400)
 
     def test_a_conversation_stays_unread_until_the_newest_reply_is_marked_seen(self):
@@ -255,25 +268,28 @@ class ConversationChecks(unittest.TestCase):
         directory = Path(details['files']['directory'])
         self.assertTrue((directory / f"{newer['id']}-1-1" / 'steps.json').is_file())
 
-    def test_the_agent_reads_the_attached_books_outcome_without_using_another_books_spine_scan(self):
-        older = seed_run(self.store, '#a9b')
-        cid = older['capture_id']
-        book = books.update(self.store, older, '1-1', mark_fields={'should_pull': True})['book']
-        shifted = dict(SPINE, x0=58, x1=82, pos=2, title='Glass Meridian revised')
-        newer = seed_run(self.store, '#a9b', capture=repo.load_capture(self.store, cid),
-                         readings=[SPINE, shifted], pulls=[pull(shifted)])
-        self.store.tables.put('books', cid, 'exact-anchor', {'run_id': newer['id'], 'spine_scan': '1-1'})
-        self.store.tables.put('marks', 'mark', f'{cid}_exact-anchor', {'should_pull': False})
-        ref = {'kind': 'book', 'capture': cid, 'book': book}
+    def test_run_detail_marked_books_compare_and_the_agent_use_the_same_run_and_spine_scan_for_an_attached_book(self):
+        newer, ref, retained = seed_competing_books(self.store)
+        cid, rid = ref['capture'], newer['id']
         conversation = conversations.start(self.store, 'An attached copy', 'Fixture message', [
-            ref, {'kind': 'run', 'id': newer['id']},
+            ref, {'kind': 'run', 'id': rid},
         ])
         detail = self.talk('show', conversation, '--steps')
         placed = next(row for row in detail['references'] if row['kind'] == 'book')
-        self.assertEqual(placed['title'], shifted['title'])
+        self.assertEqual(placed['title'], 'Glass Meridian revised')
         self.assertEqual(placed['latest_outcome']['scan'], '1-2')
         self.assertEqual(placed['latest_outcome']['outcome'], 'pull')
-        self.assertTrue((Path(detail['files']['directory']) / f"{newer['id']}-1-2" / 'steps.json').is_file())
+        self.assertTrue((Path(detail['files']['directory']) / f'{rid}-1-2' / 'steps.json').is_file())
+        scans = self.client.get(f'/runs/{rid}.json').json['spine_scans']
+        self.assertEqual([(scan['id'], scan['book']) for scan in scans],
+                         [('1-1', retained['book']), ('1-2', ref['book'])])
+        for url in ('/marked.json', f'/marked.json?conversation={conversation}'):
+            rows = [row for row in self.client.get(url).json['books'] if row['capture'] == cid]
+            self.assertEqual([(row['book'], row['run_id'], row['spine_scan']) for row in rows], [(ref['book'], rid, '1-2')])
+        compared = self.client.get('/compare.json?before=asran&after=asran').json
+        rows = [row for row in compared['marked'] if row['capture'] == cid]
+        self.assertEqual([(row['book'], row['after']['run_id'], row['after']['spine_scan']) for row in rows],
+                         [(ref['book'], rid, '1-2')])
 
     def test_a_scratch_store_cannot_replace_or_remove_another_stores_private_conversation_export(self):
         folder = Path(os.environ['SHELFSCAN_HOME'], 'shared-exports')
@@ -429,23 +445,34 @@ class ConversationChecks(unittest.TestCase):
         self.assertEqual([candidate['score']['before'] for candidate in result['candidates']], [0, 0])
         self.assertEqual([candidate['score']['after'] for candidate in result['candidates']], [1, 1])
 
-    def test_the_agent_can_read_a_books_latest_outcome_alongside_its_missing_outcome_from_an_attached_run(self):
+    def test_the_agent_keeps_the_books_newest_available_run_outcome_and_lists_the_unknown_run_as_its_own_reference(self):
         old = seed_run(self.store, '#c8e8db')
         capture = repo.load_capture(self.store, old['capture_id'])
         newer = seed_run(self.store, '#c8e8db', capture=capture)
         latest = seed_run(self.store, '#c8e8db', capture=capture, pulls=[pull(SPINE)])
         book = books.update(self.store, newer, '1-1', mark_fields={'should_pull': True})['book']
         repo.save_run(self.store, dict(latest, order_at='2001-01-01T00:00:00+00:00'))
+        unrelated = seed_run(self.store, '#dacce4')
+        other = books.update(self.store, unrelated, '1-1', mark_fields={'note': 'Different shelf'})['book']
+        unknown = repo.start_run(self.store, unrelated['capture_id'], 2)['id']
         cid = self.start(references=[{'kind': 'book', 'capture': capture['id'], 'book': book},
-                                     {'kind': 'run', 'id': old['id']}, {'kind': 'run', 'id': latest['id']}]).json['id']
+                                     {'kind': 'book', 'capture': unrelated['capture_id'], 'book': other},
+                                     {'kind': 'run', 'id': old['id']}, {'kind': 'run', 'id': latest['id']},
+                                     {'kind': 'run', 'id': unknown}]).json['id']
         older_results, _ = self.store.get_json(repo.results_key(capture['id'], old['id']))
         self.store.delete(repo.results_key(capture['id'], old['id']))
-        [ref] = [row for row in self.talk('show', cid)['references'] if row['kind'] == 'book']
+        self.store.tables.delete('runs', 'run', unknown)
+        refs = self.talk('show', cid)['references']
+        [ref] = [row for row in refs if row.get('book') == book]
         self.assertEqual([(outcome['run'], outcome.get('unavailable', False)) for outcome in ref['outcomes']],
                          [(old['id'], True), (latest['id'], False)])
         self.assertEqual(ref['latest_outcome']['run'], newer['id'])
+        [other_ref] = [row for row in refs if row.get('book') == other]
+        self.assertEqual([outcome['run'] for outcome in other_ref['outcomes']], [unrelated['id']])
+        self.assertEqual(other_ref['latest_outcome']['run'], unrelated['id'])
+        self.assertIn({'kind': 'run', 'id': unknown, 'unavailable': True}, refs)
         self.store.put_json(repo.results_key(capture['id'], old['id']), older_results)
-        [ref] = [row for row in self.talk('show', cid)['references'] if row['kind'] == 'book']
+        [ref] = [row for row in self.talk('show', cid)['references'] if row.get('book') == book]
         self.assertEqual([outcome['run'] for outcome in ref['outcomes']], [old['id'], latest['id']])
         self.assertTrue(all('scan' in outcome for outcome in ref['outcomes']))
 

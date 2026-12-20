@@ -260,7 +260,7 @@ def _outcomes(store, group, new_run, new_scans, paths, job_key):
     """Save outcomes for the source spine scans, plus independently found new spines."""
     cid = group['capture']
     by_new = {s['id']: s for s in new_scans}
-    reference = books.sources(store, cid, books.feedback(store, cid))
+    reference = books.sources(store, cid, books.placement_records(store, cid))
     placed, ambiguous_books = books.match(
         {book: (scan, rid == new_run['id']) for book, (scan, rid) in reference.items()}, new_scans)
     out, used = {}, set(placed.values())

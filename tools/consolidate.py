@@ -49,8 +49,8 @@ def _plan(store, keep, dup):
             raise ValueError('Finish pending rereads for both Captures before consolidation')
     books.recover_feedback(store, keep)
     books.recover_feedback(store, dup)
-    kept = books.feedback(store, keep, include=books.attached_books(store, keep))
-    gone = books.feedback(store, dup, include=books.attached_books(store, dup))
+    kept = books.placement_records(store, keep)
+    gone = books.placement_records(store, dup)
     runs = {run['id']: run for run in repo.all_runs(store)}
     if any(not repo.readable(run) and run['capture_id'] in (keep, dup) for run in runs.values()):
         raise ValueError('Finish pending Runs for both Captures before consolidation')

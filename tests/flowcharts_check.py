@@ -46,7 +46,7 @@ class FlowchartTests(unittest.TestCase):
         self.assertEqual(visits[-1], ['pull', None])
         self.assertIn('g_main_match?', {node['id'] for node in chart['nodes']})
 
-    def test_the_current_flowchart_uses_both_title_sales_sources_and_can_fall_back_to_author_sales(self):
+    def test_the_current_flowchart_labels_combined_title_sales_and_includes_the_author_sales_step(self):
         entry = version.current()
         chart = flowchart.read(flowchart.presentation(entry)['flowchart'])
         nodes = {node['id']: node for node in chart['nodes']}
