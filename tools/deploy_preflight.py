@@ -37,10 +37,10 @@ def begin_rollout(store):
 
 def finish_rollout(store):
     with store.mutate(maintenance=True):
-        marker, etag = store.get_json(MIGRATING)
+        marker, _ = store.get_json(MIGRATING)
         if marker != {'rollout': store.identity}:
             raise Conflict('The open maintenance interval is not this store’s rollout')
-        store.delete(MIGRATING, if_match=etag)
+        store.delete(MIGRATING)
 
 
 def main():

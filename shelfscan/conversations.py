@@ -141,7 +141,7 @@ def list_rows(store):
 
 def detail(store, cid, *, at=None, after=None):
     row = conversation(store, cid)
-    return dict(title=row['title'], status=row['status'], seen=row.get('seen'), messages=messages(store, cid, at=at, after=after),
+    return dict(title=row['title'], status=row['status'], messages=messages(store, cid, at=at, after=after),
                 references=references(store, cid))
 
 

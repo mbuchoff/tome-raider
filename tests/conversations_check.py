@@ -19,7 +19,7 @@ from shelfscan.store import Conflict, LocalStore, NotFound
 from tests import emulator
 from tests.browser_done_when import pull
 from tests.browser_fixture import SPINE, seed_run
-from tools import talk
+from tools import deploy_preflight, talk
 
 
 class ConversationChecks(unittest.TestCase):
@@ -114,12 +114,22 @@ class ConversationChecks(unittest.TestCase):
             return next(row for row in self.client.get('/conversations.json').json['conversations'] if row['id'] == cid)
         self.assertEqual(row(), {'id': cid, 'title': 'Shelf rules', 'status': 'open',
                                  'last_at': at, 'last_from': 'agent', 'unread': True})
-        messages = self.client.get(path + '.json').json['messages']
+        detail = self.client.get(path + '.json').json
+        self.assertEqual(set(detail), {'title', 'status', 'messages', 'references'})
+        messages = detail['messages']
         self.assertTrue(row()['unread'])
         self.assertEqual(messages[-1]['text'], '<img src=x>')
         self.assertEqual(self.client.patch(path, json={'seen': messages[0]['at']}).status_code, 400)
         self.assertEqual(self.client.patch(path, json={'seen': at}).status_code, 200)
         self.assertFalse(row()['unread'])
+        self.assertEqual(self.client.get(path + '.json').json, detail)
+
+    def test_finishing_rollout_restores_signed_in_writes(self):
+        deploy_preflight.begin_rollout(self.store)
+        self.assertEqual(self.client.get('/conversations.json').status_code, 200)
+        self.assertEqual(self.start().status_code, 409)
+        deploy_preflight.finish_rollout(self.store)
+        self.assertEqual(self.start().status_code, 200)
 
     def test_a_book_requires_a_mark_and_candidate_references_are_managed_by_the_agent(self):
         run = seed_run(self.store, '#eee')

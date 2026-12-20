@@ -558,7 +558,6 @@ function applyDetail(data, announce) {
   body.querySelector('[data-delete]').hidden = open;
   body.querySelector('[data-message]').hidden = !open;
   if (!open) closePicker();
-  if (data.seen && data.seen > seen) seen = data.seen;
   renderMessages(data.messages);
   checkVisibleReplies();
   const previousAt = previous?.messages.at(-1)?.at || '';
