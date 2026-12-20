@@ -7,7 +7,7 @@ import re
 import secrets
 
 from . import decision_log, flowchart, notes, reader, repo, rules, version
-from .reference import open_reference
+from .sales_data import open_sales_data
 from .store import Conflict, NotFound
 from .tables import decode, encode
 
@@ -106,7 +106,7 @@ def replay_run(store, run, entry, ref, chart):
 
 def build(store, entry, *, verify_own=False):
     chart = flowchart.read(entry['flowchart'])
-    ref = open_reference(store, entry)
+    ref = open_sales_data(store, entry)
     marked = {key.split('_', 1)[0] for _, key, _ in store.tables.rows('marks', 'mark')}
     rows = {}
     checked = Counter()
@@ -180,12 +180,14 @@ def publish(store, entry, rows, *, branch=None, by='replay tool', inputs=None, e
             raise Conflict('The replay changed after this publication was prepared')
         if not branch and previous.get('inputs') and decode(previous, ABOUT_JSON)['inputs'] != inputs:
             raise Conflict(f'Published version {partition} has different effective inputs')
-        for name in ('flowchart', 'reference'):
-            if not branch and previous.get(name, entry[name]) != entry[name]:
-                raise Conflict(f'Published version {partition} has a different {name}')
+        if not branch and previous:
+            if previous['flowchart'] != entry['flowchart']:
+                raise Conflict(f'Published version {partition} has a different flowchart')
+            if version.sales_data_id(previous) != version.sales_data_id(entry):
+                raise Conflict(f'Published version {partition} has different Sales data')
         made = repo.now_iso('microseconds').replace(':', '') + '-' + secrets.token_hex(4)
         fields = dict(version=entry['id'], candidate=branch, commit=(version.baseline() or {}).get('sha'),
-                      made=made, by=by, flowchart=entry['flowchart'], reference=entry['reference'],
+                      made=made, by=by, flowchart=entry['flowchart'], sales_data=version.sales_data_id(entry),
                       fingerprint=entry['fingerprint'], inputs=inputs, cutover=cutover, row_count=len(rows),
                       changes=entry['changes'], untested=paid_changes(entry, chart))
         if branch:

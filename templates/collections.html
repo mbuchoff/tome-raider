@@ -4,7 +4,7 @@
 {% block body %}
 <h1>Collections</h1>
 {% if unavailable %}
-<p>The current version’s reference set is unavailable.</p>
+<p>The current version’s sales data is unavailable.</p>
 {% else %}
 <h2>Whitelist</h2>
 <ul>{% for entry in whitelist %}<li>{{ entry.work }}{% if entry.author %} · {{ entry.author }}{% endif %}</li>{% endfor %}</ul>

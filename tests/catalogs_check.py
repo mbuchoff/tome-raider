@@ -6,7 +6,7 @@ import csv, json, os, sys, tempfile
 os.environ['SHELFSCAN_HOME'] = tempfile.mkdtemp()
 for k in ('AZURE_STORAGE_CONNECTION_STRING',): os.environ.pop(k, None)
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
-from shelfscan import catalogs, refdata, rules
+from shelfscan import catalogs, sale_prices, rules
 
 
 def check(name, got, want=True):
@@ -30,7 +30,7 @@ rows = [                                                                    # ma
 ] + [[f'The Red Barn first edition {i} by Ann Holt', '$80.00', f'Jan {i}, 2024', ''] for i in range(1, 23)]
 p = os.path.join(d, 'sales.csv')
 with open(p, 'w', newline='') as f: csv.writer(f).writerows([['Title', 'Sale Price', 'Sale Date', 'Author']] + rows)
-ref = refdata.Reference(price_files=[p])
+ref = sale_prices.SalePrices(price_files=[p])
 
 
 def book(title, author='', **kw):

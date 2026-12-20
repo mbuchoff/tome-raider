@@ -80,18 +80,18 @@ _Avoid_: walkthrough, diagram
 The steps of the **Flowchart** that one **Book** went through in a **Run**.
 _Avoid_: trace, route
 
-**Reference set**:
+**Sales data**:
 The **Sales files** and the **Catalogue** that a **Version** reads, each pinned to its exact content. It never changes once
 made.
-_Avoid_: price file, reference data
+_Avoid_: reference set, price file, reference data
 
 **Sales file**:
 One of the bookshop's exports of sold listings, used to value **Books**.
 _Avoid_: price file, sales sheet, spreadsheet
 
 **Catalogue**:
-The list of works known to be story collections, anthologies or omnibuses, used to recognise one; held in a **Reference
-set**.
+The list of works known to be story collections, anthologies or omnibuses, used to recognise one; part of the **Sales
+data**.
 _Avoid_: collections list, whitelist
 
 **Keep list**:
@@ -139,3 +139,24 @@ Two sets of **Outcomes** side by side, each **As it ran**, a **Version**'s or **
 first, each judged once on each side, on the newest **Run** with a **Spine scan** of it that the side covers, then unmarked
 books whose **Outcome** moved in each marked **Capture**'s newest **Run**.
 _Avoid_: eval, diff
+
+### Conversations
+
+**Conversation**:
+An exchange of **Messages** between the **SME** and the **Agent** about the rules, with the **References** it is about. The
+SME starts it, and closes or reopens it. A closed one takes no **Message** or **Reference**, and only a closed one can be
+deleted.
+_Avoid_: thread, chat, ticket
+
+**Message**:
+What the **SME** or the **Agent** wrote in a **Conversation**. It never changes once sent.
+_Avoid_: comment, note
+
+**Reference**:
+A marked **Book**, a **Run** or a **Flowchart** (a released one or a **Candidate**'s) attached to a **Conversation** as
+a whole, not to one **Message**.
+_Avoid_: markup, attachment
+
+**Agent**:
+The AI assistant that answers the **SME** in a **Conversation** and makes the **Candidates**, run from outside the app.
+_Avoid_: bot, assistant

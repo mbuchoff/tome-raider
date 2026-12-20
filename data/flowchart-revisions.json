@@ -70,5 +70,10 @@
     },
     "fingerprint": "sha256:cbe86c51056001ec42a61b702c594c758e1030f058d63fa5b7ce63ce46802933",
     "receipt_logic": "sha256:a7ed258362c6dcc76fde9d2a758a7233854bc09b0f055a01c818c82e344d95de"
+  },
+  "sales-data-storage": {
+    "flowchart": "specialty-genres-always-route",
+    "fingerprint": "sha256:d7dfb160b80b5b532aaee08d05dc37949fdb346cd3e348303a4a257fb94b12c6",
+    "receipt_logic": "sha256:61798862b569679cc5af30798aca8aa11465a156bfc34ad169db02cc6c934296"
   }
 }

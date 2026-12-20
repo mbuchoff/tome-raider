@@ -6,8 +6,8 @@ import time
 import unittest
 from unittest.mock import patch
 
-from shelfscan import books, flowchart, pipeline, refsets, replay, repo, reread, version
-from shelfscan.refdata import DATA
+from shelfscan import books, flowchart, pipeline, sale_files, replay, repo, reread, version
+from shelfscan.sale_prices import DATA
 from shelfscan.store import Conflict, LocalStore
 from tools.promote_candidate import promote
 
@@ -22,9 +22,9 @@ class RereadTests(unittest.TestCase):
         self.store = LocalStore(self.home / 'store')
         self.ledger = self.home / 'spend.jsonl'
         self.partition = 'rerun:' + version.current()['id']
-        self.store.put_bytes('reference/test-sales.csv', b'Title,Sold Price\nSynthetic title,30\n')
-        self.store.put_json('reference/test-catalogue.json', {'works': []})
-        refsets.write(self.store, version.current()['reference'],
+        self.store.put_bytes('sales-data/test-sales.csv', b'Title,Sold Price\nSynthetic title,30\n')
+        self.store.put_json('sales-data/test-catalogue.json', {'works': []})
+        sale_files.write(self.store, version.sales_data_id(version.current()),
                       [('test-sales.csv', 'sales'), ('test-catalogue.json', 'catalogue')], self.home / 'cache', data_dir=DATA)
         self.readings = [{'title': 'A sample book', 'author': 'K. Example', 'shelf': 1,
                           'x0': 10, 'y0': 5, 'x1': 30, 'y1': 150}]

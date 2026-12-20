@@ -216,7 +216,7 @@ def start(store, partition, home, limit, photo_cap, *, branch=None, quote=None):
                                  made=repo.now_iso('microseconds'), candidate=branch, generations=[],
                                  fingerprint=entry['fingerprint'], flowchart=entry['flowchart'],
                                  changes=entry['changes'],
-                                 reference=entry['reference'], inputs=inputs,
+                                 sales_data=version.sales_data_id(entry), inputs=inputs,
                                  source_commit=(version.baseline() or {}).get('sha'), photo_cap=photo_cap, limit=limit)
         if new_scope:
             basis = _pricing_basis(store)

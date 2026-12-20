@@ -12,6 +12,7 @@ from zipfile import ZipFile
 
 from shelfscan import books, replay, repo, version
 from shelfscan.store import LocalStore
+from shelfscan.tables import LEGACY_SALES_TABLE
 from tools import copy_tables
 from tests import emulator
 
@@ -34,7 +35,7 @@ class CutoverChecks(unittest.TestCase):
                     legacy.put_json(repo.results_key(cid, rid), {'photos': [{'file': 'upload1.jpg', 'readings': [spine, other]}]})
                 mark = {'run_id': first, 'book': dict(spine, photo=1), 'verdict': 'worth', 'at': at, 'note': 'Original'}
                 legacy.put_json(repo.marks_key(cid), {'sample-book': mark})
-                copy_tables.copy(legacy, current, root / 'cache', references=False)
+                copy_tables.copy(legacy, current, root / 'cache', sales_data=False)
                 later = repo.load_run(current, cid, second)
                 put, remove = current.tables.put, current.delete
 
@@ -60,7 +61,7 @@ class CutoverChecks(unittest.TestCase):
 
                 legacy.put_json(repo.marks_key(cid), {'sample-book': dict(mark, note='New legacy note',
                                 at='2026-12-03T12:00:00+00:00')})
-                copy_tables.copy(legacy, current, root / 'cache', previous=snapshot, references=False)
+                copy_tables.copy(legacy, current, root / 'cache', previous=snapshot, sales_data=False)
                 other_book = books.update(current, later, '1-2', starred=True)['book']
                 self.assertNotEqual(other_book, 'sample-book')
                 saved = books.feedback(current, cid)[(cid, 'sample-book')]
@@ -68,7 +69,7 @@ class CutoverChecks(unittest.TestCase):
                                  (first, '1-1', True, 'New legacy note'))
 
     @unittest.skipUnless(os.getenv('SHELFSCAN_CUTOVER_AZURITE') == '1', 'requires a disposable cutover account')
-    def test_v5_and_v5_1_replays_cover_the_marked_book_after_azure_switch_and_rollback(self):
+    def test_the_latest_release_covers_the_marked_book_after_the_azure_switch_and_rollback(self):
         store = emulator.store()
         if store.container.exists():
             self.fail('The cutover fixture must use a fresh container')
@@ -103,8 +104,7 @@ class CutoverChecks(unittest.TestCase):
                 self.assertEqual(finished.returncode, 0, finished.stdout + finished.stderr)
 
         def activate():
-            cli('tools.replay', '--version', 'binding-closeup', '--verify-own')
-            cli('tools.replay', '--version', 'specialty-genres-always')
+            cli('tools.replay')
             cli('tools.copy_tables', '--activate')
 
         with tempfile.TemporaryDirectory(dir=Path('var').resolve()) as folder:
@@ -117,6 +117,8 @@ class CutoverChecks(unittest.TestCase):
             cli('tools.copy_tables', '--create')
             cli('tools.copy_tables', '--final-copy')
             activate()
+            store.tables.create_named((LEGACY_SALES_TABLE,))
+            store.tables.service.delete_table(LEGACY_SALES_TABLE)
             cli('tools.copy_tables', '--snapshot', saved)
             cli('tools.copy_tables', '--activate', expected_failure='matching completed final copy')
             legacy_rid = 'rollback-fixture-run'
@@ -131,14 +133,13 @@ class CutoverChecks(unittest.TestCase):
             restored_paths = store.get_json(repo.paths_key(cid, legacy_rid))[0]['spine_scans']['1-1']
             self.assertIn('binding?', restored_paths)
             self.assertEqual(restored_paths[-1], 'skipped')
-            for key in copy_tables.LAUNCH_VERSIONS:
-                self.assertEqual(set(replay.read(store, key)[1]), {f'{rid}_1-1', f'{legacy_rid}_1-1'})
+            self.assertEqual(set(replay.read(store, version.current()['id'])[1]), {f'{rid}_1-1', f'{legacy_rid}_1-1'})
             another = str(Path(folder, 'next-inventory.json'))
             cli('tools.copy_tables', '--snapshot', another)
             cli('tools.copy_tables', '--since', saved, '--final-copy', expected_failure='open rollback interval')
             cli('tools.copy_tables', '--activate', expected_failure='matching completed final copy')
 
-    def test_activating_table_storage_requires_v5_and_v5_1_replays_and_imports_feedback_removals_from_rollback(self):
+    def test_activation_requires_the_latest_release_replay_and_keeps_feedback_removed_during_rollback(self):
         base = Path('var')
         base.mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir=base) as folder:
@@ -153,7 +154,7 @@ class CutoverChecks(unittest.TestCase):
             run = {'created': at, 'version': version.current()['id'], 'status': 'queued'}
             legacy.put_json(repo.run_key(cid, rid), run)
             with self.assertRaisesRegex(ValueError, 'drained'):
-                copy_tables.copy(legacy, current, root / 'cache', references=False, final=True)
+                copy_tables.copy(legacy, current, root / 'cache', sales_data=False, final=True)
             self.assertEqual(repo.all_runs(current), [])
 
             book = {'shelf': 1, 'x0': 5, 'x1': 10, 'y0': 2, 'y1': 30, 'title': 'Sample Title'}
@@ -162,11 +163,11 @@ class CutoverChecks(unittest.TestCase):
             legacy.put_json(repo.run_key(cid, rid), dict(run, status='done'))
             legacy.put_json(repo.marks_key(cid), {'sample-book': mark})
             legacy.put_json(repo.STARS_KEY, {rid: {'at': at}})
-            copy_tables.copy(legacy, current, root / 'cache', references=False, final=True)
+            copy_tables.copy(legacy, current, root / 'cache', sales_data=False, final=True)
             anchor = current.tables.get('books', cid, 'sample-book')
             self.assertEqual(anchor['spine_scan'], '2-1')
 
-            # The activation receipt fails before both corresponding generations are present.
+            # A replay of an older release cannot activate a new release.
             token = 'synthetic-cutover'
             current.put_json(copy_tables.MIGRATING, {'interval': token})
             current.put_json(copy_tables.FINAL_COPY, {'target': current.identity, 'interval': token,
@@ -175,12 +176,12 @@ class CutoverChecks(unittest.TestCase):
             with patch.object(version, 'inputs', return_value=effective):
                 with self.assertRaisesRegex(ValueError, 'final replay'):
                     copy_tables.activate(current)
-                v5, v51 = version.entries()[-2:]
+                previous, current_entry = version.entries()[-2:]
                 rows = {f'{rid}_2-1': {'outcome': 'skipped'}}
-                replay.publish(current, v5, rows, inputs=effective, cutover=token)
-                with self.assertRaisesRegex(ValueError, 'final replay for specialty-genres-always'):
+                replay.publish(current, previous, rows, inputs=effective, cutover=token)
+                with self.assertRaisesRegex(ValueError, f'final replay for {current_entry["id"]}'):
                     copy_tables.activate(current)
-                replay.publish(current, v51, rows, inputs=effective, cutover=token)
+                replay.publish(current, current_entry, rows, inputs=effective, cutover=token)
                 paths_key = repo.paths_key(cid, rid)
                 original = current.get_json(paths_key)[0]
                 current.put_json(paths_key, dict(original, spine_scans={}))
@@ -198,13 +199,13 @@ class CutoverChecks(unittest.TestCase):
             legacy.put_json(repo.STARS_KEY, {})
             legacy.put_json(repo.marks_key(cid), {'sample-book': dict(mark, verdict=None, tags=['checked'])})
             for _ in range(2):
-                copy_tables.copy(legacy, current, root / 'cache', previous=snapshot, references=False)
+                copy_tables.copy(legacy, current, root / 'cache', previous=snapshot, sales_data=False)
             self.assertEqual(list(current.tables.rows('marks', 'mark')), [])
             self.assertEqual(list(current.tables.rows('stars', 'run')), [])
             self.assertEqual(current.tables.get('books', cid, 'sample-book'), anchor)
             wrong = LocalStore(root / 'another')
             with self.assertRaisesRegex(ValueError, 'different storage'):
-                copy_tables.copy(legacy, wrong, root / 'cache', previous=snapshot, references=False)
+                copy_tables.copy(legacy, wrong, root / 'cache', previous=snapshot, sales_data=False)
 
 
 if __name__ == '__main__':

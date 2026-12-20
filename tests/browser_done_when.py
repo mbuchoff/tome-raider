@@ -11,8 +11,8 @@ from urllib.parse import urlencode
 
 from playwright.sync_api import expect, sync_playwright
 
-from shelfscan import books, compare, flowchart, refsets, replay, repo, reread, version
-from shelfscan.refdata import DATA
+from shelfscan import books, compare, flowchart, sale_files, replay, repo, reread, version
+from shelfscan.sale_prices import DATA
 from tests import emulator
 from tests.browser_fixture import SPINE, add_fixture_versions, seed_run
 from tests.browser_journey import check_accessibility
@@ -210,9 +210,9 @@ def main():
         if not store.container.exists():
             store.container.create_container()
         store.tables.create()
-        store.put_bytes('reference/browser-fixture.csv', b'Title,Sold Price\nCloud Orchard by Ada Fox,90\n')
-        store.put_json('reference/browser-catalogue.json', {'works': []})
-        refsets.write(store, added['reference'], [('browser-fixture.csv', 'sales'), ('browser-catalogue.json', 'catalogue')],
+        store.put_bytes('sales-data/browser-fixture.csv', b'Title,Sold Price\nCloud Orchard by Ada Fox,90\n')
+        store.put_json('sales-data/browser-catalogue.json', {'works': []})
+        sale_files.write(store, version.sales_data_id(added), [('browser-fixture.csv', 'sales'), ('browser-catalogue.json', 'catalogue')],
                       home / 'cache', data_dir=DATA)
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch()

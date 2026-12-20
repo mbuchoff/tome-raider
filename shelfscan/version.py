@@ -14,7 +14,7 @@ LOGIC_FILES = sorted([
     'data/rules.json', 'data/given-names.txt', 'data/frequent-authors.tsv', 'data/watchlist.txt',
     'shelfscan/anthologies.py', 'shelfscan/catalogs.py', 'shelfscan/claude.py', 'shelfscan/edition_check.py',
     'shelfscan/images.py', 'shelfscan/notes.py', 'shelfscan/pipeline.py', 'shelfscan/reader.py',
-    'shelfscan/reference.py', 'shelfscan/refsets.py', 'shelfscan/refdata.py', 'shelfscan/rules.py', 'shelfscan/scan_note.py', 'shelfscan/xlsx_read.py',
+    'shelfscan/sales_data.py', 'shelfscan/sale_files.py', 'shelfscan/sale_prices.py', 'shelfscan/rules.py', 'shelfscan/scan_note.py', 'shelfscan/xlsx_read.py',
 ])
 
 
@@ -103,13 +103,13 @@ def expected_fingerprint(entry):
 
 def historical_evaluator():
     files = [name for name in LOGIC_FILES if name.startswith('data/') or
-             name in ('shelfscan/rules.py', 'shelfscan/refdata.py', 'shelfscan/reference.py',
-                      'shelfscan/refsets.py', 'shelfscan/anthologies.py', 'shelfscan/xlsx_read.py')]
+             name in ('shelfscan/rules.py', 'shelfscan/sale_prices.py', 'shelfscan/sales_data.py',
+                      'shelfscan/sale_files.py', 'shelfscan/anthologies.py', 'shelfscan/xlsx_read.py')]
     return _digest(files, semantic=True, strip_observation=True)
 
 
 def validate_logic():
-    from .refdata import DATA
+    from .sale_prices import DATA
     for filename in LOGIC_FILES:
         if filename.startswith('data/') and Path(DATA, Path(filename).name).read_bytes() != Path(HERE, filename).read_bytes():
             raise ValueError(f'The configured data directory has different logic: {filename}')
@@ -123,12 +123,17 @@ def chart_digest(entry):
     return hashlib.sha256(chart.read_bytes()).hexdigest()
 
 
+def sales_data_id(entry):
+    # Released Versions and their saved publications retain their original field name.
+    return entry['sales_data'] if 'sales_data' in entry else entry['reference']
+
+
 def inputs(store, entry, *, verify_bytes=False):
     """Effective identifiers shared by rereads, prepared replays and publication."""
-    from . import refsets
+    from . import sale_files
     from .flowchart import revisions
-    from .refdata import DATA
-    from .reference import reference_cache
+    from .sale_prices import DATA
+    from .sales_data import sales_data_cache
 
     validate_logic()
     current_entry = current()
@@ -141,12 +146,12 @@ def inputs(store, entry, *, verify_bytes=False):
         logic = entry['replay_evaluator']
     else:
         raise ValueError(f"No verified evaluator for historical version {entry['id']}")
-    rows = refsets.read(store, entry['reference'])
+    rows = sale_files.read(store, sales_data_id(entry))
     if verify_bytes:
         for row in rows:
-            refsets.fetch(store, row, reference_cache(), DATA, check_store=True)
+            sale_files.fetch(store, row, sales_data_cache(), DATA, check_store=True)
     return dict(logic=logic, chart=chart_digest(entry),
-                references=refsets.digest(rows), supplementary=entry.get('title_supplementary', True))
+                references=sale_files.digest(rows), supplementary=entry.get('title_supplementary', True))
 
 
 @functools.lru_cache(maxsize=1)

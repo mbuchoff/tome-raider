@@ -7,7 +7,7 @@ import unittest
 from PIL import Image
 
 from shelfscan import decision_log, flowchart, pipeline, reader, rules, version
-from shelfscan.refdata import Reference
+from shelfscan.sale_prices import SalePrices
 
 
 class ShelfReader:
@@ -53,8 +53,9 @@ class FlowchartTests(unittest.TestCase):
         self.assertIn('including Specialty Genres', nodes['g_match']['title'])
         self.assertNotIn('g_main_match?', nodes)
         self.assertIn('g_author_main?', nodes)
-        self.assertEqual(version.labels(version.entries(), {entry['id']: 'v5.1'},
-                                        {'binding-closeup'})[entry['id']], 'v6')
+        combined_sales = version.entry('specialty-genres-always')
+        self.assertEqual(version.labels(version.entries(), {combined_sales['id']: 'v5.1'},
+                                        {'binding-closeup'})[combined_sales['id']], 'v6')
 
     def test_a_version_keeps_its_recorded_label_once_a_run_uses_it(self):
         entry = version.current()
@@ -68,7 +69,7 @@ class FlowchartTests(unittest.TestCase):
             sales.write_text('Title,Price,Author,Signed\nA Different Title signed,90,Ivy Hill,yes\n')
             photos = [{'file': 'upload1.jpg', 'category': 'signed'}]
             pipeline.save_job(home, {'photos': photos})
-            job, results = pipeline.run(home, ShelfReader('hardcover'), ref=Reference(price_files=[sales]))
+            job, results = pipeline.run(home, ShelfReader('hardcover'), ref=SalePrices(price_files=[sales]))
         self.assertEqual(job['status'], 'done')
         self.assertEqual(results['photos'][0]['pulls'][0]['assessment']['value'], 90)
         visits = flowchart.freeze(photos, results, version.current()['flowchart'])['visits']['1-1']
@@ -83,7 +84,7 @@ class FlowchartTests(unittest.TestCase):
         self.assertEqual(version.outcome_digest(), receipt)
 
     def test_a_modern_copy_without_title_sales_continues_as_a_lead_only_on_a_rare_shelf(self):
-        ref = Reference(price_files=[])
+        ref = SalePrices(price_files=[])
         ref.watch = [('Ivy Hill', re.compile('ivy hill', re.IGNORECASE))]
         copy = {'title': 'Glass Meridian', 'author': 'Ivy Hill', 'format': 'hardcover', 'look': 'modern'}
         chart = flowchart.read(flowchart.presentation(version.current())['flowchart'])
@@ -105,7 +106,7 @@ class FlowchartTests(unittest.TestCase):
             Image.new('RGB', (240, 300), 'linen').save(Path(home, 'upload1.jpg'))
             photos = [{'file': 'upload1.jpg', 'category': 'cheap'}]
             pipeline.save_job(home, {'photos': photos})
-            job, results = pipeline.run(home, ShelfReader('paperback'), ref=Reference(price_files=[]))
+            job, results = pipeline.run(home, ShelfReader('paperback'), ref=SalePrices(price_files=[]))
         self.assertEqual(job['status'], 'done')
         frozen = flowchart.freeze(photos, results, version.current()['flowchart'])
         visits = frozen['visits']['1-1']

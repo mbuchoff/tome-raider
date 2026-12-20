@@ -9,8 +9,8 @@ from urllib.parse import parse_qs, urlencode, urlparse
 
 from playwright.sync_api import expect, sync_playwright
 
-from shelfscan import books, refsets, replay, repo, version
-from shelfscan.refdata import DATA
+from shelfscan import books, sale_files, replay, repo, version
+from shelfscan.sale_prices import DATA
 from tests import emulator
 from tests.browser_fixture import seed_run
 from tests.browser_regressions import candidate_promotion, paid_panel, replay_publication, running_app, sign_in
@@ -63,7 +63,9 @@ def main_tabs_journey(page, store, axe):
 
 
 def compare_flowcharts_journey(page, store, axe, before, after):
-    earlier = version.entries()[-3]
+    earlier = version.entry('author-and-edition-lookup')
+    distinct = version.entry('binding-closeup')
+    seed_run(store, '#ddd3b8', entry=earlier)
     candidate = dict(after, id='fixture-drawing', flowchart=earlier['flowchart'], changes=earlier['changes'])
     replay.publish(store, candidate, {}, branch='fixture-drawing')
     run = seed_run(store, '#bed9c2')
@@ -83,14 +85,18 @@ def compare_flowcharts_journey(page, store, axe, before, after):
     labels = {entry['id']: entry['label'] for entry in catalogue}
     expected = ['asran', *[entry['id'] for entry in reversed(catalogue)]]
     for menu in (before_menu, after_menu):
-        assert menu.locator('option').evaluate_all('options => options.map(option => option.value)')[:len(expected)] == expected
+        actual = menu.locator('option').evaluate_all('options => options.map(option => option.value)')
+        assert actual[:len(expected)] == expected, (actual, expected)
     unavailable = page.get_by_text(labels[earlier['id']] +
                                    " can't be scored: only the latest version, the one before it and candidates are replayed.",
                                    exact=True)
     expect(page.get_by_text('1 → 0 correct out of 1', exact=True)).to_be_visible()
     expect(unavailable).to_have_count(0)
     expect(page.get_by_role('heading', name='Scores by flowchart')).to_be_visible()
+    expect(charts).to_have_count(1)
 
+    before_menu.select_option(distinct['id'])
+    after_menu.select_option(before['id'])
     expect(charts).to_have_count(2)
     rules = charts.locator('[data-step="rules"] .box')
     expect(rules).to_have_count(2)
@@ -116,7 +122,7 @@ def compare_flowcharts_journey(page, store, axe, before, after):
     zoom.get_by_role('button', name='Fit to width').click()
     assert int(level.inner_text().rstrip('%')) <= initial
 
-    change = after['changes'][0]
+    change = before['changes'][0]
     overview.get_by_role('button', name=change['text'], exact=True).click()
     expect(rules.first).to_have_attribute('aria-expanded', 'true')
     expect(rules.last).to_have_attribute('aria-expanded', 'true')
@@ -129,7 +135,7 @@ def compare_flowcharts_journey(page, store, axe, before, after):
     expect(rules.first).to_have_attribute('aria-expanded', 'false')
     expect(charts.first.locator('[data-step="g_match"]')).to_have_count(0)
 
-    after_menu.select_option(before['id'])
+    before_menu.select_option(before['id'])
     expect(page.get_by_text('1 → 1 correct out of 1', exact=True)).to_be_visible()
     expect(page.get_by_role('region', name='Paid rerun')).to_have_count(0)
     after_menu.select_option(after['id'])
@@ -273,13 +279,16 @@ def main():
         if not store.container.exists():
             store.container.create_container()
         store.tables.create()
-        store.put_bytes('reference/browser-fixture.csv', b'Title,Sold Price\nCloud Orchard by Ada Fox,90\n')
-        store.put_json('reference/browser-catalogue.json', {'works': []})
-        refsets.write(store, version.current()['reference'],
+        store.put_bytes('sales-data/browser-fixture.csv', b'Title,Sold Price\nCloud Orchard by Ada Fox,90\n')
+        store.put_json('sales-data/browser-catalogue.json', {'works': []})
+        sale_files.write(store, version.sales_data_id(version.current()),
                       [('browser-fixture.csv', 'sales'), ('browser-catalogue.json', 'catalogue')],
                       home / 'cache', data_dir=DATA)
         earlier, before, after = version.entries()[-3:]
         seed_run(store, '#bdcbd3', entry=earlier)
+        for label, key in (('v4', 'author-and-edition-lookup'), ('v5', earlier['id']),
+                           ('v6', before['id']), ('v6.1', after['id'])):
+            store.tables.put('compare', 'labels', label, {'version': key})
         for entry in (before, after):
             replay.publish(store, entry, {})
 

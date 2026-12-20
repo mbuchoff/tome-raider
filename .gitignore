@@ -9,7 +9,7 @@ version.json
 .claude/*
 !.claude/skills/
 
-# the shop's sales spreadsheets live in the private storage container (reference/), not in the repository
+# the shop's sales spreadsheets live in the private storage container (sales-data/), not in the repository
 data/*.xlsx
 data/*.csv
 

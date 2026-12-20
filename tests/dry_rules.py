@@ -2,11 +2,11 @@
 usage: python tests/dry_rules.py <inventory.tsv> <category> [more pairs...]"""
 import csv, os, sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
-from shelfscan.reference import open_reference
+from shelfscan.sales_data import open_sales_data
 from shelfscan.store import open_store
 from shelfscan import rules
 
-ref = open_reference(open_store())
+ref = open_sales_data(open_store())
 args = sys.argv[1:]
 for path, cat in zip(args[::2], args[1::2]):
     bs = []

@@ -1,0 +1,75 @@
+"""Exercise the Sales data copy and its deployment verification."""
+import json
+from pathlib import Path
+import re
+import subprocess
+from tempfile import TemporaryDirectory
+import unittest
+
+from shelfscan import flowchart, version
+from shelfscan.store import Conflict, LocalStore
+from shelfscan.tables import LEGACY_SALES_TABLE
+from tools import migrate_sales_data
+
+
+class SalesDataChecks(unittest.TestCase):
+    def test_the_new_release_has_the_same_detailed_flowchart_as_its_predecessor(self):
+        previous, current = version.entries()[-2:]
+        before = flowchart.read(flowchart.presentation(previous)['flowchart'])
+        after = flowchart.read(flowchart.presentation(current)['flowchart'])
+        self.assertEqual(before, after)
+
+    def test_only_the_documented_compatibility_paths_use_legacy_sales_data_names(self):
+        root = Path(version.HERE)
+        allow_file = Path(__file__).with_name('sales_data_names.json')
+        allowances = json.loads(allow_file.read_text())
+        names = (
+            r'reference[\s_-]+sets?', r'refsets', r'refdata', r'reference/',
+            r'open_reference', r'reference_cache', r'shelfscan/reference\.py',
+        )
+        pattern = re.compile('|'.join(names), re.IGNORECASE)
+        listed = subprocess.check_output(
+            ['git', '-C', root, 'ls-files', '--cached', '--others', '--exclude-standard', '-z'], text=True,
+        )
+        for name in filter(None, listed.split('\0')):
+            path = root / name
+            if not path.is_file() or path in (allow_file, Path(__file__).resolve()):
+                continue
+            try:
+                content = path.read_text()
+            except UnicodeDecodeError:
+                continue
+            for match in pattern.finditer(name + '\n' + content):
+                self.assertIn(match[0].lower(), allowances.get(name, []), name)
+
+    def test_the_sales_data_copy_can_be_repeated_and_verified_after_the_old_table_is_removed(self):
+        with TemporaryDirectory() as folder:
+            store = LocalStore(Path(folder, 'store'))
+            store.tables.put(LEGACY_SALES_TABLE, 'fixture', 'sales.csv', {'order': 0, 'kind': 'sales'})
+            store.put_bytes('reference/sales.csv', b'fixture')
+            first = migrate_sales_data.copy(store)
+            self.assertEqual(migrate_sales_data.copy(store), first)
+            self.assertEqual(first['rows']['count'], 1)
+            self.assertEqual(first['files']['count'], 1)
+            store.tables.delete(LEGACY_SALES_TABLE, 'fixture', 'sales.csv')
+            self.assertEqual(migrate_sales_data.verify(store), first)
+
+            store.delete('sales-data/sales.csv')
+            store.put_bytes('sales-data/other.csv', b'fixture')
+            with self.assertRaises(Conflict):
+                migrate_sales_data.verify(store)
+
+    def test_existing_sales_data_with_different_bytes_stops_the_copy(self):
+        with TemporaryDirectory() as folder:
+            store = LocalStore(Path(folder, 'store'))
+            store.tables.put(LEGACY_SALES_TABLE, 'fixture', 'sales.csv', {'order': 0, 'kind': 'sales'})
+            store.put_bytes('reference/sales.csv', b'expected')
+            store.put_bytes('sales-data/sales.csv', b'different')
+            with self.assertRaises(Conflict):
+                migrate_sales_data.copy(store)
+            self.assertFalse(store.exists(migrate_sales_data.RECEIPT))
+            self.assertEqual(store.get_bytes('sales-data/sales.csv'), b'different')
+
+
+if __name__ == '__main__':
+    unittest.main()

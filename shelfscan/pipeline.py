@@ -6,7 +6,7 @@ import concurrent.futures as cf, datetime, json, os, re, tempfile, threading, ti
 from functools import partial
 from . import anthologies, catalogs, decision_log, edition_check, flowchart, images, notes, reader, repo, rules, scan_note, version
 from .claude import Budget, CapReached, Claude
-from .reference import open_reference
+from .sales_data import open_sales_data
 from .store import NotFound
 
 UNREADABLE_COLOR = '#ffb000'
@@ -254,15 +254,15 @@ def read_capture(store, capture, run_, claude, work_root, write_file, write_json
         fresh = datetime.datetime.fromisoformat(run_['created']).timestamp() if run_.get('reread') else None
         save_job(directory, dict(id=capture['id'], created=capture['created'], status='queued',
                                  cap=run_.get('cap') or 2.0, photos=repo.run_photos(capture, run_), fresh_since=fresh))
-        reference_set = open_reference(store, entry)
-        job, results = run(directory, claude, on_progress=on_progress, ref=reference_set,
+        sales_data = open_sales_data(store, entry)
+        job, results = run(directory, claude, on_progress=on_progress, ref=sales_data,
                            sale_photo=partial(edition_check.sale_photo, archive_store or store))
         uploads = {p['file'] for p in capture['photos']} | {'job.json', 'results.json'}
         for name in sorted(os.listdir(directory)):
             if name not in uploads and not name.endswith('.tmp'):
                 with open(os.path.join(directory, name), 'rb') as source:
                     write_file(name, source.read())
-        paths = flowchart.freeze(capture['photos'], results, entry['flowchart'], collections=reference_set.collections)
+        paths = flowchart.freeze(capture['photos'], results, entry['flowchart'], collections=sales_data.collections)
         write_json('paths.json', paths)
         write_json('results.json', results)
         return dict(status=job['status'], error=job.get('error'), progress='', cost=job.get('cost'),

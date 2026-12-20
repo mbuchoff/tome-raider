@@ -8,7 +8,8 @@ import re
 
 from .store import Conflict, LocalStore, NotFound
 
-NAMES = ('captures', 'runs', 'books', 'marks', 'stars', 'refsets', 'compare')
+NAMES = ('captures', 'runs', 'books', 'marks', 'stars', 'salesdata', 'compare')
+LEGACY_SALES_TABLE = 'refsets'
 _OWNER = ('store', 'container')
 
 
@@ -20,7 +21,7 @@ def _component(value):
 
 
 def _keys(name, partition=None, row=None):
-    if name not in NAMES:
+    if name not in (*NAMES, LEGACY_SALES_TABLE):
         raise ValueError('Unknown storage table')
     if partition is not None:
         _component(partition)
@@ -33,7 +34,11 @@ class LocalTables:
         self.files = LocalStore(root)
 
     def create(self):
-        for name in NAMES:
+        self.create_named(NAMES)
+
+    def create_named(self, names):
+        for name in names:
+            _keys(name)
             Path(self.files.root, name).mkdir(exist_ok=True)
 
     def verify(self):
@@ -141,7 +146,12 @@ class AzureTables:
             except ResourceExistsError:
                 pass
         self.verify()
-        for name in NAMES[1:]:
+        self.create_named(NAMES[1:])
+
+    def create_named(self, names):
+        self.verify()
+        for name in names:
+            _keys(name)
             self.service.create_table_if_not_exists(name)
 
     def _table(self, name):

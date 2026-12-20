@@ -1,13 +1,13 @@
-"""Verify pinned catalogue and reference file behavior with made-up sales."""
+"""Verify pinned catalogue and sales file behavior with made-up sales."""
 import hashlib
 import os
 from pathlib import Path
 import tempfile
 import unittest
 
-from shelfscan import refsets
-from shelfscan.refdata import DATA
-from shelfscan.reference import open_reference
+from shelfscan import sale_files
+from shelfscan.sale_prices import DATA
+from shelfscan.sales_data import open_sales_data
 from shelfscan.store import Conflict, LocalStore
 
 
@@ -19,20 +19,20 @@ class ReferenceChecks(unittest.TestCase):
             store = LocalStore(root / 'store')
             base = b'Title,Sold Price,Sale Date\nWest Gate Tower Ivy Hill first edition,900,2025-02-01\n'
             more = b'Title,Sold Price,Sale Date\nWest Gate Tower Ivy Hill first edition,4000,2025-02-03\n'
-            store.put_bytes('reference/sales.csv', base)
-            store.put_bytes('reference/supplemental-fixture.csv', more)
-            store.put_bytes('reference/renamed.csv', more)
-            store.put_json('reference/catalogue.json', {'works': [{'work': 'Invented Stories', 'author': 'Ivy Hill', 'kind': 'story'}]})
+            store.put_bytes('sales-data/sales.csv', base)
+            store.put_bytes('sales-data/supplemental-fixture.csv', more)
+            store.put_bytes('sales-data/renamed.csv', more)
+            store.put_json('sales-data/catalogue.json', {'works': [{'work': 'Invented Stories', 'author': 'Ivy Hill', 'kind': 'story'}]})
             def files(name):
                 return [('sales.csv', 'sales'), (name, 'supplementary'), ('catalogue.json', 'catalogue')]
             for key, name in [('old', 'supplemental-fixture.csv'), ('new', 'renamed.csv')]:
-                refsets.write(store, key, files(name), root / 'cache', data_dir=DATA)
-                ref = open_reference(store, {'reference': key}, root / 'cache')
+                sale_files.write(store, key, files(name), root / 'cache', data_dir=DATA)
+                ref = open_sales_data(store, {'sales_data': key}, root / 'cache')
                 self.assertEqual([sale['price'] for sale in ref.author_sales('Ivy Hill')], [900.0])
                 self.assertEqual(sorted(sale['price'] for sale in ref.comps('Ivy Hill', 'West Gate Tower')[0]), [900.0, 4000.0])
                 self.assertEqual(ref.collections.catalog()[0]['kind'], 'story')
             with self.assertRaises(Conflict):
-                refsets.write(store, 'old', files('renamed.csv'), root / 'cache', data_dir=DATA)
+                sale_files.write(store, 'old', files('renamed.csv'), root / 'cache', data_dir=DATA)
 
     def test_incorrect_cached_file_is_replaced_and_incorrect_store_file_is_refused(self):
         Path('var').mkdir(exist_ok=True)
@@ -46,12 +46,12 @@ class ReferenceChecks(unittest.TestCase):
             bad = cache / digest / 'inventory.csv'
             bad.parent.mkdir(parents=True)
             bad.write_bytes(b'mismatched')
-            store.put_bytes('reference/inventory.csv', expected)
-            self.assertEqual(refsets.fetch(store, row, cache, DATA).read_bytes(), expected)
-            store.put_bytes('reference/inventory.csv', b'mismatched')
+            store.put_bytes('sales-data/inventory.csv', expected)
+            self.assertEqual(sale_files.fetch(store, row, cache, DATA).read_bytes(), expected)
+            store.put_bytes('sales-data/inventory.csv', b'mismatched')
             bad.write_bytes(b'mismatched')
             with self.assertRaises(ValueError):
-                refsets.fetch(store, row, cache, DATA)
+                sale_files.fetch(store, row, cache, DATA)
 
 
 if __name__ == '__main__':

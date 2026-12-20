@@ -320,14 +320,14 @@ def capture_page(cid):
 
 def run_parts(cid, runs, run):
     """What the runs section (_runs.html) needs besides the runs, and the page's refresh while any run is under way."""
-    from shelfscan import refsets
+    from shelfscan import sale_files
     present = {v['id']: v['label'] for v in runs_web.versions(store)}
     entry = next((v for v in version.entries() if run and v['id'] == run.get('version')), None)
     try:
-        references = refsets.read(store, entry['reference']) if entry else []
+        sales = sale_files.read(store, version.sales_data_id(entry)) if entry else []
     except NotFound:
-        references = []
-    return dict(version_labels=present, current_version=version.current()['id'], reference_rows=references,
+        sales = []
+    return dict(version_labels=present, current_version=version.current()['id'], sales_rows=sales,
                 busy=any(r['status'] in ('queued', 'running') for r in runs), new_run_url=url_for('new_run', cid=cid),
                 run_arg={'run': run['id']} if run and request.args.get('run') else {},
                 results_url=run and url_for('run_results', cid=cid, rid=run['id']), credit=credit.remaining(HOME, ADMIN_KEY))

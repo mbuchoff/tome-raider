@@ -12,7 +12,7 @@ configuration. The local folder stand-in stores each table row as a separate JSO
 | books | capture id | Book id | Run id and spine scan id where the Book was last marked or starred |
 | marks | mark | capture id and Book id | Optional Boolean answer, note, date |
 | stars | run or book | Run id or capture id and Book id | Date |
-| refsets | reference set id | file name | File role, order, SHA-256, count and sale dates |
+| salesdata | sales data id | file name | File role, order, SHA-256, count and sale dates |
 | compare | version, candidate, reread job or label reservation | generation, Run and spine scan id, job key or about | Replay outcomes and paths, reread progress and reserved labels |
 
 Values with nested data use JSON text. Run and capture settings are stored once each. Results contain each spine scan
@@ -29,7 +29,7 @@ The Capture keeps original photos under `captures/<capture>/photos/`. A Run keep
 to each other under `captures/<capture>/runs/<run>/`, with generated images in `files/`. The worker publishes the
 files before setting the Run's final status. A restarted Run records the Version the worker actually uses.
 
-A Version names a committed drawing and the private reference set it used. The drawing's nodes name the destination of
+A Version names a committed drawing and the private sales data it used. The drawing's nodes name the destination of
 each answer. A frozen path stores the steps of each spine scan and the run's counts. Historical paths use saved results
 and are labelled as worked out. An early Run before a card-only addition stores the absent nodes with its paths.
 

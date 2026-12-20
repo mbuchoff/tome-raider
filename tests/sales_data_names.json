@@ -1,0 +1,10 @@
+{
+  "README.md": ["reference/"],
+  "GLOSSARY.md": ["reference set"],
+  "shelfscan/tables.py": ["refsets"],
+  "tests/copy_tables_check.py": ["reference/"],
+  "tests/sales_data_check.py": ["reference/"],
+  "tools/copy_tables.py": ["reference/"],
+  "tools/export_store.py": ["reference/"],
+  "tools/migrate_sales_data.py": ["reference/"]
+}

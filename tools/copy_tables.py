@@ -1,4 +1,4 @@
-"""Copy legacy metadata, paths and reference sets into a paired blob and table store."""
+"""Copy legacy metadata, paths and sales data into a paired blob and table store."""
 import argparse
 from collections import Counter
 import hashlib
@@ -7,19 +7,18 @@ from pathlib import Path
 import os
 import secrets
 
-from shelfscan import books, flowchart, refsets, repo, replay, version
+from shelfscan import books, flowchart, sale_files, repo, replay, version
 from shelfscan.anthologies import Collections
-from shelfscan.refdata import DATA
+from shelfscan.sale_prices import DATA
 from shelfscan.store import BlobStore, Conflict, LocalStore, MIGRATING, NotFound, open_store
 
 CUTOVER = 'migration/table-switch.json'
 FINAL_COPY = 'migration/final-copy.json'
 FEEDBACK_DELTA = 'migration/feedback-delta.json'
-LAUNCH_VERSIONS = ('binding-closeup', 'specialty-genres-always')
 BASE_SALES = ('sales_report.xlsx', 'master_list_2022.xlsx')
 EXTRA_SALES = ('first_editions.xlsx', 'easton_franklin.xlsx', 'special_editions.csv',
                'specialty_genres.csv', 'paperback_bookclub.csv')
-REFERENCE_NAMES = (
+SALES_DATA_IDS = (
     '2026-10-22-sales-master', '2026-10-28-first-editions-easton', '2026-10-29-special-editions',
     '2026-10-29-specialty-genres', '2026-10-29-paperback-bookclub', '2026-11-08-new-first-editions',
 )
@@ -131,13 +130,13 @@ def _legacy_book(mark, photos, results):
     return choices[0]['id']
 
 
-def _references(target, cache):
-    for key, extras in zip(REFERENCE_NAMES, (0, 2, 3, 4, 5, 5)):
+def _install_sales_data(target, cache):
+    for key, extras in zip(SALES_DATA_IDS, (0, 2, 3, 4, 5, 5)):
         filenames = list(BASE_SALES + EXTRA_SALES[:extras])
-        if key == REFERENCE_NAMES[-1]:
+        if key == SALES_DATA_IDS[-1]:
             filenames[2] = 'first_editions_2026-11-08.xlsx'
         files = [(name, 'supplementary' if name == 'specialty_genres.csv' else 'sales') for name in filenames]
-        refsets.write(target, key, [*files, ('collections.json', 'catalogue')], cache, data_dir=DATA)
+        sale_files.write(target, key, [*files, ('collections.json', 'catalogue')], cache, data_dir=DATA)
 
 
 def _placed_id(target, cid, rid, sid, default):
@@ -174,7 +173,7 @@ def _matches_snapshot(target, cid, book, previous):
                                                            for k in ('run_id', 'spine_scan')))
 
 
-def copy(source, target, cache, *, previous=None, references=True, final=False, source_inventory=None):
+def copy(source, target, cache, *, previous=None, sales_data=True, final=False, source_inventory=None):
     rolling = previous is not None
     target.tables.verify()
     if rolling and (previous.get('source'), previous.get('target')) != (source.identity, target.identity):
@@ -218,9 +217,9 @@ def copy(source, target, cache, *, previous=None, references=True, final=False, 
         if old.get('status') not in ('queued', 'running'):
             historical[rid] = versions[version.historical(old, _json(source, repo.results_key(record['capture'], rid), {}), entries)]
 
-    if references:
-        _copy_files(source, target, 'reference/', immutable=True)
-        _references(target, cache)
+    if sales_data:
+        _copy_files(source, target, 'reference/', 'sales-data/', immutable=True)
+        _install_sales_data(target, cache)
     counts = Counter()
     want_marks = set()
     changes = {}
@@ -405,14 +404,13 @@ def activate(target):
         raise ValueError('The current migration interval needs a matching completed final copy')
     if receipt['inventory'] != inventory(target):
         raise ValueError('The drained inventory has changed. Repeat the final copy before activating')
-    entries = {entry['id']: entry for entry in version.entries()}
-    for key in LAUNCH_VERSIONS:
-        entry = entries[key]
-        about, rows = replay.read(target, key)
-        inputs = version.inputs(target, entry, verify_bytes=True)
-        if (about.get('inputs') != inputs or about.get('cutover') != receipt['token']
-                or about.get('row_count') != len(rows) or replay.coverage(rows) != receipt['inventory']['coverage']):
-            raise ValueError(f"Publish and read back the final replay for {key} before activating")
+    entry = version.current()
+    key = entry['id']
+    about, rows = replay.read(target, key)
+    inputs = version.inputs(target, entry, verify_bytes=True)
+    if (about.get('inputs') != inputs or about.get('cutover') != receipt['token']
+            or about.get('row_count') != len(rows) or replay.coverage(rows) != receipt['inventory']['coverage']):
+        raise ValueError(f"Publish and read back the final replay for {key} before activating")
     target.put_json(CUTOVER, {'at': repo.now_iso(), 'token': receipt['token'], 'target': target.identity,
                               'interval': interval['interval']})
     target.delete(MIGRATING)
@@ -424,12 +422,12 @@ def main():
     target = parser.add_mutually_exclusive_group(required=True)
     target.add_argument('--local', help='Local destination for blobs and tables')
     target.add_argument('--azure', action='store_true', help='Use the paired connection in AZURE_STORAGE_CONNECTION_STRING')
-    parser.add_argument('--cache', type=Path, default=Path('var/reference'))
+    parser.add_argument('--cache', type=Path, default=Path('var/sales-data'))
     parser.add_argument('--create', action='store_true', help='Create missing tables before copying')
     parser.add_argument('--snapshot', type=Path, help='Save an inventory of legacy feedback before rollback')
     parser.add_argument('--since', type=Path, help='Reconcile feedback changed since this private inventory')
     parser.add_argument('--final-copy', action='store_true', help='Require drained legacy writers and stage cutover verification')
-    parser.add_argument('--activate', action='store_true', help='Verify both launch replays and record the completed switch')
+    parser.add_argument('--activate', action='store_true', help='Verify the newest release replay and record the completed switch')
     args = parser.parse_args()
     if args.azure and not os.environ.get('AZURE_STORAGE_CONNECTION_STRING'):
         parser.error('--azure requires AZURE_STORAGE_CONNECTION_STRING')
@@ -470,7 +468,7 @@ def main():
             return
         if args.activate:
             if args.final_copy or args.since:
-                parser.error('--activate must follow --final-copy and both replay publications')
+                parser.error('--activate must follow --final-copy and the newest release replay')
             activate(destination)
             print('Tables activated')
             return
