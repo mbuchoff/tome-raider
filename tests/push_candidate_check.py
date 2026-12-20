@@ -111,6 +111,25 @@ class CandidatePushChecks(unittest.TestCase):
         with self.assertRaisesRegex(Conflict, 'matches a book title'):
             push_candidate.push(self.store, cid)
 
+    def test_a_linked_run_title_is_checked_even_with_colored_and_relative_git_diffs(self):
+        with patch.object(version, 'HERE', str(Path(__file__).resolve().parents[1])):
+            anchor = seed_run(self.store, '#dea', readings=[dict(SPINE, title='Glass Library Meridian')])
+            capture = repo.load_capture(self.store, anchor['capture_id'])
+            book = books.update(self.store, anchor, '1-1', mark_fields={'should_pull': True})['book']
+            linked_title = 'Glass Meridian Library Edition'
+            linked = seed_run(self.store, '#dea', capture=capture, readings=[dict(SPINE, title=linked_title)])
+            seed_run(self.store, '#dea', capture=capture, readings=[dict(SPINE, title='Glass Library Meridian Revised')])
+        cid = conversations.start(self.store, 'Fixture', 'Fixture question', [
+            {'kind': 'book', 'capture': capture['id'], 'book': book},
+            {'kind': 'run', 'id': linked['id']},
+        ])
+        for key, value in (('color.ui', 'always'), ('diff.relative', 'true'), ('diff.interHunkContext', '4')):
+            self.git('config', key, value)
+        self.commit(linked_title, 'Synthetic proposal')
+        with self.assertRaisesRegex(Conflict, 'matches a book title'):
+            push_candidate.push(self.store, cid)
+        self.assertEqual(self.git('ls-remote', '--heads', 'origin', 'candidate/fixture'), '')
+
     def test_a_missing_conversation_blocks_the_push(self):
         self.commit('Preserve edition-specific matching', 'Describe the rule change')
         with self.assertRaises(NotFound):

@@ -10,7 +10,7 @@ import secrets
 from shelfscan import books, flowchart, sale_files, repo, replay, version
 from shelfscan.anthologies import Collections
 from shelfscan.sale_prices import DATA
-from shelfscan.store import BlobStore, Conflict, LocalStore, MIGRATING, NotFound, open_store
+from shelfscan.store import BlobStore, Conflict, LocalStore, MIGRATING, NotFound, open_store, rollout_owner
 
 CUTOVER = 'migration/table-switch.json'
 FINAL_COPY = 'migration/final-copy.json'
@@ -428,7 +428,10 @@ def main():
     parser.add_argument('--since', type=Path, help='Reconcile feedback changed since this private inventory')
     parser.add_argument('--final-copy', action='store_true', help='Require drained legacy writers and stage cutover verification')
     parser.add_argument('--activate', action='store_true', help='Verify the newest release replay and record the completed switch')
+    parser.add_argument('--from-rollout', help='Replace the gate of this stopped deployment with the rollback interval')
     args = parser.parse_args()
+    if args.from_rollout and not args.snapshot:
+        parser.error('--from-rollout requires --snapshot')
     if args.azure and not os.environ.get('AZURE_STORAGE_CONNECTION_STRING'):
         parser.error('--azure requires AZURE_STORAGE_CONNECTION_STRING')
     if args.source and not args.source.is_dir():
@@ -441,8 +444,9 @@ def main():
         destination.tables.create()
     with destination.mutate(maintenance=True) as own:
         if args.snapshot:
-            if any(run['status'] in ('queued', 'running') for run in repo.all_runs(destination)):
-                raise ValueError('Pause and drain table Runs before taking the rollback inventory')
+            from tools.deploy_preflight import check_work
+
+            check_work(destination)
             active = _json(destination, CUTOVER)
             maintenance = _json(destination, MIGRATING)
             if maintenance:
@@ -450,7 +454,11 @@ def main():
                 if maintenance.get('snapshot_digest') == _digest(previous):
                     print('The current rollback inventory is already saved')
                     return
-                raise ValueError('A migration or rollback interval is already open')
+                owner = rollout_owner(destination, maintenance)
+                if not owner or owner != args.from_rollout:
+                    raise ValueError('A maintenance interval is already open. Use its rollout owner when recovering a deployment.')
+            elif args.from_rollout:
+                raise ValueError('The supplied deployment no longer owns the rollout')
             if not active or active.get('target') != destination.identity:
                 raise ValueError('Activate this store before taking a rollback inventory')
             interval = secrets.token_hex(16)
@@ -464,7 +472,7 @@ def main():
             temp.replace(args.snapshot)
             own()
             destination.put_json(MIGRATING, {'source': source.identity, 'interval': interval,
-                                            'snapshot_digest': _digest(current)}, if_none_match=True)
+                                            'snapshot_digest': _digest(current)}, if_none_match=maintenance is None)
             return
         if args.activate:
             if args.final_copy or args.since:

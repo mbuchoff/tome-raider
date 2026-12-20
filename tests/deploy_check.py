@@ -72,11 +72,13 @@ if [ "$1" = -m ]; then
   case "$2" in
     tools.release_check)
       printf 'verify %s\n' "${4:-forward}" >>"$TRACE"
+      if [ "${TEST_REAL_ROLLOUT:-}" = 1 ]; then exec "$CHECK_PYTHON" "$@"; fi
       if [ "${FAIL_STAGE:-}" = pairing ]; then exit 1; fi
       exit 0 ;;
     tools.deploy_preflight)
       printf 'preflight %s\n' "$3" >>"$TRACE"
-      if [ "$3" = check-work ] && [ "${FAIL_STAGE:-}" = probe ]; then exit 1; fi
+      if [ "${TEST_REAL_ROLLOUT:-}" = 1 ]; then exec "$CHECK_PYTHON" "$@"; fi
+      if [ "$3" = begin-rollout ] && [ "${FAIL_STAGE:-}" = probe ]; then exit 1; fi
       if [ "$3" = missing ]; then printf 'Missing conversation tables: references\n'; fi
       exit 0 ;;
     tools.migrate_sales_data)
@@ -346,13 +348,13 @@ exec "$CHECK_PYTHON" "$@"
             for state in ('ready', 'paused: limit'):
                 reread._set(store, partition, 'about', {'state': state})
                 with self.subTest(state=state), self.assertRaisesRegex(Conflict, '1 paid rereads'):
-                    deploy_preflight.begin_rollout(store)
+                    deploy_preflight.begin_rollout(store, 'a' * 32)
             reread._set(store, partition, 'about', {'state': 'done'})
-            deploy_preflight.begin_rollout(store)
-            deploy_preflight.begin_rollout(store)
+            deploy_preflight.begin_rollout(store, 'a' * 32)
+            deploy_preflight.begin_rollout(store, 'a' * 32)
             with self.assertRaisesRegex(Conflict, 'undergoing maintenance'), store.mutate():
                 repo.start_run(store, capture['id'], 2)
-            deploy_preflight.finish_rollout(store)
+            deploy_preflight.finish_rollout(store, 'a' * 32)
             with store.mutate():
                 repo.start_run(store, capture['id'], 2)
 

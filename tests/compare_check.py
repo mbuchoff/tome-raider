@@ -8,6 +8,7 @@ from unittest.mock import patch
 from shelfscan import books, compare, flowchart, repo, replay, reread, version
 from tools import export_store
 from shelfscan.store import Conflict, LocalStore
+from tests.candidate_fixture import publish_candidate
 
 
 class CompareChecks(unittest.TestCase):
@@ -112,16 +113,16 @@ class CompareChecks(unittest.TestCase):
             candidate = dict(release, id='fixture-candidate')
             inputs = {'logic': 'fixture'}
             with self.assertRaises(Conflict):
-                replay.publish(store, release, {}, branch='first')
+                publish_candidate(store, release, {}, branch='first')
             replay.publish(store, release, {})
             with self.assertRaises(Conflict):
-                replay.publish(store, release, {}, branch='first', started_from=release['id'])
-            first = replay.publish(store, candidate, {}, branch='first', inputs=inputs, started_from=release['id'])
+                publish_candidate(store, release, {}, branch='first', started_from=release['id'])
+            first = publish_candidate(store, candidate, {}, branch='first', inputs=inputs, started_from=release['id'])
             with self.assertRaises(Conflict):
-                replay.publish(store, dict(candidate, id='different-id'), {}, branch='first')
+                publish_candidate(store, dict(candidate, id='different-id'), {}, branch='first')
             with self.assertRaises(Conflict):
-                replay.publish(store, candidate, {}, branch='second')
-            replacement = replay.publish(store, candidate, {'fixture_1-1': {'outcome': 'pull'}}, branch='first',
+                publish_candidate(store, candidate, {}, branch='second')
+            replacement = publish_candidate(store, candidate, {'fixture_1-1': {'outcome': 'pull'}}, branch='first',
                                          inputs=inputs, started_from=release['id'])
             self.assertNotEqual(replacement['made'], first['made'])
             self.assertEqual(replay.read(store, 'candidate:first')[1]['fixture_1-1']['outcome'], 'pull')
@@ -131,8 +132,8 @@ class CompareChecks(unittest.TestCase):
             with patch.dict(os.environ, SHELFSCAN_CANDIDATE='first'), patch.object(version, 'entries',
                                                                                   return_value=[*version.entries(), candidate]):
                 with self.assertRaises(Conflict):
-                    replay.publish(store, candidate, {}, inputs={'logic': 'wrong'})
-                published = replay.publish(store, candidate, {}, inputs=inputs)
+                    replay.publish(store, candidate, {}, inputs={'logic': 'wrong'}, selected_candidate='first')
+                published = replay.publish(store, candidate, {}, inputs=inputs, selected_candidate='first')
                 self.assertEqual(published['version'], candidate['id'])
 
     def test_an_export_preserves_the_cleanup_manifest_for_an_interrupted_publication(self):
@@ -141,13 +142,13 @@ class CompareChecks(unittest.TestCase):
             store = LocalStore(root / 'source')
             entry = dict(version.current(), id='export-fixture')
             partition = replay.candidate_key('export-fixture')
-            first = replay.publish(store, entry, {}, branch='export-fixture')
+            first = publish_candidate(store, entry, {}, branch='export-fixture')
             replay.schedule_cleanup(store, partition, 'interrupted', ('interrupted_',))
             store.tables.put('compare', partition, 'interrupted_spine', {'outcome': 'skipped'})
             export_store.export(store, root / 'copy')
             exported = LocalStore(root / 'copy' / 'store')
             self.assertEqual(replay.about(exported, partition)['made'], first['made'])
-            replay.publish(exported, entry, {}, branch='export-fixture')
+            publish_candidate(exported, entry, {}, branch='export-fixture')
             self.assertFalse(list(exported.tables.rows('compare', partition, prefix='interrupted_')))
 
     def test_compare_lists_the_releases_between_a_candidate_start_and_the_selected_release(self):

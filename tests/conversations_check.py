@@ -1,5 +1,5 @@
 """Exercise the signed-in conversation requests through local and Azure table storage."""
-from contextlib import redirect_stdout
+from contextlib import contextmanager, redirect_stdout
 from io import StringIO
 import json
 from importlib.util import module_from_spec, spec_from_file_location
@@ -20,6 +20,7 @@ from tests import emulator
 from tests.browser_done_when import pull
 from tests.browser_fixture import SPINE, seed_run
 from tools import deploy_preflight, talk
+from tests.candidate_fixture import publish_candidate
 
 
 class ConversationChecks(unittest.TestCase):
@@ -125,10 +126,17 @@ class ConversationChecks(unittest.TestCase):
         self.assertEqual(self.client.get(path + '.json').json, detail)
 
     def test_finishing_rollout_restores_signed_in_writes(self):
-        deploy_preflight.begin_rollout(self.store)
+        owner, replacement = 'a' * 32, 'b' * 32
+        deploy_preflight.begin_rollout(self.store, owner)
         self.assertEqual(self.client.get('/conversations.json').status_code, 200)
         self.assertEqual(self.start().status_code, 409)
-        deploy_preflight.finish_rollout(self.store)
+        with self.assertRaises(Conflict):
+            deploy_preflight.begin_rollout(self.store, replacement)
+        deploy_preflight.begin_rollout(self.store, replacement, resume=owner)
+        with self.assertRaises(Conflict):
+            deploy_preflight.finish_rollout(self.store, owner)
+        self.assertEqual(self.start().status_code, 409)
+        deploy_preflight.finish_rollout(self.store, replacement)
         self.assertEqual(self.start().status_code, 200)
 
     def test_a_book_requires_a_mark_and_candidate_references_are_managed_by_the_agent(self):
@@ -141,7 +149,7 @@ class ConversationChecks(unittest.TestCase):
         self.assertEqual(books.update(self.store, run, '1-1', mark_fields={'note': 'Fixture mark'})['book'], book)
         self.assertEqual(self.client.put(book_path).status_code, 200)
         entry = dict(version.current(), id='conversation-fixture-candidate')
-        replay.publish(self.store, entry, {}, branch='conversation-fixture-candidate')
+        publish_candidate(self.store, entry, {}, branch='conversation-fixture-candidate')
         candidate_path = f"{path}/references/flowchart/{entry['id']}"
         self.assertEqual(self.client.put(candidate_path).status_code, 409)
         self.store.tables.put('references', cid, f"flowchart:{entry['id']}", {})
@@ -179,7 +187,7 @@ class ConversationChecks(unittest.TestCase):
         branch = 'agent-fixture'
         entry = dict(current, id='agent-fixture-version', changes=[])
         replay.publish(self.store, current, {f"{run['id']}_1-1": {'outcome': 'skipped'}})
-        replay.publish(self.store, entry, {f"{run['id']}_1-1": {'outcome': 'pull'}}, branch=branch)
+        publish_candidate(self.store, entry, {f"{run['id']}_1-1": {'outcome': 'pull'}}, branch=branch)
         response = self.start(references=[{'kind': 'run', 'id': run['id']},
                                           {'kind': 'book', 'capture': run['capture_id'], 'book': book}])
         self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
@@ -205,7 +213,7 @@ class ConversationChecks(unittest.TestCase):
         sme = conversations.write(self.store, cid, 'This message arrived later.')
         self.assertFalse(self.talk(*words, '--send', success=False)['sent'])
         conflict = self.talk('reply', cid, '--after', sme, '--text', 'Another answer.', '--candidate', branch,
-                             '--drop', entry['id'], '--send', success=False)
+                             '--drop', branch, '--send', success=False)
         self.assertFalse(conflict['sent'])
         dropped = self.talk('reply', cid, '--after', sme, '--text', 'Another answer.', '--drop', branch, '--send')
         self.assertTrue(dropped['sent'])
@@ -292,6 +300,61 @@ class ConversationChecks(unittest.TestCase):
         self.assertIsNone(response['sent'])
         self.assertIn('Read the conversation', response['error'])
         self.assertEqual(conversations.messages(self.store, cid)[-1]['text'], 'Private synthetic reply')
+
+    def test_a_late_lease_or_transport_failure_preserves_the_saved_reply_timestamp(self):
+        original = self.store.mutate
+        for failure in (Conflict('Fixture lease lost'), ServiceResponseError('Fixture response lost')):
+            with self.subTest(error=type(failure).__name__):
+                cid = self.start().json['id']
+                [first] = conversations.messages(self.store, cid)
+                output = StringIO()
+
+                @contextmanager
+                def failed_exit():
+                    with original() as guard:
+                        yield guard
+                    raise failure
+
+                argv = ['talk', '--files', os.environ['SHELFSCAN_HOME'] + '/cli-exports',
+                        'reply', cid, '--after', first['at'], '--text', 'Synthetic reply', '--send']
+                with (patch.object(sys, 'argv', argv), patch.object(talk, 'open_store', return_value=self.store),
+                      patch.object(self.store, 'mutate', failed_exit), redirect_stdout(output)):
+                    self.assertEqual(talk.main(), 1)
+                response = json.loads(output.getvalue())
+                self.assertIsNone(response['sent'])
+                self.assertIn('Read the conversation', response['error'])
+                _, saved = conversations.messages(self.store, cid)
+                self.assertEqual((saved['at'], saved['text']), (response['at'], 'Synthetic reply'))
+
+    def test_a_reserved_release_has_candidate_ownership_until_its_publication_commits(self):
+        entry = dict(version.current(), id='reservation-fixture')
+        inputs = {'logic': 'fixture'}
+        publish_candidate(self.store, entry, {}, branch='reservation-owner', inputs=inputs)
+        cid = self.start().json['id']
+        [question] = conversations.messages(self.store, cid)
+        conversations.reply(self.store, cid, question['at'], 'Synthetic proposal', add=['reservation-owner'])
+        path = f'/conversations/{cid}/references/flowchart/{entry["id"]}'
+        with patch.object(version, 'entries', return_value=[*version.entries(), entry]):
+            with patch.object(self.store.tables, 'write_batch', side_effect=InterruptedError):
+                with self.assertRaises(InterruptedError):
+                    replay.publish(self.store, entry, {}, inputs=inputs, selected_candidate='reservation-owner')
+            self.assertTrue(list(self.store.tables.rows('compare', 'labels', field=('version', entry['id']))))
+            self.assertEqual(self.client.delete(path).status_code, 409)
+            self.assertIn(entry['id'], conversations.flowchart_publications(self.store)[1])
+            replay.publish(self.store, entry, {}, inputs=inputs, selected_candidate='reservation-owner')
+        self.assertEqual(self.client.delete(path).status_code, 200)
+        with self.assertRaisesRegex(Conflict, 'belongs to a release'):
+            publish_candidate(self.store, entry, {}, branch='stored-only-collision')
+
+    def test_add_and_drop_resolve_the_branch_when_it_is_another_candidates_version_id(self):
+        entry = version.current()
+        publish_candidate(self.store, dict(entry, id='branch-fixture-version'), {}, branch='token-fixture')
+        publish_candidate(self.store, dict(entry, id='token-fixture'), {}, branch='different-branch')
+        cid = self.start().json['id']
+        [first] = conversations.messages(self.store, cid)
+        conversations.reply(self.store, cid, first['at'], 'Synthetic proposals', add=['token-fixture', 'different-branch'])
+        _, refs = conversations.reply(self.store, cid, first['at'], 'Synthetic removal', drop=['token-fixture'])
+        self.assertEqual(refs, [{'kind': 'flowchart', 'id': 'token-fixture'}])
 
     def test_an_interrupted_start_is_hidden_and_an_interrupted_delete_can_finish(self):
         original_put = self.store.tables.put

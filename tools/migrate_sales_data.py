@@ -4,6 +4,8 @@ import hashlib
 import json
 import os
 
+from azure.core.exceptions import ResourceNotFoundError
+
 from shelfscan import replay
 from shelfscan.store import Conflict, NotFound, open_store
 from shelfscan.tables import LEGACY_SALES_TABLE
@@ -47,8 +49,23 @@ def verify(store):
 
 def copy(store):
     with store.mutate() as own:
-        source = _rows(store, LEGACY_SALES_TABLE)
-        names = [key.removeprefix(SOURCE) for key in store.list(SOURCE)]
+        try:
+            receipt = store.get_json(RECEIPT)[0]
+        except NotFound:
+            receipt = None
+        try:
+            source = _rows(store, LEGACY_SALES_TABLE)
+        except ResourceNotFoundError as exc:
+            raise Conflict('The legacy Sales table is unavailable. Use --verify to check the completed copy.') from exc
+        names = sorted(key.removeprefix(SOURCE) for key in store.list(SOURCE))
+        if receipt is not None:
+            if ({tuple(key) for key in receipt['row_keys']} != source.keys()
+                    or set(receipt['file_names']) != set(names)):
+                raise Conflict('The legacy Sales inventory differs from the completed copy')
+            files = {name: hashlib.sha256(store.get_bytes(SOURCE + name)).hexdigest() for name in names}
+            if _report(source, files) != receipt['report']:
+                raise Conflict('The legacy Sales content differs from the completed copy')
+            return verify(store)
         if not source or not names:
             raise Conflict('No legacy Sales data was found to copy')
         store.tables.create_named((TABLE,))
@@ -74,7 +91,7 @@ def copy(store):
         own()
         store.put_json(RECEIPT, {
             'store': store.identity, 'row_keys': sorted(source), 'file_names': names, 'report': report,
-        })
+        }, if_none_match=True)
         return verify(store)
 
 

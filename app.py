@@ -21,7 +21,7 @@ from shelfscan import anthologies_web, books, conversations_web, credit, images,
 from shelfscan import index as capture_index
 from shelfscan.claude import Claude
 from shelfscan.rules import CATEGORIES
-from shelfscan.store import Conflict, MIGRATING, NotFound, open_store
+from shelfscan.store import Conflict, MIGRATING, NotFound, open_store, rollout_owner
 
 HOME = os.environ.get('SHELFSCAN_HOME') or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'var')
 JOBS, CACHE, WORK = os.path.join(HOME, 'jobs'), os.path.join(HOME, 'cache'), os.path.join(HOME, 'work')
@@ -111,7 +111,7 @@ def recover_work():
         maintenance = store.get_json(MIGRATING)[0]
     except NotFound:
         maintenance = None
-    if maintenance == {'rollout': store.identity}:
+    if rollout_owner(store, maintenance):
         return
     if maintenance is not None:
         raise Conflict('The staged store is awaiting activation')

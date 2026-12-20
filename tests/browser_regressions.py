@@ -17,6 +17,7 @@ from shelfscan import books, claude, pipeline, reader, replay, repo, reread, ver
 from shelfscan.store import Conflict
 from tools.promote_candidate import promote
 from tests.browser_fixture import read_shelf, refuse_provider, seed_run
+from tests.candidate_fixture import publish_candidate
 
 
 @contextmanager
@@ -196,7 +197,7 @@ def candidate_promotion(page, store, home):
     entry = version.current()
     inputs = version.inputs(store, entry, verify_bytes=True)
     sibling = 'sibling-' + secrets.token_hex(4)
-    replay.publish(store, dict(entry, id=sibling), {}, branch=sibling, inputs=inputs)
+    publish_candidate(store, dict(entry, id=sibling), {}, branch=sibling, inputs=inputs)
     try:
         promote(store, branch)
     except Conflict:
@@ -204,7 +205,7 @@ def candidate_promotion(page, store, home):
     else:
         raise AssertionError('Candidate promotion requires a corresponding release replay')
     assert reread.rows(store, partition)[key] == job
-    replay.publish(store, entry, {}, inputs=inputs)
+    replay.publish(store, entry, {}, inputs=inputs, selected_candidate=branch)
     rid = job['new_run']
     prefix = reread._candidate_prefix(partition, job, rid)
     completion_key = f'{prefix}/completion.json'
@@ -276,7 +277,7 @@ def replay_publication(page, store):
         expect(page.get_by_text(reason, exact=True)).to_be_visible()
         expect(page.get_by_role('region', name='Version flowcharts')).to_be_visible()
 
-    replay.publish(store, entry, rows('First generation'), branch=branch)
+    publish_candidate(store, entry, rows('First generation'), branch=branch)
     expect_generation('First generation')
     after = page.get_by_role('combobox', name='After')
     after.focus()
@@ -298,12 +299,12 @@ def replay_publication(page, store):
 
     with patch.object(store.tables, 'write_batch', side_effect=interrupt):
         try:
-            replay.publish(store, entry, rows('Interrupted generation'), branch=branch)
+            publish_candidate(store, entry, rows('Interrupted generation'), branch=branch)
         except InterruptedError:
             pass
         else:
             raise AssertionError('Expected the synthetic interruption')
     expect_generation('First generation')
-    replay.publish(store, entry, rows('Second generation'), branch=branch)
+    publish_candidate(store, entry, rows('Second generation'), branch=branch)
     expect_generation('Second generation')
     books.update(store, run, '1-1', mark_fields={'should_pull': None, 'note': ''})

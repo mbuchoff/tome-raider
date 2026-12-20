@@ -11,10 +11,11 @@ from unittest.mock import patch
 from zipfile import ZipFile
 
 from shelfscan import books, replay, repo, version
-from shelfscan.store import LocalStore
+from shelfscan.store import Conflict, LocalStore, MIGRATING
 from shelfscan.tables import LEGACY_SALES_TABLE
-from tools import copy_tables
+from tools import copy_tables, deploy_preflight, release_check
 from tests import emulator
+from tests.deploy_check import DeployChecks
 
 
 class CutoverChecks(unittest.TestCase):
@@ -119,7 +120,34 @@ class CutoverChecks(unittest.TestCase):
             activate()
             store.tables.create_named((LEGACY_SALES_TABLE,))
             store.tables.service.delete_table(LEGACY_SALES_TABLE)
-            cli('tools.copy_tables', '--snapshot', saved)
+            settings = {key: environment[key] for key in ('AZURE_STORAGE_CONNECTION_STRING', 'SHELFSCAN_CONTAINER')}
+            connection = settings['AZURE_STORAGE_CONNECTION_STRING']
+            container = settings['SHELFSCAN_CONTAINER']
+            with DeployChecks().fixture() as deploy:
+                (deploy.base / 'azure-storage.md').write_text(f'AZURE_STORAGE_CONNECTION_STRING={connection}\n')
+                variables = dict(TEST_REAL_ROLLOUT='1', AZURE_STORAGE_CONNECTION_STRING=connection,
+                                 SHELFSCAN_CANDIDATE='')
+                failed = deploy.deploy('wrong-health', container=container, **variables)
+                self.assertNotEqual(failed.returncode, 0, failed.stdout + failed.stderr)
+                self.assertIn('not answering from the expected build', failed.stderr)
+                marker, _ = store.get_json(MIGRATING)
+                owner = marker['owner']
+                self.assertIn(f'Rollout owner: {owner}', failed.stdout)
+                refused = deploy.deploy(container=container, **variables)
+                self.assertNotEqual(refused.returncode, 0)
+                self.assertNotIn('az webapp deploy', deploy.trace.read_text())
+                cli('tools.copy_tables', '--snapshot', saved, expected_failure='maintenance interval')
+                cli('tools.copy_tables', '--snapshot', saved, '--from-rollout', owner)
+                inventory = copy_tables._json(LocalStore(folder), 'inventory.json')
+                release_check.verify(settings, connection, container, rollback=inventory)
+                with self.assertRaises(Conflict):
+                    deploy_preflight.finish_rollout(store, owner)
+                with self.assertRaises(Conflict), store.mutate():
+                    self.fail('Converting the gate must preserve the write pause')
+                rolled_back = deploy.deploy(container=container, args=('--rollback', saved), **variables)
+                self.assertEqual(rolled_back.returncode, 0, rolled_back.stdout + rolled_back.stderr)
+                self.assertIn('az webapp deploy', deploy.trace.read_text())
+                self.assertTrue(store.exists(MIGRATING))
             cli('tools.copy_tables', '--activate', expected_failure='matching completed final copy')
             legacy_rid = 'rollback-fixture-run'
             store.put_json(repo.run_key(cid, legacy_rid), {'created': '2026-12-02T12:00:00+00:00', 'status': 'done',

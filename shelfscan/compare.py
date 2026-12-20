@@ -4,7 +4,6 @@ from functools import lru_cache
 
 from . import books, flowchart, repo, replay, version
 from .store import NotFound
-from .tables import decode
 
 AS_RAN = 'asran'
 PULLS = ('pull', 'lead')
@@ -73,7 +72,7 @@ class Scope:
 
 
 def _published(store):
-    return {partition: decode(row, replay.ABOUT_JSON) for partition, _, row in store.tables.rows('compare', row_key='about')}
+    return replay.publications(store)
 
 
 def label_map(store, runs, published=None):

@@ -91,18 +91,24 @@ def _book(ref, linked_runs, placement):
                 outcomes=outcomes or ([latest] if latest else []), latest_outcome=latest)
 
 
-def describe_references(store, refs):
+def describe_books(store, refs):
     linked = {ref['id'] for ref in refs if ref['kind'] == 'run'}
-    placements = {cid: _book_placements(store, cid) for cid in
-                  {ref['capture'] for ref in refs if ref['kind'] == 'book'}}
+    requested = [ref for ref in refs if ref['kind'] == 'book']
+    placements = {cid: _book_placements(store, cid) for cid in {ref['capture'] for ref in requested}}
+    return [_book(ref, linked, placements[ref['capture']]) for ref in requested]
+
+
+def describe_references(store, refs, publications=None):
+    resolved_books = iter(describe_books(store, refs))
     includes_flowchart = any(ref['kind'] == 'flowchart' for ref in refs)
-    available = conversations.active_candidates(store) if includes_flowchart else {}
-    published = replay.released_publications(store) if includes_flowchart else {}
+    if includes_flowchart and publications is None:
+        publications = conversations.flowchart_publications(store)
+    published, available = publications if publications is not None else ({}, {})
     entries = {entry['id']: flowchart.presentation(entry) for entry in version.entries()} if includes_flowchart else {}
     result = []
     for ref in refs:
         if ref['kind'] == 'book':
-            result.append(_book(ref, linked, placements[ref['capture']]))
+            result.append(next(resolved_books))
         elif ref['kind'] == 'run':
             run = _run(store, ref['id'])
             result.append(dict(ref, run=run) if run else dict(ref, unavailable=True))
@@ -222,8 +228,9 @@ def remove_deleted_exports(store, folder):
 
 
 
-def _latest_release(store):
-    releases = replay.released_publications(store)
+def _latest_release(store, releases=None):
+    if releases is None:
+        releases = replay.released_publications(store)
     if not releases:
         return flowchart.presentation(version.current())
     latest = max(releases.values(), key=lambda row: version.label_order(row['label']))
@@ -236,8 +243,11 @@ def preview(store, cid, after, text, add, drop):
     plan = conversations.reply_plan(store, cid, after, text, add, drop)
     refs = plan.references()
     attached = {ref['id'] for ref in refs if ref['kind'] == 'flowchart'}
-    candidates = conversations.active_candidates(store) if attached else {}
-    latest = _latest_release(store)
+    publications = plan.publications
+    if publications is None and attached:
+        publications = conversations.flowchart_publications(store)
+    releases, candidates = publications if publications is not None else (None, {})
+    latest = _latest_release(store, releases)
     scope = compare.Scope(store)
     latest_side = compare.Side(scope, latest['id'])
     unscored = []
@@ -279,8 +289,10 @@ def _command(store, args):
     if args.operation == 'show':
         row = conversations.detail(store, args.id, at=args.at, after=args.after)
         row['id'] = args.id
-        row['references'] = describe_references(store, row['references'])
-        row['latest'] = _latest_release(store)
+        publications = (conversations.flowchart_publications(store)
+                        if any(ref['kind'] == 'flowchart' for ref in row['references']) else None)
+        row['references'] = describe_references(store, row['references'], publications)
+        row['latest'] = _latest_release(store, publications[0] if publications is not None else None)
         if args.photos or args.steps or args.books:
             row['files'] = _private_export(store, args.id, row['references'], args.files,
                                             photos=args.photos, steps=args.steps, run_books=args.books)
@@ -338,7 +350,8 @@ def main():
             result['sent'] = False
             if args.candidate:
                 try:
-                    published = {row['candidate'] for row in conversations.active_candidates(store).values()}
+                    _, active = conversations.flowchart_publications(store)
+                    published = {row['candidate'] for row in active.values()}
                 except AzureError:
                     pass
                 else:
@@ -346,7 +359,10 @@ def main():
         print(json.dumps(result, ensure_ascii=True))
         return 1
     except conversations.UnconfirmedReply as exc:
-        print(json.dumps({'error': str(exc), 'sent': None}))
+        result = {'error': str(exc), 'sent': None}
+        if exc.at is not None:
+            result['at'] = exc.at
+        print(json.dumps(result))
         return 1
     except AzureError:
         result = {'error': 'Azure storage did not complete the request'}

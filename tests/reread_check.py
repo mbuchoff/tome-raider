@@ -9,6 +9,7 @@ from unittest.mock import patch
 from shelfscan import books, flowchart, pipeline, sale_files, replay, repo, reread, version
 from shelfscan.sale_prices import DATA
 from shelfscan.store import Conflict, LocalStore
+from tools import deploy_preflight
 from tools.promote_candidate import promote
 
 
@@ -74,6 +75,27 @@ class RereadTests(unittest.TestCase):
         self.assertFalse(reread.partitions(self.store))
         self.assertEqual(repo.all_runs(self.store), runs_before)
         self.assertEqual(self.ledger.read_text(), spend_before)
+
+    def test_retiring_invalid_work_unblocks_rollout_without_discarding_finished_results(self):
+        def charged(storage, cid, rid, *_):
+            self.record_spend(10)
+            return self.finish(storage, cid, rid)
+
+        self.start(self.status()['quote'])
+        with patch.object(pipeline, 'run_stored', side_effect=charged):
+            reread.work(self.store, self.partition, self.home, 10, 2, None, self.home / 'work')
+        [unfinished] = [row for row in reread.rows(self.store, self.partition).values() if row['state'] != 'done']
+        with self.assertRaisesRegex(Conflict, 'valid work'):
+            reread.retire_invalid(self.store, self.partition)
+        with self.assertRaisesRegex(Conflict, self.partition):
+            deploy_preflight.check_work(self.store)
+        before = reread.completed_results(self.store, self.partition, reread.partitions(self.store)[self.partition])
+        self.store.tables.delete('runs', 'run', unfinished['source_run'])
+        reread.retire_invalid(self.store, self.partition)
+        final = reread.partitions(self.store)[self.partition]
+        self.assertEqual(final['state'], 'invalidated')
+        self.assertEqual(reread.completed_results(self.store, self.partition, final), before)
+        deploy_preflight.check_work(self.store)
 
     def test_resumed_paid_rereads_count_finished_runs_with_the_quoted_settings_toward_completion(self):
         initial = self.status()

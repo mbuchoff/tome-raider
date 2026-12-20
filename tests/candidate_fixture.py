@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import sys
 
-from shelfscan import flowchart, sale_files, version
+from shelfscan import flowchart, replay, sale_files, version
 
 
 def git(checkout, *args):
@@ -52,3 +52,8 @@ def sales_data(store, key, price, home):
     store.put_json(f'sales-data/{catalogue}', {'works': []})
     sale_files.write(store, key, [(sales, 'sales'), (catalogue, 'catalogue')], home / 'cache',
                      data_dir=Path(version.HERE, 'data'))
+
+
+def publish_candidate(store, entry, rows, *, branch, **options):
+    history = tuple(release['id'] for release in version.entries())
+    return replay.publish(store, entry, rows, branch=branch, candidate_history=history, **options)

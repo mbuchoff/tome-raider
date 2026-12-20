@@ -21,7 +21,7 @@ from tests.browser_done_when import pull
 from tests.browser_fixture import SPINE, seed_run
 from tests.browser_journey import check_accessibility
 from tests.browser_regressions import running_app, sign_in
-from tests.candidate_fixture import git, new_checkout, pin_drawing, sales_data, tool
+from tests.candidate_fixture import publish_candidate, git, new_checkout, pin_drawing, sales_data, tool
 from tests.live_service import live_service
 
 LITERAL = '<img src=x onerror="window.scriptRan=true">'
@@ -158,6 +158,7 @@ def discussing_an_outcome_keeps_its_run_and_recovers_from_an_interrupted_attachm
         assert conversations.references(store, cid) == [attached_book, *sorted([oldest, latest], key=lambda ref: ref['id'])]
 
     outcomes = page.get_by_role('tabpanel')
+    expect(outcomes.get_by_text('made-up sale', exact=False)).to_be_visible()
     expect(outcomes.get_by_text(re.compile(r' · skipped$'))).to_be_visible()
     expect(outcomes.get_by_text(re.compile(r' · pull\b'))).to_be_visible()
     assert outcomes.locator('time').evaluate_all('nodes => nodes.map(node => node.dateTime)') == [
@@ -291,7 +292,7 @@ def candidate_page(browser, root, passcode, store, home, axe):
     branch = 'browser-proposal'
     candidate = dict(latest, id=branch, flowchart=flowchart.presentation(latest)['flowchart'],
                      changes=[{'step': 'g_match', 'type': 'rule', 'text': LITERAL}])
-    replay.publish(store, candidate, {f"{older_run['id']}_1-1": {'outcome': 'pull'}},
+    publish_candidate(store, candidate, {f"{older_run['id']}_1-1": {'outcome': 'pull'}},
                    branch=branch, started_from=started_from['id'])
     cid = conversations.start(store, 'Proposal fixture', 'How could the result improve?', [
         {'kind': 'book', 'capture': older_run['capture_id'], 'book': book},
@@ -329,7 +330,7 @@ def candidate_page(browser, root, passcode, store, home, axe):
 
     alternative = flowchart.presentation(version.entry('author-and-edition-lookup'))['flowchart']
     replacement = dict(candidate, flowchart=alternative, changes=[])
-    replay.publish(store, replacement, {f"{older_run['id']}_1-1": {'outcome': 'skipped'}},
+    publish_candidate(store, replacement, {f"{older_run['id']}_1-1": {'outcome': 'skipped'}},
                    branch=branch, started_from=started_from['id'])
     panel.get_by_role('button', name='See flowchart').click()
     expect(drawing.locator('[data-step="g_match"].changed.selected')).to_be_visible()
@@ -380,33 +381,138 @@ def a_promoted_candidate_becomes_a_removable_released_flowchart(browser, store, 
     first, = conversations.messages(store, cid)
     reply = cli_reply(home, cid, first['at'], 'Here is the candidate for review.', '--candidate', branch)
     assert reply['sent']
-    with running_app(home, 'candidate-before-release') as root:
+    catalog = checkout / 'data' / 'versions.json'
+    catalog.write_text(json.dumps(version.entries()))
+    with running_app(home, 'candidate-before-release', checkout=checkout) as root:
         page = sign_in(browser, root, passcode)
         page.goto(f'/conversations?id={cid}')
         page.get_by_role('tab', name='Flowcharts 1').click()
         panel = page.get_by_role('tabpanel')
         expect(panel.get_by_text('Candidate', exact=True)).to_be_visible()
         expect(panel.get_by_role('button', name='Remove flowchart')).to_have_count(0)
-        page.close()
+        page.evaluate('window.beforePromotion = true')
 
-    released_replay = tool(checkout, 'replay', '--azure', SHELFSCAN_CANDIDATE=branch)
-    assert released_replay.returncode == 0, released_replay.stdout + released_replay.stderr
-    promotion = tool(checkout, 'promote_candidate', '--candidate', branch)
-    assert promotion.returncode == 0, promotion.stdout + promotion.stderr
-    assert replay.about(store, partition) is None
+        catalog.write_text(json.dumps([*version.entries(), candidate]))
+        released_replay = tool(checkout, 'replay', '--azure', SHELFSCAN_CANDIDATE=branch)
+        assert released_replay.returncode == 0, released_replay.stdout + released_replay.stderr
+        promotion = tool(checkout, 'promote_candidate', '--candidate', branch)
+        assert promotion.returncode == 0, promotion.stdout + promotion.stderr
+        assert replay.about(store, partition) is None
 
-    with running_app(home, 'candidate-after-release', checkout=checkout) as root:
-        page = sign_in(browser, root, passcode)
-        page.goto(f'/conversations?id={cid}')
+        page.get_by_role('tab', name='Books 1').click()
         page.get_by_role('tab', name='Flowcharts 1').click()
-        panel = page.get_by_role('tabpanel')
         expect(panel.get_by_role('link', name=re.compile(r'^Flowchart v\d'))).to_have_attribute(
             'href', f"/flowcharts?version={candidate['id']}")
+        assert page.evaluate('window.beforePromotion')
         expect(panel.get_by_text('Candidate', exact=True)).to_have_count(0)
         panel.get_by_role('button', name='Remove flowchart').click()
         expect(page.get_by_role('tab', name='Flowcharts 0')).to_be_visible()
         page.close()
 
+
+
+def conversation_start_protects_its_draft_while_the_save_is_pending(browser, root, passcode, store):
+    run = seed_run(store, '#d6bca4')
+    existing = conversations.start(store, 'Existing thread', 'Example question', [])
+    page = sign_in(browser, root, passcode)
+    page.goto('/conversations?' + urlencode({'add': 'run/' + run['id']}))
+    title = page.get_by_role('textbox', name='Title')
+    message = page.get_by_role('textbox', name='Message')
+    title.fill('Fixture draft')
+    message.fill('Keep these words')
+    pending = []
+    page.route('**/conversations', lambda route: pending.append(route), times=1)
+    with page.expect_request(lambda request: request.method == 'POST'):
+        page.get_by_role('button', name='Start conversation').click()
+    expect(title).to_be_disabled()
+    expect(message).to_be_disabled()
+    expect(page.get_by_role('button', name='Add to conversation')).to_be_disabled()
+    assert page.locator('.conversation-references').evaluate('node => node.inert')
+    assert len(pending) == 1
+    pending[0].fulfill(status=503, json={'error': 'Synthetic save failure'})
+    expect(page.locator('#conversation-status')).to_have_text('Synthetic save failure')
+    expect(title).to_have_value('Fixture draft')
+    expect(message).to_have_value('Keep these words')
+    assert not page.locator('.conversation-references').evaluate('node => node.inert')
+    assert conversations.references(store, existing) == []
+    page.get_by_role('button', name='Start conversation').click()
+    expect(page.get_by_role('heading', name='Fixture draft')).to_be_visible()
+    page.close()
+
+
+def refresh_failures_after_a_save_keep_the_next_draft(browser, root, passcode, store):
+    cid = conversations.start(store, 'Saved messages', 'Example question', [])
+    page = sign_in(browser, root, passcode)
+    page.goto(f'/conversations?id={cid}')
+    draft = page.get_by_role('textbox', name='Write to the agent')
+    draft.fill('Persist this message')
+    page.route(f'**/conversations/{cid}.json', lambda route: route.fulfill(status=503), times=1)
+    page.get_by_role('button', name='Send', exact=True).click()
+    expect(page.locator('#conversation-status')).to_contain_text('Message sent. The view could not refresh yet.')
+    draft.fill('The next draft')
+    expect(page.get_by_text('Persist this message', exact=True)).to_be_visible()
+    expect(draft).to_have_value('The next draft')
+
+    page.get_by_role('button', name='Rename').click()
+    page.get_by_role('textbox', name='Title').fill('Saved title')
+    page.route('**/conversations.json', lambda route: route.fulfill(status=503), times=1)
+    page.get_by_role('button', name='Save title').click()
+    expect(page.locator('#conversation-status')).to_contain_text('Title saved. The view could not refresh yet.')
+    expect(page.get_by_role('heading', name='Saved title')).to_be_visible()
+    expect(page.locator('.conversation-list').get_by_text('Saved title', exact=True)).to_be_visible()
+    expect(draft).to_have_value('The next draft')
+    assert [item['text'] for item in conversations.messages(store, cid)] == ['Example question', 'Persist this message']
+    page.close()
+
+
+def initial_list_failure_leaves_recovered_detail_visible(browser, root, passcode, store):
+    cid = conversations.start(store, 'Recovered thread', 'Example question', [])
+    page = sign_in(browser, root, passcode)
+    page.add_init_script('''
+      const realFetch = window.fetch.bind(window);
+      let delay = true;
+      window.fetch = (url, options) => {
+        if (location.pathname === '/conversations' && url === '/conversations.json' && delay) {
+          delay = false;
+          return new Promise(resolve => {
+            window.failInitialList = () => resolve(new Response('', {status: 503}));
+          });
+        }
+        return realFetch(url, options);
+      };
+    ''')
+    page.goto(f'/conversations?id={cid}', wait_until='domcontentloaded')
+    page.wait_for_function('typeof window.failInitialList === "function"')
+    expect(page.get_by_role('heading', name='Recovered thread')).to_be_visible()
+    draft = page.get_by_role('textbox', name='Write to the agent')
+    draft.fill('Draft survives the list failure')
+    with page.expect_response(lambda response: response.url.endswith(f'/conversations/{cid}.json') and response.ok):
+        page.evaluate('''id => document.dispatchEvent(new CustomEvent('conversation-update', {
+            detail: {conversation: id, rows: Promise.resolve([])}
+        }))''', cid)
+    with page.expect_response(lambda response: response.url.endswith('/conversations.json') and response.ok):
+        page.evaluate('window.failInitialList()')
+    expect(page.get_by_role('heading', name='Recovered thread')).to_be_visible()
+    expect(draft).to_have_value('Draft survives the list failure')
+    page.close()
+
+
+def bulk_reference_save_loads_each_run_card_once(browser, root, passcode, store):
+    first, second = [seed_run(store, tone) for tone in ('#e0c1c5', '#c5e0c1')]
+    cid = conversations.start(store, 'Several runs', 'Example question', [])
+    page = sign_in(browser, root, passcode)
+    page.goto(f'/conversations?id={cid}')
+    page.get_by_role('tab', name='Runs 0').click()
+    page.get_by_role('button', name='Add', exact=True).click()
+    for run in (first, second):
+        page.locator(f'input[value="run/{run["id"]}"]').check()
+    loads = []
+    page.on('request', lambda request: loads.append(urlsplit(request.url).path)
+            if re.search(r'/runs/[^/]+\.json$', request.url) else None)
+    page.get_by_role('button', name='Attach selected').click()
+    expect(page.get_by_role('tabpanel').get_by_role('link', name=re.compile('Run of'))).to_have_count(2)
+    assert sorted(loads) == sorted(f'/runs/{run["id"]}.json' for run in (first, second)), loads
+    page.close()
 
 
 def busy_note_keeps_the_live_badge(browser, root, passcode, store, home):
@@ -589,6 +695,10 @@ def main():
                     discussing_an_outcome_keeps_its_run_and_recovers_from_an_interrupted_attachment(browser, root, passcode, store)
                     missing_book_mark_run_and_flowchart_leave_the_conversation_usable(browser, root, passcode, store)
                     candidate_page(browser, root, passcode, store, home, args.axe)
+                    conversation_start_protects_its_draft_while_the_save_is_pending(browser, root, passcode, store)
+                    refresh_failures_after_a_save_keep_the_next_draft(browser, root, passcode, store)
+                    initial_list_failure_leaves_recovered_detail_visible(browser, root, passcode, store)
+                    bulk_reference_save_loads_each_run_card_once(browser, root, passcode, store)
                 check_live(browser, root, passcode, store, home, service)
                 if service:
                     acknowledges_only_the_newest_visible_text_and_retries(browser, root, passcode, store)

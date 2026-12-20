@@ -62,20 +62,13 @@ def references(store, cid):
     return [_reference(row) for _, row, _ in store.tables.rows('references', cid)]
 
 
-def recorded_releases(store):
-    return (replay.released_publications(store).keys() |
-            {row['version'] for _, _, row in store.tables.rows('compare', 'labels')})
-
-
-def active_candidates(store):
-    published = candidates(store)
-    return {key: row for key, row in published.items() if key not in recorded_releases(store)}
-
-
-def candidates(store):
-    return {fields['version']: replay.decode(fields, replay.ABOUT_JSON)
-            for _, _, fields in store.tables.rows('compare', row_key='about', partition_prefix='candidate:')
-            if fields.get('version') and fields.get('candidate')}
+def flowchart_publications(store):
+    rows = replay.publications(store)
+    released = replay.released_publications(store, rows)
+    active = {row['version']: row for partition, row in rows.items()
+              if partition.startswith('candidate:') and row.get('version') and row.get('candidate')
+              and row['version'] not in released}
+    return released, active
 
 
 def _book_exists(store, cid, book):
@@ -88,15 +81,15 @@ def _book_exists(store, cid, book):
     store.tables.get('books', cid, book)
 
 
-def _sme_reference(store, key, *, adding):
+def _sme_reference(store, key, *, adding, publications=None):
     ref = _reference(key)
     kind = ref['kind']
     if kind == 'flowchart':
-        if ref['id'] not in {entry['id'] for entry in version.entries()} | recorded_releases(store):
-            if ref['id'] in candidates(store):
-                raise Conflict('Candidates are managed by the agent')
-            if adding:
-                raise NotFound('Flowchart is unavailable')
+        released, active = publications if publications is not None else flowchart_publications(store)
+        if ref['id'] in active:
+            raise Conflict('Candidates are managed by the agent')
+        if adding and ref['id'] not in released and all(ref['id'] != entry['id'] for entry in version.entries()):
+            raise NotFound('Flowchart is unavailable')
     elif adding and kind == 'run':
         repo.get_run(store, ref['id'])
     elif adding:
@@ -153,8 +146,9 @@ def start(store, title, text, refs):
     keys = list(dict.fromkeys(reference_key(ref) for ref in refs))
     cid = uuid4().hex
     with store.mutate():
+        publications = flowchart_publications(store) if any(key.startswith('flowchart:') for key in keys) else None
         for key in keys:
-            _sme_reference(store, key, adding=True)
+            _sme_reference(store, key, adding=True, publications=publications)
         _message(store, cid, text, 'sme')
         if keys:
             store.tables.write_batch('references', cid, [(key, {}) for key in keys])
@@ -238,6 +232,7 @@ class ReplyPlan:
     keys: set[str]
     additions: set[str]
     removals: set[str]
+    publications: tuple[dict, dict] | None
 
     def references(self):
         return [_reference(key) for key in sorted(self.keys)]
@@ -261,36 +256,45 @@ def reply_plan(store, cid, after, text, add, drop):
         raise Conflict('The SME sent a newer message. Read it before replying.')
     present = {key for _, key, _ in store.tables.rows('references', cid, columns=())}
     added, removed = set(), set()
+    publications = None
     if add or drop:
-        active = active_candidates(store)
+        publications = flowchart_publications(store)
+        _, active = publications
         by_name = {row['candidate']: row for row in active.values()}
         for name in add:
             if name not in by_name:
                 raise NotFound('Publish the candidate before attaching it')
             added.add('flowchart:' + by_name[name]['version'])
         for name in drop:
-            candidate = by_name.get(name) or active.get(name)
+            candidate = by_name.get(name)
             if not candidate:
                 raise NotFound('Choose a published candidate to drop')
             removed.add('flowchart:' + candidate['version'])
         if added & removed:
             raise ValueError('Choose either add or drop for each candidate')
-    return ReplyPlan(row, text, last_at, present - removed | added, added - present, removed & present)
+    return ReplyPlan(row, text, last_at, present - removed | added, added - present, removed & present, publications)
 
 
 class UnconfirmedReply(Exception):
-    pass
+    def __init__(self, at):
+        super().__init__('Azure did not confirm the send. Read the conversation before trying again.')
+        self.at = at
 
 
 def reply(store, cid, after, text, add=(), drop=()):
-    with store.mutate():
-        plan = reply_plan(store, cid, after, text, add, drop)
-        for key in sorted(plan.additions):
-            store.tables.put('references', cid, key, {})
-        for key in sorted(plan.removals):
-            store.tables.delete('references', cid, key)
-        try:
+    at = None
+    saving = False
+    try:
+        with store.mutate():
+            plan = reply_plan(store, cid, after, text, add, drop)
+            for key in sorted(plan.additions):
+                store.tables.put('references', cid, key, {})
+            for key in sorted(plan.removals):
+                store.tables.delete('references', cid, key)
+            saving = True
             at = _message(store, cid, plan.text, 'agent', latest=plan.last_at)
-        except AzureError as exc:
-            raise UnconfirmedReply('Azure did not confirm the send. Read the conversation before trying again.') from exc
+    except (AzureError, Conflict) as exc:
+        if at is not None or (saving and isinstance(exc, AzureError)):
+            raise UnconfirmedReply(at) from exc
+        raise
     return at, plan.references()

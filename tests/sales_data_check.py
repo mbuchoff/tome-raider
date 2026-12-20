@@ -60,7 +60,7 @@ class SalesDataChecks(unittest.TestCase):
             with self.assertRaisesRegex(Conflict, 'membership'):
                 migrate_sales_data.verify(store)
             store.tables.put(LEGACY_SALES_TABLE, 'fixture', 'sales.csv', {'order': 0, 'kind': 'sales'})
-            with self.assertRaisesRegex(Conflict, 'different row'):
+            with self.assertRaisesRegex(Conflict, 'membership'):
                 migrate_sales_data.copy(store)
             store.tables.delete('salesdata', 'fixture', 'extra.csv')
 
@@ -68,6 +68,25 @@ class SalesDataChecks(unittest.TestCase):
             store.put_bytes('sales-data/other.csv', b'fixture')
             with self.assertRaises(Conflict):
                 migrate_sales_data.verify(store)
+
+    def test_migration_retry_preserves_the_receipt_when_a_set_disappears_or_a_file_changes(self):
+        with TemporaryDirectory() as folder:
+            store = LocalStore(Path(folder, 'store'))
+            for name in ('first', 'second'):
+                store.tables.put(LEGACY_SALES_TABLE, name, 'sales.csv', {'order': 0})
+            source = migrate_sales_data.SOURCE + 'sales.csv'
+            store.put_bytes(source, b'original')
+            report = migrate_sales_data.copy(store)
+            receipt = store.get_json(migrate_sales_data.RECEIPT)
+            store.tables.delete(LEGACY_SALES_TABLE, 'second', 'sales.csv')
+            with self.assertRaisesRegex(Conflict, 'inventory'):
+                migrate_sales_data.copy(store)
+            store.tables.put(LEGACY_SALES_TABLE, 'second', 'sales.csv', {'order': 0})
+            store.put_bytes(source, b'changed')
+            with self.assertRaisesRegex(Conflict, 'content'):
+                migrate_sales_data.copy(store)
+            self.assertEqual(store.get_json(migrate_sales_data.RECEIPT), receipt)
+            self.assertEqual(migrate_sales_data.verify(store), report)
 
     def test_existing_sales_data_with_different_bytes_stops_the_copy(self):
         with TemporaryDirectory() as folder:

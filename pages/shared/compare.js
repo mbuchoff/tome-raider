@@ -203,7 +203,7 @@ export async function renderCompare(view, versions, drawing) {
     failures.hidden = !job.failed;
     rereadButton.textContent = job.state === 'not started' ? 'Start paid rerun' : 'Resume paid rerun';
     rereadButton.hidden = !job.deployable;
-    rereadButton.disabled = ['running', 'done', 'paused: version', 'paused: ledger'].includes(job.state);
+    rereadButton.disabled = ['running', 'done', 'invalidated', 'paused: version', 'paused: ledger'].includes(job.state);
     clearTimeout(timer);
     if (['running', 'paused: ledger'].includes(job.state)) timer = setTimeout(refresh, 1800);
     const next = `${job.state}/${job.done}/${job.to_read}`;

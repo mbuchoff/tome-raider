@@ -34,9 +34,8 @@ def _windows(words, width):
 
 def conversation_phrases(store, cid):
     row = conversations.detail(store, cid)
-    requested_books = [ref for ref in row['references'] if ref['kind'] == 'book']
     phrasing = {}
-    for ref in talk.describe_references(store, requested_books):
+    for ref in talk.describe_books(store, row['references']):
         if ref.get('unavailable') or not ref.get('title'):
             raise Conflict('An attached book is unavailable. Ask before pushing the candidate.')
         for title in ref['titles']:
@@ -64,13 +63,44 @@ def _check_text(text, phrases):
 
 
 def _changed_text(commit):
-    patch = git('show', '--format=', '--no-ext-diff', '--no-textconv', '--diff-merges=first-parent',
-                '--text', '--unified=0', commit, '--')
-    for hunk in re.split(r'(?m)^(?:diff --git |@@).*$\n?', patch):
-        if not hunk or hunk.startswith(('index ', 'new file ', 'deleted file ', 'similarity index ')):
+    patch = git('show', '--format=', '--no-color', '--no-ext-diff', '--no-textconv',
+                '--word-diff=none', '--line-prefix=', '--output-indicator-new=+',
+                '--output-indicator-old=-', '--output-indicator-context= ',
+                '--no-relative', '--find-renames', '-l0', '--diff-merges=first-parent',
+                '--text', '--inter-hunk-context=0', '--unified=0', commit, '--')
+    added, removed = [], []
+    remaining_new = remaining_old = 0
+    in_file = False
+    for line in patch.split('\n'):
+        if line.startswith('\\ '):
             continue
-        for sign in ('+', '-'):
-            yield '\n'.join(line[1:] for line in hunk.splitlines() if line.startswith(sign))
+        if remaining_new or remaining_old:
+            if line.startswith('+') and remaining_new:
+                added.append(line[1:])
+                remaining_new -= 1
+            elif line.startswith('-') and remaining_old:
+                removed.append(line[1:])
+                remaining_old -= 1
+            else:
+                raise Conflict('Unexpected text in the candidate diff')
+            continue
+        if added or removed:
+            yield '\n'.join(added)
+            yield '\n'.join(removed)
+            added, removed = [], []
+        if line.startswith('diff --git '):
+            in_file = True
+        elif in_file and (match := re.match(r'^@@ -[0-9]+(?:,([0-9]+))? \+[0-9]+(?:,([0-9]+))? @@', line)):
+            remaining_old, remaining_new = (int(value) if value is not None else 1 for value in match.groups())
+        elif line and (not in_file or not line.startswith(('index ', '--- ', '+++ ', 'old mode ', 'new mode ',
+                'new file mode ', 'deleted file mode ', 'similarity index ', 'dissimilarity index ',
+                'rename from ', 'rename to '))):
+            raise Conflict('Unexpected format for the candidate diff')
+    if remaining_new or remaining_old:
+        raise Conflict('Incomplete text in the candidate diff')
+    if added or removed:
+        yield '\n'.join(added)
+        yield '\n'.join(removed)
 
 
 def _remote(store):

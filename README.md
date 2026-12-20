@@ -177,9 +177,15 @@ mark notes, photo ids, titles from other books and text from other conversations
   `web-pubsub.md`. Ask the shop to stop starting scans and paid rereads and to finish or resume pending work.
   The deploy checks persisted work and puts the paired store into maintenance under the write lock before
   preparing the replay. The current app already honors that gate. The deploy reopens writes after the expected
-  release reports healthy. If it fails after setting the gate, leave the gate in place and correct the failure
-  before retrying. To abandon a failed deploy, confirm the intended build is healthy, verify its replay and
-  store pairing, and get approval before running `python -m tools.deploy_preflight finish-rollout` against that store.
+  release reports healthy. Save the rollout owner printed by the deploy. If a deployment stops, keep the gate in
+  place. Once the original deployment has stopped, correct the failure and run
+  `./deploy.sh --resume-rollout "$owner"` under the forward deploy approval. It assigns a new owner, so a late
+  finish from the original invocation cannot reopen writes. To roll back instead, use the failed-forward
+  snapshot command below.
+- The preflight names blocking paid rereads. Resume valid work with its original approval and inputs. If every
+  unfinished group in a stopped job has lost its priced source, get approval to record that job as terminal, then
+  run `python -m tools.deploy_preflight retire-invalid-reread "$partition"` against the paired store. This preserves
+  finished results and checks the sources before retiring the work.
 - To switch off live updates with approval, run `SHELFSCAN_LIVE=off ./deploy.sh --settings-only`. This stops issuing
   socket URLs, restarts the app, and closes existing connections in the dedicated hub using `web-pubsub.md`.
   If closing connections fails, retry the off command once the service is available. Run the command without
@@ -201,6 +207,14 @@ again after returning to the table app.
 inventory=/private/path/to/inventory.json
 python -m tools.copy_tables --azure --snapshot "$inventory"
 # From this shell, AZURE_CONFIG_DIR points to the approved isolated Azure profile.
+./deploy.sh --rollback "$inventory"
+```
+
+If a stopped forward deployment still owns maintenance, use the owner it printed instead of taking an ordinary
+snapshot. The snapshot changes the rollout gate to the rollback interval under the same write lock.
+
+```sh
+python -m tools.copy_tables --azure --snapshot "$inventory" --from-rollout "$owner"
 ./deploy.sh --rollback "$inventory"
 ```
 

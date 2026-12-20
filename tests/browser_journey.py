@@ -9,11 +9,12 @@ from urllib.parse import parse_qs, urlencode, urlparse
 
 from playwright.sync_api import expect, sync_playwright
 
-from shelfscan import books, sale_files, replay, repo, version
+from shelfscan import books, flowchart, sale_files, replay, repo, version
 from shelfscan.sale_prices import DATA
 from tests import emulator
 from tests.browser_fixture import seed_run
 from tests.browser_regressions import candidate_promotion, paid_panel, replay_publication, running_app, sign_in
+from tests.candidate_fixture import publish_candidate
 
 
 def check_accessibility(page, axe):
@@ -67,7 +68,7 @@ def compare_flowcharts_journey(page, store, axe, before, after):
     distinct = version.entry('binding-closeup')
     seed_run(store, '#ddd3b8', entry=earlier)
     candidate = dict(after, id='fixture-drawing', flowchart=earlier['flowchart'], changes=earlier['changes'])
-    replay.publish(store, candidate, {}, branch='fixture-drawing')
+    publish_candidate(store, candidate, {}, branch='fixture-drawing')
     run = seed_run(store, '#bed9c2')
     books.update(store, run, '1-1', mark_fields={'should_pull': False})
     for entry, outcome in ((before, 'skipped'), (after, 'lead')):
@@ -173,6 +174,13 @@ def compare_flowcharts_journey(page, store, axe, before, after):
     after_menu.select_option(after['id'])
     expect(unavailable).to_have_count(1)
 
+    if after['id'] not in {entry['id'] for entry in version.entries()[-2:]}:
+        score_side = dict(after, id='fixture-score', flowchart=flowchart.presentation(after)['flowchart'])
+        publish_candidate(store, score_side, {f"{run['id']}_1-1": {'outcome': 'lead'}}, branch='fixture-score')
+        response = page.request.get('/compare.json?' + urlencode({'before': 'asran', 'after': 'candidate:fixture-score'}))
+        assert response.ok and 'score' in response.json()
+        page.reload()
+        after_menu.select_option('candidate:fixture-score')
     before_menu.focus()
     before_menu.select_option('asran')
     expect(overview.get_by_text(re.compile('As it ran.*mixes versions'))).to_be_visible()

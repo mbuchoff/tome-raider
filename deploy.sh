@@ -6,7 +6,7 @@
 # used only for spending. azure-storage.md supplies the paired store, shelfscan.md the app name and sign-in settings,
 # and web-pubsub.md the live connection. App settings are passed through a private file.
 #
-# usage: AZURE_CONFIG_DIR=<an isolated az profile folder> ./deploy.sh [--missing-tables | --settings-only | --rollback INVENTORY]
+# usage: AZURE_CONFIG_DIR=<an isolated az profile folder> ./deploy.sh [--missing-tables | --settings-only | --resume-rollout OWNER | --rollback INVENTORY]
 #   --missing-tables  list the missing conversation tables without creating them
 #   --rollback        package the pinned legacy build using the current private rollback inventory
 #   --settings-only   update the app settings (for example after rotating an Anthropic key) without redeploying code
@@ -22,11 +22,17 @@ export AZURE_CONFIG_DIR
 cd "$HERE"
 PYTHON=${SHELFSCAN_PYTHON:-python3}
 mode="${1:-}"
+resume=()
 case "$mode" in
   "") [ "$#" -eq 0 ] || exit 2 ;;
   --missing-tables|--settings-only) [ "$#" -eq 1 ] || exit 2 ;;
   --rollback) [ "$#" -eq 2 ] && [ -f "$2" ] || exit 2 ;;
-  *) echo "Usage: $0 [--missing-tables | --settings-only | --rollback INVENTORY]" >&2; exit 2 ;;
+  --resume-rollout)
+    [ "$#" -eq 2 ] && [[ "$2" =~ ^[a-f0-9]{32}$ ]] || exit 2
+    resume=(--resume-rollout "$2")
+    mode=
+    ;;
+  *) echo "Usage: $0 [--missing-tables | --settings-only | --resume-rollout OWNER | --rollback INVENTORY]" >&2; exit 2 ;;
 esac
 : "${AZURE_STORAGE_CONNECTION_STRING:?use the same paired connection used during cutover}"
 if [ "$mode" = "--missing-tables" ]; then
@@ -86,8 +92,8 @@ json.dump([{'name': k, 'value': v, 'slotSetting': False} for k, v in s.items()],
 EOF
 if [ "$mode" = "--rollback" ]; then
   "$PYTHON" -m tools.release_check "$TMP/settings.json" --rollback "$2"
-elif [ -z "$mode" ]; then
-  "$PYTHON" -m tools.release_check "$TMP/settings.json" --forward
+elif [ -z "$mode" ] && [ "${#resume[@]}" -gt 0 ]; then
+  "$PYTHON" -m tools.release_check "$TMP/settings.json" "${resume[@]}"
 else
   "$PYTHON" -m tools.release_check "$TMP/settings.json"
 fi
@@ -96,8 +102,9 @@ STARTUP=app:app
 if [ -z "$mode" ]; then
   export SHELFSCAN_HOME="$TMP"
   "$PYTHON" -m tools.migrate_sales_data --azure --verify
-  "$PYTHON" -m tools.deploy_preflight check-work
-  "$PYTHON" -m tools.deploy_preflight begin-rollout
+  owner=$("$PYTHON" -c 'import secrets; print(secrets.token_hex(16))')
+  echo "Rollout owner: $owner"
+  "$PYTHON" -m tools.deploy_preflight begin-rollout "$owner" ${resume[@]+"${resume[@]}"}
   "$PYTHON" -m tools.deploy_preflight missing
   "$PYTHON" -m tools.replay --prepare "$TMP/replay.json" --by deploy.sh --azure
 fi
@@ -126,12 +133,13 @@ def revision_header(response):
 """)
 EOF
   if [ -z "$mode" ]; then
-    "$PYTHON" -m tools.deploy_preflight check-work
+    "$PYTHON" -m tools.deploy_preflight require-rollout "$owner"
     "$PYTHON" -m tools.deploy_preflight create
     "$PYTHON" -m tools.replay --publish "$TMP/replay.json" --by deploy.sh --azure
   fi
 fi
 
+if [ -z "$mode" ]; then "$PYTHON" -m tools.deploy_preflight require-rollout "$owner"; fi
 az webapp config appsettings set -g "$RG" -n "$APP" --settings "@$TMP/settings.json" -o none
 if [ "$mode" = "--settings-only" ]; then
   az webapp restart -g "$RG" -n "$APP" -o none
@@ -151,7 +159,7 @@ for i in $(seq 1 "${SHELFSCAN_READY_ATTEMPTS:-40}"); do
   served=$(awk 'tolower($1) == "x-shelfscan-commit:" {sub(/[[:space:]]+$/, "", $2); print $2}' "$TMP/health.headers")
   if [ "$code" = 200 ] && { [ "$mode" = "--settings-only" ] || [ "$served" = "$REVISION" ]; }; then
     if [ -z "$mode" ]; then
-      "$PYTHON" -m tools.deploy_preflight finish-rollout
+      "$PYTHON" -m tools.deploy_preflight finish-rollout "$owner"
       if [ -n "${SHELFSCAN_CANDIDATE:-}" ]; then
         "$PYTHON" -m tools.promote_candidate --candidate "$SHELFSCAN_CANDIDATE"
       fi

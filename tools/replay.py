@@ -92,7 +92,7 @@ def main():
                 print(json.dumps(reread.status(store, partition, home, options.daily_limit, options.photo_cap)))
         return
     try:
-        history = candidate_base(options.candidate, entry) if options.candidate else ()
+        history = candidate_base(options.candidate, entry) if options.candidate else None
         started_from = history[-1] if history else None
     except (ValueError, FileNotFoundError) as exc:
         args.error(str(exc))
@@ -108,6 +108,9 @@ def main():
     source = replay.source_signature(store)
     receipt = dict(store=store.identity, partition=partition, expected=etag, version=entry['id'], inputs=inputs,
                    cutover=cutover, source=source)
+    selected_candidate = os.environ.get('SHELFSCAN_CANDIDATE') if not options.candidate else None
+    if selected_candidate:
+        receipt['selected_candidate'] = selected_candidate
     if started_from:
         receipt['started_from'] = started_from
     if options.publish:
@@ -125,7 +128,8 @@ def main():
     else:
         if final.get('source_signature') == source and not options.candidate and final.get('coverage') != replay.coverage(rows):
             args.error('Replay is missing spine coverage from the drained cutover')
-        fields = replay.publish(store, entry, rows, branch=options.candidate, by=options.by, inputs=inputs, expected=etag, cutover=cutover, source=source, started_from=started_from, candidate_history=history)
+        fields = replay.publish(store, entry, rows, branch=options.candidate, by=options.by, inputs=inputs, expected=etag, cutover=cutover, source=source, started_from=started_from,
+                                candidate_history=history, selected_candidate=selected_candidate)
         label = fields['candidate'] if options.candidate else compare.label_map(store, repo.all_runs(store))[entry['id']]
         print(f"Published {label}")
 
