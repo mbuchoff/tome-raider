@@ -140,12 +140,29 @@ class ConversationChecks(unittest.TestCase):
         self.assertEqual(tool.returncode, 0 if success else 1, tool.stderr)
         return json.loads(tool.stdout)
 
+    def test_the_agent_cannot_drop_a_released_flowchart_without_a_saved_replay(self):
+        release = version.entry('binding-closeup')
+        seed_run(self.store, '#dae', entry=release)
+        self.assertIsNone(replay.about(self.store, release['id']))
+        reference = {'kind': 'flowchart', 'id': release['id']}
+        started = self.start(references=[reference])
+        self.assertEqual(started.status_code, 200, started.get_data(as_text=True))
+        cid = started.json['id']
+        first, = conversations.messages(self.store, cid)
+        reply = ('reply', cid, '--after', first['at'], '--text', 'A made-up answer.', '--drop', release['id'])
+        for options in ((), ('--send',)):
+            with self.subTest(send=bool(options)):
+                self.assertFalse(self.talk(*reply, *options, success=False)['sent'])
+        saved = self.client.get(f'/conversations/{cid}.json').json
+        self.assertEqual(saved['references'], [reference])
+        self.assertEqual(saved['messages'], [first])
+
     def test_the_agent_can_preview_and_send_one_reply_and_drop_a_candidate_in_a_later_reply(self):
         run = seed_run(self.store, '#cab')
         book = books.update(self.store, run, '1-1', mark_fields={'should_pull': True})['book']
         current = version.current()
         branch = 'agent-fixture'
-        entry = dict(current, id=branch, changes=[])
+        entry = dict(current, id='agent-fixture-version', changes=[])
         replay.publish(self.store, current, {f"{run['id']}_1-1": {'outcome': 'skipped'}})
         replay.publish(self.store, entry, {f"{run['id']}_1-1": {'outcome': 'pull'}}, branch=branch)
         response = self.start(references=[{'kind': 'run', 'id': run['id']},
@@ -172,6 +189,9 @@ class ConversationChecks(unittest.TestCase):
         self.assertEqual(self.talk('show', cid, '--at', sent['at'])['messages'][0]['from'], 'agent')
         sme = conversations.write(self.store, cid, 'This message arrived later.')
         self.assertFalse(self.talk(*words, '--send', success=False)['sent'])
+        conflict = self.talk('reply', cid, '--after', sme, '--text', 'Another answer.', '--candidate', branch,
+                             '--drop', entry['id'], '--send', success=False)
+        self.assertFalse(conflict['sent'])
         dropped = self.talk('reply', cid, '--after', sme, '--text', 'Another answer.', '--drop', branch, '--send')
         self.assertTrue(dropped['sent'])
         self.assertNotIn({'kind': 'flowchart', 'id': entry['id']}, conversations.references(self.store, cid))

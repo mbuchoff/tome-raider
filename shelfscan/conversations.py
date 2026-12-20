@@ -234,18 +234,19 @@ def reply_plan(store, cid, after, text, add, drop):
     if any(message['from'] == 'sme' and message['at'] > after for message in history):
         raise Conflict('The SME sent a newer message. Read it before replying.')
     published_releases = replay.released_publications(store)
-    published = {row['candidate']: row for row in candidates(store).values()
-                 if row['version'] not in published_releases}
+    active = {key: row for key, row in candidates(store).items() if key not in published_releases}
+    published = {row['candidate']: row for row in active.values()}
     additions, removals = set(add), set(drop)
-    if additions & removals:
-        raise ValueError('Choose either add or drop for each candidate')
     if additions - published.keys():
         raise NotFound('Publish the candidate before attaching it')
-    present_ids = {ref['id'] for ref in present if ref['kind'] == 'flowchart'}
+    remove_ids = set()
     for name in removals:
-        if name not in published and (name in published_releases or name not in present_ids):
-            raise NotFound('Candidate unavailable. Use its branch name or the id of its missing flowchart.')
-    remove_ids = {published[name]['version'] if name in published else name for name in removals}
+        candidate = published.get(name) or active.get(name)
+        if not candidate:
+            raise NotFound('Choose a published candidate to drop')
+        remove_ids.add(candidate['version'])
+    if remove_ids.intersection(published[name]['version'] for name in additions):
+        raise ValueError('Choose either add or drop for each candidate')
     next_refs = {reference_key(ref): ref for ref in present
                  if ref['kind'] != 'flowchart' or ref['id'] not in remove_ids}
     for name in sorted(additions):
