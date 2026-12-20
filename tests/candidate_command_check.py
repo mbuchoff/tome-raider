@@ -46,7 +46,7 @@ class CandidateCommandChecks(unittest.TestCase):
     def replay_candidate(self):
         return tool(self.checkout, 'replay', '--local', self.store.root, '--candidate', BRANCH, SHELFSCAN_HOME=str(self.home))
 
-    def test_publishing_a_candidate_requires_its_branch_one_new_version_and_a_detailed_flowchart(self):
+    def test_candidate_publication_requires_the_requested_branch_and_one_new_version_with_its_own_drawing(self):
         wrong = self.replay_candidate()
         self.assertNotEqual(wrong.returncode, 0)
         self.assertIn('Check out the candidate branch', wrong.stderr)
@@ -110,7 +110,7 @@ class CandidateCommandChecks(unittest.TestCase):
         self.assertEqual(conversations.messages(self.store, conversation), [message])
         self.assertEqual(replay.about(self.store, self.release['id'])['made'], self.publication['made'])
 
-    def test_the_agent_refuses_to_send_to_azure_from_a_candidate_checkout(self):
+    def test_the_agent_cli_refuses_a_production_reply_from_a_branch_ahead_of_origin_main(self):
         self.start_branch()
         self.commit_candidate()
         conversation = conversations.start(self.store, 'Proposal fixture', 'A made-up question', [])

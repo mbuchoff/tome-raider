@@ -1,6 +1,6 @@
-"""SalePrices data: the static price file, frequent and watch-list authors, and the rule lists in rules.json.
+"""Read Sales data with the frequent and watch-list authors and the lists in rules.json.
 
-The running app pins each version to a sales data. The shop's sold listings stay in the private store.
+Each Version pins a Sales data set. The shop's sold listings stay in the private store.
 
 A sale found in an earlier file with the same title, price and date is loaded once. Files with a Condition column (Easton
 Press and Franklin Library) lose the conditions rules.json leaves out (sold_conditions_left_out); a Signed column marks

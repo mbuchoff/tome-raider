@@ -12,7 +12,7 @@ from shelfscan.store import Conflict, LocalStore
 
 
 class ReferenceChecks(unittest.TestCase):
-    def test_renaming_a_supplementary_file_keeps_the_same_sales_pool(self):
+    def test_renaming_a_supplementary_sales_file_keeps_the_same_title_and_author_sales(self):
         Path('var').mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir='var') as root:
             root = Path(root)
@@ -34,7 +34,7 @@ class ReferenceChecks(unittest.TestCase):
             with self.assertRaises(Conflict):
                 sale_files.write(store, 'old', files('renamed.csv'), root / 'cache', data_dir=DATA)
 
-    def test_incorrect_cached_file_is_replaced_and_incorrect_store_file_is_refused(self):
+    def test_a_sales_file_that_differs_from_the_pin_is_replaced_in_the_cache_and_refused_in_the_store(self):
         Path('var').mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir='var') as root:
             root = Path(root)

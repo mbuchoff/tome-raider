@@ -410,7 +410,7 @@
     "kind": "minor",
     "what": "Sales data uses its own storage names",
     "changes": [],
-    "fingerprint": "sha256:d7dfb160b80b5b532aaee08d05dc37949fdb346cd3e348303a4a257fb94b12c6",
+    "fingerprint": "sha256:53cb8d408c9ce1753204952d09d8ff287946d5f0d40b182e48e0640924a7e4f5",
     "sales_data": "2026-11-08-new-first-editions",
     "flowchart": "binding-closeup"
   }

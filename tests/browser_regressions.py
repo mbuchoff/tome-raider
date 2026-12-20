@@ -160,7 +160,7 @@ def paid_panel(browser, store, home, passcode):
         books.update(store, run, '1-1', mark_fields={'should_pull': None, 'note': ''})
 
 
-def candidate_promotion(page, store, home):
+def paid_candidate_reads_appear_in_runs_only_after_a_matching_release_and_complete_files(page, store, home):
     run = seed_run(store, '#d9e0dc', count=2, old=True)
     cid = run['capture_id']
     books.update(store, run, '1-1', mark_fields={'should_pull': False})
@@ -256,7 +256,7 @@ def candidate_promotion(page, store, home):
     books.update(store, run, '1-1', mark_fields={'should_pull': None, 'note': ''})
 
 
-def replay_publication(page, store):
+def compare_keeps_showing_the_previous_candidate_when_publishing_its_replacement_is_interrupted(page, store):
     run = seed_run(store, '#d4d4e3')
     cid, rid = run['capture_id'], run['id']
     marked = books.update(store, run, '1-1', mark_fields={'should_pull': False})

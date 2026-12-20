@@ -107,7 +107,7 @@ class CompareChecks(unittest.TestCase):
                         self.assertEqual((row['source_run'], row['source_at']), (source['id'], source_at))
                         self.assertIsNone(row['run_id'])
 
-    def test_candidates_keep_their_ids_and_a_release_can_only_use_the_selected_candidate_with_the_same_inputs(self):
+    def test_candidate_replacements_keep_their_version_and_release_inputs_must_match_the_selected_candidates_replay(self):
         with tempfile.TemporaryDirectory() as root:
             store = LocalStore(Path(root) / 'store')
             release = version.current()
@@ -137,7 +137,7 @@ class CompareChecks(unittest.TestCase):
                 published = replay.publish(store, candidate, {}, inputs=inputs, selected_candidate='first')
                 self.assertEqual(published['version'], candidate['id'])
 
-    def test_an_export_preserves_the_cleanup_manifest_for_an_interrupted_publication(self):
+    def test_a_scoring_export_keeps_the_files_needed_to_finish_interrupted_candidate_cleanup(self):
         with tempfile.TemporaryDirectory(dir=Path(version.HERE).parent) as directory:
             root = Path(directory)
             store = LocalStore(root / 'source')
@@ -152,7 +152,7 @@ class CompareChecks(unittest.TestCase):
             publish_candidate(exported, entry, {}, branch='export-fixture')
             self.assertFalse(list(exported.tables.rows('compare', partition, prefix='interrupted_')))
 
-    def test_export_rejects_a_mark_added_after_book_anchors_were_copied(self):
+    def test_a_scoring_export_fails_if_a_book_is_marked_while_feedback_is_copied(self):
         with tempfile.TemporaryDirectory(dir=Path(version.HERE).parent) as directory:
             root = Path(directory)
             source = LocalStore(root / 'source')
@@ -174,7 +174,7 @@ class CompareChecks(unittest.TestCase):
             export_store.export(source, root / 'copy')
             self.assertEqual(len(books.feedback(LocalStore(root / 'copy' / 'store'))), 1)
 
-    def test_retained_paid_results_keep_their_own_start_after_the_free_candidate_changes(self):
+    def test_paid_results_keep_their_starting_release_when_the_current_candidate_replay_starts_from_a_newer_release(self):
         with tempfile.TemporaryDirectory(dir='var') as directory:
             store = LocalStore(Path(directory) / 'store')
             old, new = version.entries()[-2:]
@@ -192,7 +192,7 @@ class CompareChecks(unittest.TestCase):
             sides = {side['id']: side for side in compare.sides(store, [])}
             self.assertIsNone(sides[paid]['started_from'])
 
-    def test_compare_lists_the_releases_between_a_candidate_start_and_the_selected_release(self):
+    def test_compare_lists_rule_changes_since_the_release_where_the_candidate_started(self):
         entries = version.entries()
         start, latest = entries[-4], entries[-1]
         candidate_change = {'step': 'rules', 'type': 'rule', 'text': 'Candidate fixture'}

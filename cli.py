@@ -41,7 +41,7 @@ try:
 except NotFound:
     existing = None
 if existing is not None and existing != sales_rows:
-    ap.error('Output already contains a different sales data')
+    ap.error('Output already contains a different Sales data set')
 for row in sales_rows:
     key = f"sales-data/{row['name']}"
     data = sales_data_store.get_bytes(key)

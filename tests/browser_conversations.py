@@ -35,7 +35,7 @@ def cli_reply(home, cid, at, text, *options):
     return json.loads(called.stdout)
 
 
-def exercise_page(browser, root, passcode, store, axe):
+def the_sme_can_start_rename_close_reopen_and_delete_a_conversation(browser, root, passcode, store, axe):
     run = seed_run(store, '#cadac9')
     book = books.update(store, run, '1-1', starred=True)['book']
     page = sign_in(browser, root, passcode)
@@ -113,7 +113,7 @@ def exercise_page(browser, root, passcode, store, axe):
     page.close()
 
 
-def discussing_an_outcome_keeps_its_run_and_recovers_from_an_interrupted_attachment(browser, root, passcode, store):
+def discuss_this_outcome_keeps_its_run_and_retry_adds_the_missing_book_without_losing_the_draft(browser, root, passcode, store):
     older = seed_run(store, '#e8ddc1', old=True)
     capture = repo.load_capture(store, older['capture_id'])
     book = books.update(store, older, '1-1', mark_fields={'note': 'Check the edition'})['book']
@@ -181,7 +181,7 @@ def discussing_an_outcome_keeps_its_run_and_recovers_from_an_interrupted_attachm
     page.close()
 
 
-def missing_book_mark_run_and_flowchart_leave_the_conversation_usable(browser, root, passcode, store):
+def unavailable_references_are_labelled_and_the_sme_can_still_send_a_message(browser, root, passcode, store):
     run = seed_run(store, '#dfecec')
     capture = run['capture_id']
     book = books.update(store, run, '1-1', mark_fields={'note': 'Fixture note'}, starred=True)['book']
@@ -213,7 +213,7 @@ def missing_book_mark_run_and_flowchart_leave_the_conversation_usable(browser, r
     page.close()
 
 
-def check_live(browser, root, passcode, store, home, service):
+def a_live_reply_appears_in_conversations_without_reload_and_reading_it_clears_the_runs_badge(browser, root, passcode, store, home, service):
     cid = conversations.start(store, 'Live fixture', 'Opening message\n' + 'Keep the reply off screen.\n' * 80, [])
     at = conversations.messages(store, cid)[-1]['at']
     chat = sign_in(browser, root, passcode)
@@ -280,7 +280,7 @@ def check_live(browser, root, passcode, store, home, service):
 
 
 
-def candidate_page(browser, root, passcode, store, home, axe):
+def after_candidate_replacement_the_open_card_keeps_its_drawing_until_the_flowcharts_tab_reopens(browser, root, passcode, store, home, axe):
     started_from = version.entry('binding-closeup')
     latest = version.current()
     older_run = seed_run(store, '#ece7ce', entry=started_from)
@@ -353,7 +353,7 @@ def candidate_page(browser, root, passcode, store, home, axe):
     conversations.delete(store, cid)
 
 
-def a_promoted_candidate_becomes_a_removable_released_flowchart(browser, store, home, passcode):
+def after_candidate_promotion_the_sme_can_remove_the_released_flowchart_reference(browser, store, home, passcode):
     checkout = home / 'release-checkout'
     new_checkout(checkout)
     branch = 'candidate/browser-release'
@@ -411,7 +411,7 @@ def a_promoted_candidate_becomes_a_removable_released_flowchart(browser, store, 
 
 
 
-def conversation_start_protects_its_draft_while_the_save_is_pending(browser, root, passcode, store):
+def start_conversation_disables_title_message_and_reference_edits_and_keeps_the_draft_if_saving_fails(browser, root, passcode, store):
     run = seed_run(store, '#d6bca4')
     existing = conversations.start(store, 'Existing thread', 'Example question', [])
     page = sign_in(browser, root, passcode)
@@ -440,7 +440,7 @@ def conversation_start_protects_its_draft_while_the_save_is_pending(browser, roo
     page.close()
 
 
-def refresh_failures_after_a_save_keep_the_next_draft(browser, root, passcode, store):
+def send_and_rename_show_a_saved_confirmation_even_if_refresh_fails_and_keep_the_next_draft(browser, root, passcode, store):
     cid = conversations.start(store, 'Saved messages', 'Example question', [])
     page = sign_in(browser, root, passcode)
     page.goto(f'/conversations?id={cid}')
@@ -471,7 +471,7 @@ def refresh_failures_after_a_save_keep_the_next_draft(browser, root, passcode, s
     page.close()
 
 
-def initial_list_failure_leaves_recovered_detail_visible(browser, root, passcode, store):
+def when_the_conversation_list_fails_the_open_conversation_and_draft_stay_visible(browser, root, passcode, store):
     cid = conversations.start(store, 'Recovered thread', 'Example question', [])
     page = sign_in(browser, root, passcode)
     page.add_init_script('''
@@ -503,7 +503,7 @@ def initial_list_failure_leaves_recovered_detail_visible(browser, root, passcode
     page.close()
 
 
-def bulk_reference_save_loads_each_run_card_once(browser, root, passcode, store):
+def attach_selected_loads_each_selected_run_only_once(browser, root, passcode, store):
     first, second = [seed_run(store, tone) for tone in ('#e0c1c5', '#c5e0c1')]
     cid = conversations.start(store, 'Several runs', 'Example question', [])
     page = sign_in(browser, root, passcode)
@@ -521,7 +521,7 @@ def bulk_reference_save_loads_each_run_card_once(browser, root, passcode, store)
     page.close()
 
 
-def an_unavailable_attached_outcome_keeps_its_run_and_retry_order(browser, root, passcode, store):
+def an_unavailable_outcome_keeps_its_run_link_and_appears_in_run_order_when_loaded(browser, root, passcode, store):
     earlier = seed_run(store, '#aadaef')
     capture = repo.load_capture(store, earlier['capture_id'])
     retry = seed_run(store, '#aadaef', capture=capture, pulls=[pull(SPINE)])
@@ -550,7 +550,7 @@ def an_unavailable_attached_outcome_keeps_its_run_and_retry_order(browser, root,
     page.close()
 
 
-def matching_titles_are_distinguishable_in_reference_pickers(browser, root, passcode, store):
+def the_sme_can_choose_the_intended_conversation_and_book_when_titles_match(browser, root, passcode, store):
     first, second = [conversations.start(store, 'Matching title', 'Synthetic question', []) for _ in range(2)]
     runs = [seed_run(store, tone) for tone in ('#cbc9f1', '#c9efcb')]
     selected = books.update(store, runs[1], '1-1', mark_fields={'should_pull': True})['book']
@@ -573,7 +573,7 @@ def matching_titles_are_distinguishable_in_reference_pickers(browser, root, pass
     page.close()
 
 
-def busy_note_keeps_the_live_badge(browser, root, passcode, store, home):
+def an_incoming_reply_updates_the_badge_and_keeps_the_unsaved_note_while_a_run_is_in_progress(browser, root, passcode, store, home):
     run = seed_run(store, '#dedfc9')
     capture = run['capture_id']
     busy = repo.start_run(store, capture, 2, paid_job='browser-fixture')
@@ -621,7 +621,7 @@ def busy_note_keeps_the_live_badge(browser, root, passcode, store, home):
         conversations.change(store, cid, 'status', 'closed')
         conversations.delete(store, cid)
 
-def acknowledges_only_the_newest_visible_text_and_retries(browser, root, passcode, store):
+def reading_the_newest_visible_reply_retries_a_failed_seen_update_for_that_reply(browser, root, passcode, store):
     cid = conversations.start(store, 'Visible replies', 'A fixture question', [])
     [question] = conversations.messages(store, cid)
     conversations.reply(store, cid, question['at'], 'An earlier reply')
@@ -665,7 +665,7 @@ def acknowledges_only_the_newest_visible_text_and_retries(browser, root, passcod
         conversations.delete(store, cid)
 
 
-def retry_spacing(browser, root, passcode):
+def live_retries_back_off_from_five_seconds_to_five_minutes_and_pause_while_the_tab_is_hidden(browser, root, passcode):
     page = sign_in(browser, root, passcode)
     # Chromium throttles failed handshakes on its own clock. Control negotiation
     # and socket events here so the application timers can be checked to the millisecond.
@@ -750,23 +750,23 @@ def main():
             browser = playwright.chromium.launch()
             with running_app(home, 'conversations') as root:
                 if service:
-                    exercise_page(browser, root, passcode, store, args.axe)
-                    discussing_an_outcome_keeps_its_run_and_recovers_from_an_interrupted_attachment(browser, root, passcode, store)
-                    missing_book_mark_run_and_flowchart_leave_the_conversation_usable(browser, root, passcode, store)
-                    candidate_page(browser, root, passcode, store, home, args.axe)
-                    conversation_start_protects_its_draft_while_the_save_is_pending(browser, root, passcode, store)
-                    refresh_failures_after_a_save_keep_the_next_draft(browser, root, passcode, store)
-                    initial_list_failure_leaves_recovered_detail_visible(browser, root, passcode, store)
-                    bulk_reference_save_loads_each_run_card_once(browser, root, passcode, store)
-                    matching_titles_are_distinguishable_in_reference_pickers(browser, root, passcode, store)
-                    an_unavailable_attached_outcome_keeps_its_run_and_retry_order(browser, root, passcode, store)
-                check_live(browser, root, passcode, store, home, service)
+                    the_sme_can_start_rename_close_reopen_and_delete_a_conversation(browser, root, passcode, store, args.axe)
+                    discuss_this_outcome_keeps_its_run_and_retry_adds_the_missing_book_without_losing_the_draft(browser, root, passcode, store)
+                    unavailable_references_are_labelled_and_the_sme_can_still_send_a_message(browser, root, passcode, store)
+                    after_candidate_replacement_the_open_card_keeps_its_drawing_until_the_flowcharts_tab_reopens(browser, root, passcode, store, home, args.axe)
+                    start_conversation_disables_title_message_and_reference_edits_and_keeps_the_draft_if_saving_fails(browser, root, passcode, store)
+                    send_and_rename_show_a_saved_confirmation_even_if_refresh_fails_and_keep_the_next_draft(browser, root, passcode, store)
+                    when_the_conversation_list_fails_the_open_conversation_and_draft_stay_visible(browser, root, passcode, store)
+                    attach_selected_loads_each_selected_run_only_once(browser, root, passcode, store)
+                    the_sme_can_choose_the_intended_conversation_and_book_when_titles_match(browser, root, passcode, store)
+                    an_unavailable_outcome_keeps_its_run_link_and_appears_in_run_order_when_loaded(browser, root, passcode, store)
+                a_live_reply_appears_in_conversations_without_reload_and_reading_it_clears_the_runs_badge(browser, root, passcode, store, home, service)
                 if service:
-                    acknowledges_only_the_newest_visible_text_and_retries(browser, root, passcode, store)
-                    retry_spacing(browser, root, passcode)
-                    busy_note_keeps_the_live_badge(browser, root, passcode, store, home)
+                    reading_the_newest_visible_reply_retries_a_failed_seen_update_for_that_reply(browser, root, passcode, store)
+                    live_retries_back_off_from_five_seconds_to_five_minutes_and_pause_while_the_tab_is_hidden(browser, root, passcode)
+                    an_incoming_reply_updates_the_badge_and_keeps_the_unsaved_note_while_a_run_is_in_progress(browser, root, passcode, store, home)
             if service:
-                a_promoted_candidate_becomes_a_removable_released_flowchart(browser, store, home, passcode)
+                after_candidate_promotion_the_sme_can_remove_the_released_flowchart_reference(browser, store, home, passcode)
             browser.close()
     print('Browser conversations passed with the real test hub.' if args.real_service else
           'Browser conversations passed with the local Web PubSub service.')

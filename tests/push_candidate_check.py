@@ -1,7 +1,10 @@
 """Check made-up conversation content before pushing to a disposable Git remote."""
 import json
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -48,7 +51,7 @@ class CandidatePushChecks(unittest.TestCase):
         self.git('commit', '-qm', note)
         return self.git('rev-parse', 'HEAD')
 
-    def test_a_book_title_or_six_words_from_the_sme_blocks_a_candidate_push(self):
+    def test_an_attached_book_title_or_six_consecutive_sme_words_block_a_candidate_push(self):
         base = self.git('rev-parse', 'HEAD')
         for content, message in (
             ('No fixture terms', 'Try glass meridian'),
@@ -97,6 +100,18 @@ class CandidatePushChecks(unittest.TestCase):
         for remote in (self.remote, second):
             self.assertEqual(self.git('ls-remote', str(remote), 'candidate/fixture'), '')
 
+    def test_a_diverged_candidate_push_asks_for_approval_and_preserves_the_remote_commit(self):
+        remote_head = self.commit('Keep the remote proposal', 'Remote proposal')
+        self.git('push', '-q', 'origin', 'candidate/fixture')
+        self.git('reset', '--hard', 'main')
+        self.commit('Revise the local proposal', 'Local proposal')
+        output = StringIO()
+        with (patch.object(sys, 'argv', ['push_candidate', self.cid, '--local', str(self.store.root)]),
+              redirect_stdout(output)):
+            self.assertEqual(push_candidate.main(), 1)
+        self.assertIn('Ask before pushing it manually', json.loads(output.getvalue())['error'])
+        self.assertEqual(self.git('ls-remote', '--heads', 'origin', 'candidate/fixture').split()[0], remote_head)
+
     def test_a_corrected_attached_book_title_blocks_a_push_in_serialized_json(self):
         with patch.object(version, 'HERE', str(Path(__file__).resolve().parents[1])):
             anchor = seed_run(self.store, '#acb')
@@ -111,7 +126,7 @@ class CandidatePushChecks(unittest.TestCase):
         with self.assertRaisesRegex(Conflict, 'matches a book title'):
             push_candidate.push(self.store, cid)
 
-    def test_a_linked_run_title_is_checked_even_with_colored_and_relative_git_diffs(self):
+    def test_a_title_from_an_attached_run_blocks_candidate_push_even_with_colored_and_relative_git_diffs(self):
         with patch.object(version, 'HERE', str(Path(__file__).resolve().parents[1])):
             anchor = seed_run(self.store, '#dea', readings=[dict(SPINE, title='Glass Library Meridian')])
             capture = repo.load_capture(self.store, anchor['capture_id'])
@@ -135,7 +150,7 @@ class CandidatePushChecks(unittest.TestCase):
         with self.assertRaises(NotFound):
             push_candidate.push(self.store, 'missing')
 
-    def test_saved_conversations_and_web_pubsub_keys_are_rejected_in_public_history(self):
+    def test_the_public_repository_check_rejects_saved_conversations_and_web_pubsub_keys(self):
         path = self.checkout / 'sample.json'
         path.write_text(json.dumps(conversations.detail(self.store, self.cid)))
         saved = {

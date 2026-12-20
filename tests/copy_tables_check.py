@@ -19,7 +19,7 @@ from tests.deploy_check import DeployChecks
 
 
 class CutoverChecks(unittest.TestCase):
-    def test_a_note_saved_during_rollback_survives_an_interrupted_pre_rollback_mark_save(self):
+    def test_a_note_saved_during_rollback_survives_the_return_to_tables_after_an_interrupted_mark_save(self):
         Path('var').mkdir(exist_ok=True)
         for failure_point in ('mark', 'journal removal'):
             with self.subTest(failure_point=failure_point), tempfile.TemporaryDirectory(dir='var') as folder:
@@ -70,7 +70,7 @@ class CutoverChecks(unittest.TestCase):
                                  (first, '1-1', True, 'New legacy note'))
 
     @unittest.skipUnless(os.getenv('SHELFSCAN_CUTOVER_AZURITE') == '1', 'requires a disposable cutover account')
-    def test_the_latest_release_covers_the_marked_book_after_the_azure_switch_and_rollback(self):
+    def test_rollback_and_return_to_azure_tables_keep_the_marked_book_in_the_latest_release_replay(self):
         store = emulator.store()
         if store.container.exists():
             self.fail('The cutover fixture must use a fresh container')
@@ -172,7 +172,7 @@ class CutoverChecks(unittest.TestCase):
             cli('tools.copy_tables', '--since', saved, '--final-copy', expected_failure='open rollback interval')
             cli('tools.copy_tables', '--activate', expected_failure='matching completed final copy')
 
-    def test_activation_requires_the_latest_release_replay_and_keeps_feedback_removed_during_rollback(self):
+    def test_activating_the_table_store_requires_the_latest_replay_and_keeps_marks_and_stars_removed_during_rollback(self):
         base = Path('var')
         base.mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir=base) as folder:

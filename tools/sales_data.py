@@ -1,4 +1,4 @@
-"""Register an ordered immutable sales data, or validate a set's pinned files."""
+"""Register an immutable Sales data set or validate its pinned files."""
 import argparse
 from pathlib import Path
 

@@ -73,7 +73,7 @@
   },
   "sales-data-storage": {
     "flowchart": "specialty-genres-always-route",
-    "fingerprint": "sha256:d7dfb160b80b5b532aaee08d05dc37949fdb346cd3e348303a4a257fb94b12c6",
-    "receipt_logic": "sha256:61798862b569679cc5af30798aca8aa11465a156bfc34ad169db02cc6c934296"
+    "fingerprint": "sha256:53cb8d408c9ce1753204952d09d8ff287946d5f0d40b182e48e0640924a7e4f5",
+    "receipt_logic": "sha256:f8cd76be3f89eea54d96ef19e3f89137b73936e50d1c08815505665b30519e3d"
   }
 }

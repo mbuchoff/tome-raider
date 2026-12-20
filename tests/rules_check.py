@@ -76,7 +76,7 @@ check('"Potter?" alone values nothing by any Potter', ref.author_comps('Potter?'
 check('"Charles Lane" finds no Cooper, Clint or John Lane', ref.author_comps('Charles Lane?'), [])
 a = rules.assess(book('Istar of Babylon', 'Potter?', look='antique'), 'extreme', ref, 0)
 check('Istar of Babylon: no value from Beatrix Potter or Harry Potter', (a['value'], a['basis']), (None, ''))
-check('T. Harry Williams is not Tennessee Williams', sale_prices.same_person('Tennessee Williams', 'T. Harry Williams'), False)
+check('Matching author names keeps T. Harry Williams and Tennessee Williams separate', sale_prices.same_person('Tennessee Williams', 'T. Harry Williams'), False)
 
 # books about a person
 a = rules.assess(book('Sinclair Lewis', 'Mark Schorer', imprint='McGraw-Hill'), 'cheap', ref, 50)

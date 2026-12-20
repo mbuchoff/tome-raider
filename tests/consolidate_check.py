@@ -59,7 +59,7 @@ class ConsolidateTests(unittest.TestCase):
                 {'kind': 'book', 'capture': first['id'], 'book': kept_book},
             ])
 
-    def test_a_retired_paid_job_keeps_its_results_when_an_unmarked_attachment_moves(self):
+    def test_consolidating_captures_moves_an_unmarked_book_reference_and_keeps_retired_paid_reread_results(self):
         Path('var').mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir='var') as root:
             store = emulator.store() if os.getenv('SHELFSCAN_TEST_AZURITE') == '1' else LocalStore(Path(root) / 'store')
@@ -96,7 +96,7 @@ class ConsolidateTests(unittest.TestCase):
             self.assertEqual(reread.completed_results(store, partition, about), paid)
             self.assertNotIn((kept, book), books.feedback(store, kept))
 
-    def test_rollout_and_consolidation_refuse_each_others_active_markers(self):
+    def test_capture_consolidation_and_rollout_each_refuse_to_begin_while_the_other_is_in_progress(self):
         Path('var').mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir='var') as root:
             store = emulator.store() if os.getenv('SHELFSCAN_TEST_AZURITE') == '1' else LocalStore(Path(root) / 'store')
@@ -121,7 +121,7 @@ class ConsolidateTests(unittest.TestCase):
             self.assertFalse(store.exists(CONSOLIDATION))
             self.assertTrue(conversations.start(store, 'Writes restored', 'Fixture question', []))
 
-    def test_retrying_a_capture_merge_preserves_both_runs_and_the_newest_feedback_and_repairs_the_book_reference(self):
+    def test_retrying_capture_consolidation_keeps_both_runs_the_newer_mark_and_the_moved_book_reference(self):
         Path('var').mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir='var') as root:
             store = emulator.store() if os.getenv('SHELFSCAN_TEST_AZURITE') == '1' else LocalStore(Path(root) / 'store')

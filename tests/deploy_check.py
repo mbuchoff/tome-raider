@@ -127,7 +127,7 @@ exec "$CHECK_PYTHON" "$@"
 
             yield SimpleNamespace(base=base, checkout=checkout, scratch=scratch, trace=trace, git=git, deploy=deploy)
 
-    def test_deploy_refusals_and_clean_archive(self):
+    def test_deploy_checks_readiness_before_promotion_and_packages_only_committed_files(self):
         with self.fixture() as fixture:
             base, checkout, scratch, trace, deploy = (fixture.base, fixture.checkout, fixture.scratch,
                                                       fixture.trace, fixture.deploy)
@@ -192,7 +192,7 @@ exec "$CHECK_PYTHON" "$@"
             self.assertLess(trace.index('preflight missing'), trace.index('preflight create'))
             self.assertLess(trace.index('preflight create'), trace.index('replay --publish'))
 
-    def test_deploy_requires_the_private_live_connection_and_can_switch_live_updates_off(self):
+    def test_deploy_requires_the_live_connection_file_and_switching_live_off_disconnects_open_pages(self):
         with self.fixture() as fixture:
             private = fixture.base / 'private'
             private.mkdir()
@@ -220,7 +220,7 @@ exec "$CHECK_PYTHON" "$@"
             rollback = fixture.deploy(args=('--rollback', str(inventory)), SHELFSCAN_PRIVATE_DIR=str(private))
             self.assertEqual(rollback.returncode, 0, rollback.stderr)
 
-    def test_deploy_requires_every_version_main_holds_and_accepts_an_undo_version(self):
+    def test_deploy_refuses_a_branch_missing_released_versions_and_accepts_restored_rules_as_a_new_version(self):
         with self.fixture() as fixture:
             checkout, git, deploy, trace = fixture.checkout, fixture.git, fixture.deploy, fixture.trace
             (checkout / 'var').mkdir(exist_ok=True)

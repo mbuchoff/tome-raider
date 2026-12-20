@@ -13,7 +13,7 @@ from tests import emulator
 
 
 class TableChecks(unittest.TestCase):
-    def test_sales_datas_reject_names_with_path_separators_or_reserved_characters(self):
+    def test_sales_data_set_names_cannot_contain_path_separators_or_reserved_characters(self):
         with tempfile.TemporaryDirectory(dir=Path('var').resolve()) as root:
             store = emulator.store() if os.getenv('SHELFSCAN_TEST_AZURITE') == '1' else LocalStore(Path(root, 'store'))
             store.tables.create()
@@ -83,7 +83,7 @@ class TableChecks(unittest.TestCase):
             self.assertIsNotNone(saved['star'])
 
     @unittest.skipUnless(os.getenv('SHELFSCAN_TEST_AZURITE') == '1', 'requires Azurite')
-    def test_concurrent_registrations_under_the_same_sales_data_name_keep_only_one_submissions_files(self):
+    def test_concurrent_sales_data_registrations_with_one_name_save_one_file_list_and_refuse_the_other(self):
         storage = emulator.store()
         key = 'fixture-' + secrets.token_hex(5)
         rows = [[dict(name=f'{prefix}-sales.csv', order=0, kind='sales', sha256='sample'),

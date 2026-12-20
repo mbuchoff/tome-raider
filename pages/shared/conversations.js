@@ -21,7 +21,6 @@ const refFromKey = key => {
   if (['run', 'flowchart'].includes(kind) && first && !second) return {kind, id: first};
   return null;
 };
-const marked = mark => mark?.should_pull != null || Boolean(mark?.note);
 const markAnswer = mark => mark?.should_pull === true ? 'Should pull' :
   mark?.should_pull === false ? 'Should not pull' : '';
 const time = at => `<time datetime="${escape(at)}">${escape(date(at))}</time>`;
@@ -178,7 +177,7 @@ async function candidateCard(listed, latest, catalogue, drawings, references) {
   const {score, marked: books = []} = report;
   const here = books.filter(book => references.some(ref => ref.kind === 'book' && ref.capture === book.capture && ref.book === book.book));
   const outcome = (row, gap) => row ? decision(row.outcome, row.value) : gap === 'awaiting' ? 'Awaiting replay' : 'Unavailable';
-  return `<article class="reference-card"><div><h3>${escape(side.candidate || side.label.replace(/^candidate: | · saved spine scans$/g, ''))}
+  return `<article class="reference-card"><div><h3>${escape(side.candidate)}
     <span class="candidate-badge">Candidate</span></h3>
     <p><small>${escape(publicationDate(side.made))} · ${start ? `Started from ${escape(start.label)}` : 'Starting release unknown'}</small></p>
     ${start && start.id !== latest.id ? `<p>Started from ${escape(start.label)}. Latest release is ${escape(latest.label)}.</p>` : ''}
@@ -398,7 +397,7 @@ function sidebarClick(event) {
   });
   else if (button.dataset.draw) saveFrom(button, async () => {
     const {side, chart} = cardDrawings.get(button.dataset.draw);
-    dialog.querySelector('#drawing-title').textContent = side.candidate || side.label;
+    dialog.querySelector('#drawing-title').textContent = side.candidate;
     dialog.querySelector('[data-drawing]').innerHTML = renderFlowchart(chart, {
       changes: side.changes,
     });

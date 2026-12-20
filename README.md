@@ -120,7 +120,9 @@ python -m tools.talk --azure show CONVERSATION_ID --photos --steps --books
 python -m tools.talk --azure reply CONVERSATION_ID --after MESSAGE_TIME --text "Reply text" --candidate BRANCH
 ```
 
-The last command previews the answer and reports the current candidate scores and books awaiting replay.
+The last command previews the answer and reports the current candidate scores and books awaiting replay. A preview
+uses one saved release for all its candidate scores. The app uses its deployed release catalogue. During rollout,
+the preview can see the newly saved replay before the app reloads. The rollout gate holds replies until the app is healthy.
 Use the exact message time from `show`. Use `--at` or `--after` on `show` to read one message or the messages
 after that time. Private photos, spine crops, paths and book lists requested from `show` go under ignored
 `var/conversations/`. A later command removes those copies when the conversation is deleted.

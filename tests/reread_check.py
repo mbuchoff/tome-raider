@@ -76,7 +76,7 @@ class RereadTests(unittest.TestCase):
         self.assertEqual(repo.all_runs(self.store), runs_before)
         self.assertEqual(self.ledger.read_text(), spend_before)
 
-    def test_retiring_invalid_work_unblocks_rollout_without_discarding_finished_results(self):
+    def test_retiring_a_paid_reread_that_cannot_resume_unblocks_rollout_and_keeps_its_finished_results(self):
         def charged(storage, cid, rid, *_):
             self.record_spend(10)
             return self.finish(storage, cid, rid)

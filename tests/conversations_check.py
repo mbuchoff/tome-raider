@@ -15,7 +15,7 @@ from unittest.mock import patch
 from azure.core.exceptions import ServiceResponseError
 
 from shelfscan import books, conversations, replay, repo, version
-from shelfscan.store import Conflict, LocalStore, NotFound
+from shelfscan.store import Conflict, LocalStore
 from tests import emulator
 from tests.browser_done_when import pull
 from tests.browser_fixture import SPINE, seed_run
@@ -55,24 +55,29 @@ class ConversationChecks(unittest.TestCase):
             'title': 'Shelf rules', 'text': 'A made-up question?', 'references': [], **changes,
         })
 
-    def test_the_sme_can_send_messages_and_manage_the_conversation_until_deleting_it(self):
+    def test_reading_after_a_message_time_returns_only_later_messages_in_that_conversation_in_order(self):
         self.assertEqual(self.web.test_client().post('/conversations', json={}).status_code, 302)
         rid = seed_run(self.store, '#ddd')['id']
         ref = {'kind': 'run', 'id': rid}
-        response = self.start(references=[ref])
-        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
-        cid = response.json['id']
-        path = f'/conversations/{cid}'
-        first, = self.client.get(path + '.json').json['messages']
-        with patch.object(repo, 'now_iso', return_value=first['at']):
-            response = self.client.post(path + '/messages', json={'text': 'One more detail.'})
-        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
-        second = response.json['at']
-        self.assertGreater(second, first['at'])
-        self.assertIn('+00:00', second)
-        self.assertEqual(conversations.messages(self.store, cid, at=second)[0]['text'], 'One more detail.')
-        self.assertEqual(conversations.messages(self.store, cid, after=first['at']),
-                         conversations.messages(self.store, cid, at=second))
+        anchor = '2026-01-01T00:00:00.000000+00:00'
+        successors = [
+            {'at': '2026-01-01T00:00:00.000001+00:00', 'from': 'sme', 'text': 'One more detail.'},
+            {'at': '2026-01-01T00:00:00.000002+00:00', 'from': 'sme', 'text': 'A final detail.'},
+        ]
+        with patch.object(repo, 'now_iso', return_value=anchor):
+            response = self.start(references=[ref])
+            self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+            cid = response.json['id']
+            path = f'/conversations/{cid}'
+            unrelated = self.start(title='Unrelated conversation').json['id']
+            for message in successors:
+                response = self.client.post(path + '/messages', json={'text': message['text']})
+                self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+                self.assertEqual(response.json['at'], message['at'])
+            self.assertEqual(self.client.post(f'/conversations/{unrelated}/messages',
+                                             json={'text': 'Unrelated detail.'}).status_code, 200)
+        self.assertEqual(conversations.messages(self.store, cid, at=successors[0]['at']), successors[:1])
+        self.assertEqual(conversations.messages(self.store, cid, after=anchor), successors)
         self.assertEqual(self.client.patch(path, json={'title': 'Revised question'}).json, {'ok': True})
         self.assertEqual(self.client.delete(path).status_code, 409)
         self.assertEqual(self.client.patch(path, json={'status': 'closed'}).status_code, 200)
@@ -90,7 +95,7 @@ class ConversationChecks(unittest.TestCase):
         self.assertEqual(list(self.store.tables.rows('references', cid)), [])
         self.assertEqual(repo.get_run(self.store, rid)['id'], rid)
 
-    def test_starting_refuses_overlong_or_invalid_input_and_accepts_the_published_limits(self):
+    def test_start_conversation_accepts_a_100_character_title_a_10000_character_message_and_100_repeated_references(self):
         current = version.current()['id']
         ref = {'kind': 'flowchart', 'id': current}
         for fields in ({'title': ''}, {'title': 'x' * 101}, {'text': ' '}, {'text': 'x' * 10001},
@@ -107,26 +112,34 @@ class ConversationChecks(unittest.TestCase):
         self.assertEqual(data['references'], [ref])
         self.assertEqual(self.client.post(f'/conversations/{cid}/messages', json={'from': 'agent', 'text': 'Invalid author'}).status_code, 400)
 
-    def test_a_reply_is_unread_until_the_exact_time_is_marked_seen(self):
+    def test_a_conversation_stays_unread_until_the_newest_reply_is_marked_seen(self):
         cid = self.start().json['id']
         path = f'/conversations/{cid}'
-        at = '2099-01-01T00:00:00.000001+00:00'
-        self.store.tables.put('messages', cid, at, {'from': 'agent', 'text': '<img src=x>'})
+        earlier = '2099-01-01T00:00:00.000001+00:00'
+        newest = '2099-01-01T00:00:00.000002+00:00'
+        self.store.tables.put('messages', cid, earlier, {'from': 'agent', 'text': 'First reply.'})
+        self.store.tables.put('messages', cid, newest, {'from': 'agent', 'text': '<img src=x>'})
         def row():
             return next(row for row in self.client.get('/conversations.json').json['conversations'] if row['id'] == cid)
         self.assertEqual(row(), {'id': cid, 'title': 'Shelf rules', 'status': 'open',
-                                 'last_at': at, 'last_from': 'agent', 'unread': True})
+                                 'last_at': newest, 'last_from': 'agent', 'unread': True})
         detail = self.client.get(path + '.json').json
         self.assertEqual(set(detail), {'title', 'status', 'messages', 'references'})
         messages = detail['messages']
         self.assertTrue(row()['unread'])
         self.assertEqual(messages[-1]['text'], '<img src=x>')
         self.assertEqual(self.client.patch(path, json={'seen': messages[0]['at']}).status_code, 400)
-        self.assertEqual(self.client.patch(path, json={'seen': at}).status_code, 200)
+        self.assertEqual(self.client.patch(path, json={'seen': earlier}).status_code, 200)
+        self.assertEqual(conversations.conversation(self.store, cid)['seen'], earlier)
+        self.assertTrue(row()['unread'])
+        self.assertEqual(self.client.patch(path, json={'seen': newest}).status_code, 200)
+        self.assertFalse(row()['unread'])
+        self.assertEqual(self.client.patch(path, json={'seen': earlier}).status_code, 200)
+        self.assertEqual(conversations.conversation(self.store, cid)['seen'], newest)
         self.assertFalse(row()['unread'])
         self.assertEqual(self.client.get(path + '.json').json, detail)
 
-    def test_finishing_rollout_restores_signed_in_writes(self):
+    def test_start_conversation_is_refused_during_rollout_and_succeeds_after_the_owner_finishes(self):
         owner, replacement = 'a' * 32, 'b' * 32
         deploy_preflight.begin_rollout(self.store, owner)
         self.assertEqual(self.client.get('/conversations.json').status_code, 200)
@@ -140,7 +153,7 @@ class ConversationChecks(unittest.TestCase):
         deploy_preflight.finish_rollout(self.store, replacement)
         self.assertEqual(self.start().status_code, 200)
 
-    def test_a_book_requires_a_mark_and_candidate_references_are_managed_by_the_agent(self):
+    def test_the_sme_can_attach_a_marked_book_and_cannot_add_or_remove_candidate_references(self):
         run = seed_run(self.store, '#eee')
         cid = self.start().json['id']
         path = f'/conversations/{cid}'
@@ -164,7 +177,7 @@ class ConversationChecks(unittest.TestCase):
         self.assertEqual(tool.returncode, 0 if success else 1, tool.stderr)
         return json.loads(tool.stdout)
 
-    def test_the_agent_cannot_drop_a_released_flowchart_without_a_saved_replay(self):
+    def test_an_agent_reply_cannot_remove_a_released_flowchart_even_when_its_replay_is_missing(self):
         release = version.entry('binding-closeup')
         seed_run(self.store, '#dae', entry=release)
         self.assertIsNone(replay.about(self.store, release['id']))
@@ -242,7 +255,7 @@ class ConversationChecks(unittest.TestCase):
         directory = Path(details['files']['directory'])
         self.assertTrue((directory / f"{newer['id']}-1-1" / 'steps.json').is_file())
 
-    def test_the_agent_uses_other_books_exact_anchors_when_placing_an_attached_copy(self):
+    def test_the_agent_reads_the_attached_books_outcome_without_using_another_books_spine_scan(self):
         older = seed_run(self.store, '#a9b')
         cid = older['capture_id']
         book = books.update(self.store, older, '1-1', mark_fields={'should_pull': True})['book']
@@ -262,7 +275,7 @@ class ConversationChecks(unittest.TestCase):
         self.assertEqual(placed['latest_outcome']['outcome'], 'pull')
         self.assertTrue((Path(detail['files']['directory']) / f"{newer['id']}-1-2" / 'steps.json').is_file())
 
-    def test_only_the_owning_store_can_replace_or_remove_an_export(self):
+    def test_a_scratch_store_cannot_replace_or_remove_another_stores_private_conversation_export(self):
         folder = Path(os.environ['SHELFSCAN_HOME'], 'shared-exports')
         scratch = LocalStore(Path(os.environ['SHELFSCAN_HOME'], 'scratch'))
         cid = self.start().json['id']
@@ -302,7 +315,7 @@ class ConversationChecks(unittest.TestCase):
         self.assertIn('Read the conversation', response['error'])
         self.assertEqual(conversations.messages(self.store, cid)[-1]['text'], 'Private synthetic reply')
 
-    def test_a_late_lease_or_transport_failure_preserves_the_saved_reply_timestamp(self):
+    def test_a_store_error_after_saving_an_agent_reply_reports_unknown_with_the_saved_message_time(self):
         original = self.store.mutate
         for failure in (Conflict('Fixture lease lost'), ServiceResponseError('Fixture response lost')):
             with self.subTest(error=type(failure).__name__):
@@ -327,7 +340,7 @@ class ConversationChecks(unittest.TestCase):
                 _, saved = conversations.messages(self.store, cid)
                 self.assertEqual((saved['at'], saved['text']), (response['at'], 'Synthetic reply'))
 
-    def test_a_reserved_release_has_candidate_ownership_until_its_publication_commits(self):
+    def test_the_sme_can_remove_a_released_flowchart_and_the_agent_cannot_publish_its_version_as_a_candidate(self):
         entry = dict(version.current(), id='reservation-fixture')
         inputs = {'logic': 'fixture'}
         publish_candidate(self.store, entry, {}, branch='reservation-owner', inputs=inputs)
@@ -344,8 +357,13 @@ class ConversationChecks(unittest.TestCase):
             self.assertIn(entry['id'], conversations.flowchart_publications(self.store)[1])
             replay.publish(self.store, entry, {}, inputs=inputs, selected_candidate='reservation-owner')
         self.assertEqual(self.client.delete(path).status_code, 200)
+        labels = list(self.store.tables.rows('compare', 'labels', field=('version', entry['id'])))
+        for _, label, _ in labels:
+            self.store.tables.delete('compare', 'labels', label)
+        self.assertEqual(list(self.store.tables.rows('compare', 'labels', field=('version', entry['id']))), [])
+        self.assertEqual(replay.about(self.store, entry['id'])['version'], entry['id'])
         with self.assertRaisesRegex(Conflict, 'belongs to a release'):
-            publish_candidate(self.store, entry, {}, branch='stored-only-collision')
+            publish_candidate(self.store, entry, {}, inputs=inputs, branch='reservation-owner')
 
     def test_add_and_drop_resolve_the_branch_when_it_is_another_candidates_version_id(self):
         entry = version.current()
@@ -357,7 +375,7 @@ class ConversationChecks(unittest.TestCase):
         _, refs = conversations.reply(self.store, cid, first['at'], 'Synthetic removal', drop=['token-fixture'])
         self.assertEqual(refs, [{'kind': 'flowchart', 'id': 'token-fixture'}])
 
-    def test_a_reply_requires_the_exact_send_option(self):
+    def test_only_the_full_send_flag_saves_an_agent_reply(self):
         cid = self.start().json['id']
         [first] = conversations.messages(self.store, cid)
         words = ('reply', cid, '--after', first['at'], '--text', 'A synthetic reply')
@@ -369,7 +387,7 @@ class ConversationChecks(unittest.TestCase):
         self.assertEqual(conversations.messages(self.store, cid), [first])
         self.assertTrue(self.talk(*words, '--send')['sent'])
 
-    def test_a_stale_moved_book_attachment_explains_where_to_go(self):
+    def test_attaching_a_moved_book_from_its_old_capture_fails_and_says_to_open_the_current_capture(self):
         kept = seed_run(self.store, '#9ac3dc')
         moved = seed_run(self.store, '#9ac3dc')
         bid = books.update(self.store, moved, '1-1', mark_fields={'should_pull': True})['book']
@@ -379,12 +397,11 @@ class ConversationChecks(unittest.TestCase):
         response = self.client.put(req)
         self.assertEqual(response.status_code, 404)
         self.assertEqual(response.json, {'error': 'This book moved. Open it from its current Capture.'})
-        self.assertEqual(self.client.get('/marked.json?conversation=fixture-missing').status_code, 404)
         raw = self.client.put(f'/conversations/{cid}/references/book/fixture-missing/{bid}')
         self.assertEqual(raw.status_code, 404)
         self.assertEqual(raw.json, {'error': 'The conversation or reference is unavailable.'})
 
-    def test_preview_pins_one_release_while_scoring_two_candidates(self):
+    def test_reply_preview_scores_both_candidates_against_the_release_that_was_latest_when_it_started(self):
         run = seed_run(self.store, '#e3cfe0')
         book = books.update(self.store, run, '1-1', mark_fields={'should_pull': True})['book']
         current = version.current()
@@ -412,7 +429,7 @@ class ConversationChecks(unittest.TestCase):
         self.assertEqual([candidate['score']['before'] for candidate in result['candidates']], [0, 0])
         self.assertEqual([candidate['score']['after'] for candidate in result['candidates']], [1, 1])
 
-    def test_show_preserves_an_unavailable_attached_outcome_and_the_available_latest_outcome(self):
+    def test_the_agent_can_read_a_books_latest_outcome_alongside_its_missing_outcome_from_an_attached_run(self):
         old = seed_run(self.store, '#c8e8db')
         capture = repo.load_capture(self.store, old['capture_id'])
         newer = seed_run(self.store, '#c8e8db', capture=capture)
@@ -432,7 +449,7 @@ class ConversationChecks(unittest.TestCase):
         self.assertEqual([outcome['run'] for outcome in ref['outcomes']], [old['id'], latest['id']])
         self.assertTrue(all('scan' in outcome for outcome in ref['outcomes']))
 
-    def test_a_reply_before_message_insert_reports_confirmed_and_uncertain_reference_writes(self):
+    def test_a_failed_reply_reports_the_candidate_attachment_that_saved_and_the_one_it_could_not_confirm(self):
         for id_ in ('partial-first', 'partial-second'):
             publish_candidate(self.store, dict(version.current(), id=id_), {}, branch=id_)
         cid = self.start().json['id']
@@ -462,7 +479,7 @@ class ConversationChecks(unittest.TestCase):
         self.assertEqual(conversations.references(self.store, cid), [first_ref, second_ref])
         self.assertEqual(conversations.messages(self.store, cid), [first])
 
-    def test_an_interrupted_start_is_hidden_and_an_interrupted_delete_can_finish(self):
+    def test_an_interrupted_start_leaves_no_list_entry_and_retrying_delete_clears_remaining_references(self):
         original_put = self.store.tables.put
         def interrupt_start(table, *args, **options):
             if table == 'conversations':
@@ -473,21 +490,47 @@ class ConversationChecks(unittest.TestCase):
                 conversations.start(self.store, 'Interrupted start', 'Fixture message', [])
         self.assertFalse(any(row['title'] == 'Interrupted start' for row in conversations.list_rows(self.store)))
 
-        cid = self.start(title='Interrupted delete').json['id']
-        conversations.change(self.store, cid, 'status', 'closed')
-        original_delete = self.store.tables.delete
-        def interrupt_delete(table, *args, **options):
-            if table == 'conversations':
-                raise OSError('Interrupted delete')
-            return original_delete(table, *args, **options)
-        with patch.object(self.store.tables, 'delete', side_effect=interrupt_delete):
-            with self.assertRaises(OSError):
-                conversations.delete(self.store, cid)
+        run = seed_run(self.store, '#cdd')
+        run_fields = self.store.tables.get('runs', 'run', run['id'])
+        refs = [{'kind': 'run', 'id': f"{run['id']}-{i:03d}"} for i in range(101)]
+        self.store.tables.write_batch('runs', 'run', [(ref['id'], run_fields) for ref in refs])
+        other = self.start(title='Keep this conversation', references=[refs[0]]).json['id']
+        other_path = f'/conversations/{other}.json'
+        untouched = self.client.get(other_path).json
+        self.assertEqual(untouched['references'], refs[:1])
+
+        response = self.start(title='Interrupted delete', references=refs[:100])
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+        cid = response.json['id']
+        path = f'/conversations/{cid}'
+        detail = self.client.get(path + '.json').json
+        self.assertEqual(detail['references'], refs[:100])
+        self.assertEqual(len(detail['messages']), 1)
+        added = self.client.put(path + '/references/run/' + refs[-1]['id'])
+        self.assertEqual(added.status_code, 200)
+        self.assertEqual(added.json['references'], refs)
+        self.assertEqual(self.client.patch(path, json={'status': 'closed'}).status_code, 200)
+        delete_batch = self.store.tables.delete_batch
+
+        def interrupt_delete(table, partition, keys):
+            if table == 'references' and partition == cid:
+                self.assertEqual(len(keys), 101)
+                delete_batch(table, partition, keys[:100])
+                raise OSError('Interrupted before the final Reference batch')
+            delete_batch(table, partition, keys)
+
+        with (patch.object(self.store.tables, 'delete_batch', side_effect=interrupt_delete),
+              patch.dict(self.web.config, TESTING=True), self.assertRaises(OSError)):
+            self.client.delete(path)
         row = next(row for row in conversations.list_rows(self.store) if row['id'] == cid)
         self.assertIsNone(row['last_at'])
-        conversations.delete(self.store, cid)
-        with self.assertRaises(NotFound):
-            conversations.conversation(self.store, cid)
+        self.assertEqual(list(self.store.tables.rows('messages', cid)), [])
+        self.assertEqual(len(conversations.references(self.store, cid)), 1)
+        self.assertEqual(self.client.delete(path).status_code, 200)
+        self.assertEqual(self.client.get(path + '.json').status_code, 404)
+        self.assertEqual(list(self.store.tables.rows('messages', cid)), [])
+        self.assertEqual(list(self.store.tables.rows('references', cid)), [])
+        self.assertEqual(self.client.get(other_path).json, untouched)
 
 
 if __name__ == '__main__':

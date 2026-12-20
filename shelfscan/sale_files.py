@@ -1,4 +1,4 @@
-"""Immutable sales data pin byte content, file roles and sale-file order."""
+"""An immutable Sales data set pins each file's bytes, role and order."""
 import hashlib
 import json
 from pathlib import Path
@@ -55,7 +55,7 @@ def write(store, key, files, cache, *, data_dir):
     if not 2 <= len(names) <= 100 or len(names) != len(set(names)) or sum(kind == 'catalogue' for _, kind in files) != 1:
         raise ValueError('A set needs one catalogue and 1–99 unique sales files')
     if any(Path(name).name != name or name in ('', '.', '..') or '\\' in name for name in names):
-        raise ValueError('SalePrices file names must be individual files')
+        raise ValueError('Use a file name without a directory for each Sales data file')
     rows = []
     paths = []
     for i, (name, kind) in enumerate(files):

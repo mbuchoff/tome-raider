@@ -46,7 +46,7 @@ class FlowchartTests(unittest.TestCase):
         self.assertEqual(visits[-1], ['pull', None])
         self.assertIn('g_main_match?', {node['id'] for node in chart['nodes']})
 
-    def test_the_current_flowchart_searches_the_combined_title_files_and_keeps_the_author_fallback(self):
+    def test_the_current_flowchart_uses_both_title_sales_sources_and_can_fall_back_to_author_sales(self):
         entry = version.current()
         chart = flowchart.read(flowchart.presentation(entry)['flowchart'])
         nodes = {node['id']: node for node in chart['nodes']}
@@ -62,7 +62,7 @@ class FlowchartTests(unittest.TestCase):
         labels = version.labels(version.entries(), {entry['id']: 'v5.1'}, {'binding-closeup', entry['id']})
         self.assertEqual(labels[entry['id']], 'v5.1')
 
-    def test_a_signed_shelf_run_checks_the_author_sales_once_before_setting_check_order(self):
+    def test_a_book_on_a_signed_shelf_goes_through_the_author_sales_step_once_before_a_pull(self):
         with TemporaryDirectory() as home:
             Image.new('RGB', (240, 300), 'linen').save(Path(home, 'upload1.jpg'))
             sales = Path(home, 'specialty_genres.csv')
@@ -101,7 +101,7 @@ class FlowchartTests(unittest.TestCase):
                 self.assertEqual(visits[visits.index(['g_modern_rare?', answer]) + 1][0], next_step)
                 self.assertEqual(fork['next'][answer], next_step)
 
-    def test_a_new_scan_saves_the_rules_answers_that_led_to_skipping_a_paperback(self):
+    def test_a_run_saves_the_rules_answers_that_led_to_skipping_a_paperback(self):
         with TemporaryDirectory() as home:
             Image.new('RGB', (240, 300), 'linen').save(Path(home, 'upload1.jpg'))
             photos = [{'file': 'upload1.jpg', 'category': 'cheap'}]

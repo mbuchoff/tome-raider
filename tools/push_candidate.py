@@ -20,6 +20,10 @@ PUBLIC_ORIGINS = {
 }
 
 
+class CandidatePushRejected(Conflict):
+    pass
+
+
 def git(*args):
     return subprocess.check_output(['git', '-C', version.HERE, *args], stderr=subprocess.DEVNULL).decode(errors='replace').strip()
 
@@ -159,9 +163,12 @@ def push(store, cid):
         for text in _changed_text(commit):
             _check_text(text, phrases)
     _remote(store)
-    git('-c', 'remote.origin.mirror=false', 'push', '--no-follow-tags',
-        '--recurse-submodules=no', '--no-verify', '--receive-pack=git-receive-pack',
-        'origin', f'{head}:refs/heads/{branch}')
+    try:
+        git('-c', 'remote.origin.mirror=false', 'push', '--no-follow-tags',
+            '--recurse-submodules=no', '--no-verify', '--receive-pack=git-receive-pack',
+            'origin', f'{head}:refs/heads/{branch}')
+    except subprocess.CalledProcessError as exc:
+        raise CandidatePushRejected('Git rejected the checked candidate push. Ask before pushing it manually.') from exc
     return {'branch': branch, 'commit': head}
 
 
@@ -172,6 +179,9 @@ def main():
     args = parser.parse_args()
     try:
         result = push(open_store(args.local), args.conversation)
+    except CandidatePushRejected as exc:
+        print(json.dumps({'error': str(exc)}))
+        return 1
     except (Conflict, NotFound, ValueError, OSError, subprocess.CalledProcessError):
         print(json.dumps({'error': 'The candidate could not be checked and pushed. Ask before pushing it.'}))
         return 1

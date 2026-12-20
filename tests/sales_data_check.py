@@ -14,14 +14,14 @@ from tools import migrate_sales_data
 
 
 class SalesDataChecks(unittest.TestCase):
-    def test_the_new_release_has_the_same_detailed_flowchart_as_its_predecessor(self):
+    def test_v6_1_keeps_the_v6_detailed_flowchart(self):
         previous = version.entry('specialty-genres-always')
         current = version.entry('sales-data-storage')
         before = flowchart.read(flowchart.presentation(previous)['flowchart'])
         after = flowchart.read(flowchart.presentation(current)['flowchart'])
         self.assertEqual(before, after)
 
-    def test_only_the_documented_compatibility_paths_use_legacy_sales_data_names(self):
+    def test_the_repository_allows_legacy_sales_data_names_only_in_the_documented_compatibility_allowlist(self):
         root = Path(version.HERE)
         allow_file = Path(__file__).with_name('sales_data_names.json')
         allowances = json.loads(allow_file.read_text())
@@ -44,7 +44,7 @@ class SalesDataChecks(unittest.TestCase):
             for match in pattern.finditer(name + '\n' + content):
                 self.assertIn(match[0].lower(), allowances.get(name, []), name)
 
-    def test_the_sales_data_copy_can_be_repeated_and_verified_after_the_old_table_is_removed(self):
+    def test_migrate_sales_data_can_repeat_and_verify_the_copy_after_the_legacy_sales_data_table_is_removed(self):
         with TemporaryDirectory() as folder:
             store = LocalStore(Path(folder, 'store'))
             store.tables.put(LEGACY_SALES_TABLE, 'fixture', 'sales.csv', {'order': 0, 'kind': 'sales', 'sha256': hashlib.sha256(b'fixture').hexdigest()})
@@ -71,7 +71,7 @@ class SalesDataChecks(unittest.TestCase):
             with self.assertRaises(Conflict):
                 migrate_sales_data.verify(store)
 
-    def test_migration_retry_preserves_the_receipt_when_a_set_disappears_or_a_file_changes(self):
+    def test_migration_retry_refuses_a_missing_source_set_or_changed_source_file_and_preserves_the_receipt(self):
         with TemporaryDirectory() as folder:
             store = LocalStore(Path(folder, 'store'))
             for name in ('first', 'second'):
@@ -90,7 +90,7 @@ class SalesDataChecks(unittest.TestCase):
             self.assertEqual(store.get_json(migrate_sales_data.RECEIPT), receipt)
             self.assertEqual(migrate_sales_data.verify(store), report)
 
-    def test_the_first_sales_copy_requires_the_pinned_source_file(self):
+    def test_the_first_sales_data_copy_refuses_a_missing_source_file_or_bytes_that_differ_from_its_pin(self):
         with TemporaryDirectory() as folder:
             store = LocalStore(Path(folder, 'store'))
             checksum = hashlib.sha256(b'expected').hexdigest()
@@ -106,7 +106,7 @@ class SalesDataChecks(unittest.TestCase):
             store.put_bytes(migrate_sales_data.SOURCE + 'sales.csv', b'expected')
             self.assertEqual(migrate_sales_data.copy(store), migrate_sales_data.verify(store))
 
-    def test_existing_sales_data_with_different_bytes_stops_the_copy(self):
+    def test_migrate_sales_data_refuses_a_same_name_destination_file_with_different_bytes(self):
         with TemporaryDirectory() as folder:
             store = LocalStore(Path(folder, 'store'))
             store.tables.put(LEGACY_SALES_TABLE, 'fixture', 'sales.csv',
