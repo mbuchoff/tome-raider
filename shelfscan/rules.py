@@ -5,7 +5,7 @@ value from the price file when there is one, and the text for the results page."
 import difflib, json, os, re
 from urllib.parse import quote_plus
 from . import decision_log
-from .refdata import DATA, SIGNED_SALE, median, name_words, same_person, surnames, tokens, words
+from .sale_prices import DATA, SIGNED_SALE, median, name_words, same_person, surnames, tokens, words
 
 CATEGORIES = {'thrift': 'Thrift store', 'cheap': 'Cheap bookshop', 'rare': 'Rare bookshop', 'extreme': 'Extremely rare', 'signed': 'Signed shelf'}
 PAPERBACK_WORDS = re.compile(r'paperback|\bpb\b|\bpbo\b|mass market|softcover|soft cover|digest', re.I)

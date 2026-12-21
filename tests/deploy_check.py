@@ -10,9 +10,10 @@ from types import SimpleNamespace
 import unittest
 import zipfile
 
-from shelfscan import version
+from shelfscan import repo, reread, version
 from shelfscan.version import ROLLBACK_REVISION
-from tools import release_check
+from shelfscan.store import Conflict, LocalStore
+from tools import deploy_preflight, release_check
 import json
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -39,9 +40,15 @@ class DeployChecks(unittest.TestCase):
             self.write(base / 'shelfscan.md', 'SHELFSCAN_APP=dummy\nSHELFSCAN_PASSCODE=dummy\nSHELFSCAN_SECRET=dummy\n')
             self.write(base / 'anthropic.md', 'sk-ant-fixture\n')
             self.write(base / 'azure-storage.md', 'AZURE_STORAGE_CONNECTION_STRING=dummy\n')
+            self.write(base / 'web-pubsub.md',
+                       'SHELFSCAN_WEB_PUBSUB=Endpoint=https://fixture.example.invalid;AccessKey=disposable-test-value;Version=1.0;\n')
             self.executable(commands / 'az', '''#!/bin/bash
 printf 'az %s %s %s\n' "$1" "${2:-}" "${3:-}" >>"$TRACE"
 if [ "${FAIL_STAGE:-}" = missing ] && [ "$1 $2 $3" = "appservice plan show" ]; then exit 1; fi
+if [ "$1 $2 $3" = "webapp config appsettings" ]; then
+  while [ "$1" != "--settings" ]; do shift; done
+  cp "${2#@}" "$SAVED_SETTINGS"
+fi
 if [ "$1 $2" = "webapp deploy" ]; then
   while [ "$1" != "--src-path" ]; do shift; done
   cp "$2" "$SAVED_ZIP"
@@ -65,7 +72,18 @@ if [ "$1" = -m ]; then
   case "$2" in
     tools.release_check)
       printf 'verify %s\n' "${4:-forward}" >>"$TRACE"
+      if [ "${TEST_REAL_ROLLOUT:-}" = 1 ]; then exec "$CHECK_PYTHON" "$@"; fi
       if [ "${FAIL_STAGE:-}" = pairing ]; then exit 1; fi
+      exit 0 ;;
+    tools.deploy_preflight)
+      printf 'preflight %s\n' "$3" >>"$TRACE"
+      if [ "${TEST_REAL_ROLLOUT:-}" = 1 ]; then exec "$CHECK_PYTHON" "$@"; fi
+      if [ "$3" = begin-rollout ] && [ "${FAIL_STAGE:-}" = probe ]; then exit 1; fi
+      if [ "$3" = missing ]; then printf 'Missing conversation tables: references\n'; fi
+      exit 0 ;;
+    tools.migrate_sales_data)
+      printf 'sales data verify\n' >>"$TRACE"
+      if [ "${FAIL_STAGE:-}" = sales-data ]; then exit 1; fi
       exit 0 ;;
     tools.replay)
       printf 'replay %s\n' "$3" >>"$TRACE"
@@ -74,6 +92,7 @@ if [ "$1" = -m ]; then
       if [ "$3" = --prepare ]; then printf '{}' >"$4"; fi
       exit 0
       ;;
+    tools.stop_live) printf 'disconnect conversations\n' >>"$TRACE"; exit 0 ;;
     tools.promote_candidate) printf 'promote\n' >>"$TRACE"; exit 0 ;;
   esac
 else
@@ -98,17 +117,17 @@ exec "$CHECK_PYTHON" "$@"
             trace = scratch / 'trace'
             env = dict(os.environ, PATH=str(commands) + os.pathsep + os.environ['PATH'],
                        TRACE=str(trace), SAVED_ZIP=str(scratch / 'archive.zip'),
-                       AZURE_CONFIG_DIR=str(scratch), SHELFSCAN_PYTHON=str(commands / 'python-check'),
+                       AZURE_CONFIG_DIR=str(scratch), SAVED_SETTINGS=str(scratch / 'settings.json'), SHELFSCAN_PYTHON=str(commands / 'python-check'),
                        CHECK_PYTHON=sys.executable, SHELFSCAN_CANDIDATE='fixture', SHELFSCAN_READY_ATTEMPTS='1',
                        AZURE_STORAGE_CONNECTION_STRING='dummy')
-            def deploy(stage='', container='shelfscan', args=()):
+            def deploy(stage='', container='shelfscan', args=(), **variables):
                 trace.write_text('')
-                return subprocess.run(['bash', 'deploy.sh', *args], cwd=checkout, env=dict(env, FAIL_STAGE=stage, SHELFSCAN_CONTAINER=container),
+                return subprocess.run(['bash', 'deploy.sh', *args], cwd=checkout, env=dict(env, FAIL_STAGE=stage, SHELFSCAN_CONTAINER=container, **variables),
                                       capture_output=True, text=True, timeout=25)
 
             yield SimpleNamespace(base=base, checkout=checkout, scratch=scratch, trace=trace, git=git, deploy=deploy)
 
-    def test_deploy_refusals_and_clean_archive(self):
+    def test_deploy_checks_readiness_before_promotion_and_packages_only_committed_files(self):
         with self.fixture() as fixture:
             base, checkout, scratch, trace, deploy = (fixture.base, fixture.checkout, fixture.scratch,
                                                       fixture.trace, fixture.deploy)
@@ -147,13 +166,61 @@ exec "$CHECK_PYTHON" "$@"
             self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
             with zipfile.ZipFile(scratch / 'archive.zip') as archive:
                 self.assertIn('version.json', archive.namelist())
+                self.assertIn('shelfscan/conversations.py', archive.namelist())
+                self.assertIn('tools/talk.py', archive.namelist())
                 self.assertNotIn('pages/example-real.js', archive.namelist())
             lines = trace.read_text()
             self.assertIn('container stub-blob-container', lines)
             self.assertLess(lines.index('replay --publish'), lines.index('az webapp deploy'))
             self.assertLess(lines.index('az webapp deploy'), lines.index('promote'))
 
-    def test_deploy_requires_every_version_main_holds_and_accepts_an_undo_version(self):
+    def test_deploy_lists_missing_tables_and_checks_sales_data_and_pending_work_before_creating_them(self):
+        with self.fixture() as fixture:
+            report = fixture.deploy(args=('--missing-tables',))
+            self.assertEqual(report.returncode, 0, report.stderr)
+            self.assertIn('references', report.stdout)
+            self.assertEqual(fixture.trace.read_text(), 'preflight missing\n')
+            for blocker in ('sales-data', 'probe'):
+                self.assertNotEqual(fixture.deploy(blocker).returncode, 0)
+                self.assertNotIn('preflight create', fixture.trace.read_text())
+                self.assertNotIn('az webapp config', fixture.trace.read_text())
+            result = fixture.deploy()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            trace = fixture.trace.read_text()
+            self.assertLess(trace.index('preflight begin-rollout'), trace.index('replay --prepare'))
+            self.assertLess(trace.index('az webapp deploy'), trace.index('preflight finish-rollout'))
+            self.assertLess(trace.index('preflight missing'), trace.index('preflight create'))
+            self.assertLess(trace.index('preflight create'), trace.index('replay --publish'))
+
+    def test_deploy_requires_the_live_connection_file_and_switching_live_off_requests_hub_disconnect_after_restart(self):
+        with self.fixture() as fixture:
+            private = fixture.base / 'private'
+            private.mkdir()
+            for path in fixture.base.glob('*.md'):
+                path.rename(private / path.name)
+            result = fixture.deploy(SHELFSCAN_PRIVATE_DIR=str(private))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('SHELFSCAN_WEB_PUBSUB', (fixture.scratch / 'settings.json').read_text())
+            live_file = private / 'web-pubsub.md'
+            saved_connection = live_file.read_text()
+            live_file.unlink()
+            failure = fixture.deploy(SHELFSCAN_PRIVATE_DIR=str(private))
+            self.assertNotEqual(failure.returncode, 0)
+            self.assertIn('web-pubsub.md', failure.stderr)
+            live_file.write_text(saved_connection)
+            result = fixture.deploy(args=('--settings-only',), SHELFSCAN_PRIVATE_DIR=str(private), SHELFSCAN_LIVE='off')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            settings = json.loads((fixture.scratch / 'settings.json').read_text())
+            live = next(row for row in settings if row['name'] == 'SHELFSCAN_WEB_PUBSUB')
+            self.assertEqual(live['value'], 'off')
+            trace = fixture.trace.read_text()
+            self.assertLess(trace.index('az webapp restart'), trace.index('disconnect conversations'))
+            inventory = fixture.base / 'inventory.json'
+            inventory.write_text('{}')
+            rollback = fixture.deploy(args=('--rollback', str(inventory)), SHELFSCAN_PRIVATE_DIR=str(private))
+            self.assertEqual(rollback.returncode, 0, rollback.stderr)
+
+    def test_deploy_refuses_a_branch_missing_released_versions_and_accepts_restored_rules_as_a_new_version(self):
         with self.fixture() as fixture:
             checkout, git, deploy, trace = fixture.checkout, fixture.git, fixture.deploy, fixture.trace
             (checkout / 'var').mkdir(exist_ok=True)
@@ -194,11 +261,11 @@ exec "$CHECK_PYTHON" "$@"
                 self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
                 self.assertIn('az webapp deploy', trace.read_text())
 
-            fingerprint = 'from shelfscan import version; print(version.fingerprint())'
+            fingerprint = 'from shelfscan import repo, reread, version; print(version.fingerprint())'
             rules = checkout / 'shelfscan' / 'rules.py'
             original = rules.read_bytes()
             released = python(fingerprint)
-            chart = python('from shelfscan import version; print(version.current()["flowchart"])')
+            chart = python('from shelfscan import repo, reread, version; print(version.current()["flowchart"])')
             older = git('rev-parse', 'HEAD')
             rules.write_bytes(original + b'\n# A made-up rule change for the deploy check.\n')
             add_version('fixture-change', python(fingerprint), chart, 'A made-up rule change')
@@ -233,7 +300,7 @@ exec "$CHECK_PYTHON" "$@"
             original = rules.read_text()
 
             def digest(name):
-                return subprocess.check_output([sys.executable, '-c', f'from shelfscan import version; print(version.{name}())'],
+                return subprocess.check_output([sys.executable, '-c', f'from shelfscan import repo, reread, version; print(version.{name}())'],
                                                cwd=checkout, text=True, env=dict(os.environ, PYTHONDONTWRITEBYTECODE='1')).strip()
 
             def revise(**fields):
@@ -266,6 +333,30 @@ exec "$CHECK_PYTHON" "$@"
             self.assertNotEqual(completed.returncode, 0)
             self.assertIn('Published replay receipt or source fingerprint changed', completed.stderr)
             self.assertFalse(sent)
+
+    def test_a_deferred_scan_or_unfinished_paid_reread_blocks_the_deploy(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store = LocalStore(Path(folder) / 'store')
+            capture = repo.create_capture(store, [('fixture.jpg', b'fixture')], {'category': 'rare'})
+            run = repo.start_run(store, capture['id'], 2)
+            for state in ('deferred', 'blocked'):
+                repo.save_run(store, dict(run, status=state))
+                with self.subTest(state=state), self.assertRaisesRegex(Conflict, '1 scans'):
+                    deploy_preflight.check_work(store)
+            repo.save_run(store, dict(run, status='done'))
+            partition = 'rerun:' + version.current()['id']
+            for state in ('ready', 'paused: limit'):
+                reread._set(store, partition, 'about', {'state': state})
+                with self.subTest(state=state), self.assertRaisesRegex(Conflict, '1 paid rereads'):
+                    deploy_preflight.begin_rollout(store, 'a' * 32)
+            reread._set(store, partition, 'about', {'state': 'done'})
+            deploy_preflight.begin_rollout(store, 'a' * 32)
+            deploy_preflight.begin_rollout(store, 'a' * 32)
+            with self.assertRaisesRegex(Conflict, 'undergoing maintenance'), store.mutate():
+                repo.start_run(store, capture['id'], 2)
+            deploy_preflight.finish_rollout(store, 'a' * 32)
+            with store.mutate():
+                repo.start_run(store, capture['id'], 2)
 
     def test_deploy_settings_must_match_the_cutover_account_and_container(self):
         def connection(account):

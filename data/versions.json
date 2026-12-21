@@ -403,5 +403,15 @@
     "history": {
       "commit": "5b907b9855d5bb292ef0890cdd3612b569d877ce"
     }
+  },
+  {
+    "id": "sales-data-storage",
+    "at": "2026-12-20T12:50:00-05:00",
+    "kind": "minor",
+    "what": "Sales data uses its own storage names",
+    "changes": [],
+    "fingerprint": "sha256:53cb8d408c9ce1753204952d09d8ff287946d5f0d40b182e48e0640924a7e4f5",
+    "sales_data": "2026-11-08-new-first-editions",
+    "flowchart": "binding-closeup"
   }
 ]

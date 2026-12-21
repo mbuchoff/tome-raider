@@ -6,11 +6,35 @@ import json
 import subprocess
 from pathlib import Path
 
-from shelfscan import compare, replay, repo, reread, version
+from shelfscan import compare, flowchart, replay, repo, reread, version
 from shelfscan.claude import Claude
 from shelfscan.store import NotFound, open_store
 from tools.copy_tables import FINAL_COPY
 
+
+
+def candidate_base(branch, entry):
+    replay.candidate_key(branch)
+    def git(*args):
+        return subprocess.check_output(['git', '-C', version.HERE, *args], text=True, stderr=subprocess.DEVNULL).strip()
+
+    try:
+        if branch == 'main' or git('branch', '--show-current') != branch:
+            raise ValueError('Check out the candidate branch before publishing its replay')
+        split = git('merge-base', 'HEAD', 'refs/remotes/origin/main')
+        previous = json.loads(git('show', f'{split}:data/versions.json'))
+        main = json.loads(git('show', 'refs/remotes/origin/main:data/versions.json'))
+    except (OSError, subprocess.CalledProcessError, json.JSONDecodeError) as exc:
+        raise ValueError('The candidate branch needs a common release history with origin/main') from exc
+    entries = version.entries()
+    if not previous or len(entries) != len(previous) + 1 or entries[:-1] != previous or entries[-1] != entry:
+        raise ValueError('A candidate must append exactly one Version entry to its release history')
+    if entry['id'] in {row['id'] for row in (*previous, *main)}:
+        raise ValueError('The candidate Version id already belongs to release history')
+    drawing = flowchart.revisions().get(entry['id'], {}).get('flowchart')
+    if not drawing or not flowchart.read(drawing).get('revision') == 2:
+        raise ValueError('The candidate Version needs its own detailed flowchart entry')
+    return tuple(row['id'] for row in previous)
 
 def main():
     args = argparse.ArgumentParser(description=__doc__)
@@ -67,6 +91,11 @@ def main():
                 reread.work(store, partition, home, options.daily_limit, options.photo_cap, client, home / 'work')
                 print(json.dumps(reread.status(store, partition, home, options.daily_limit, options.photo_cap)))
         return
+    try:
+        history = candidate_base(options.candidate, entry) if options.candidate else None
+        started_from = history[-1] if history else None
+    except (ValueError, FileNotFoundError) as exc:
+        args.error(str(exc))
     replay.verify_published_drawings(store)
     partition = replay.candidate_key(options.candidate) if options.candidate else entry['id']
     _, etag = replay.publication(store, partition)
@@ -77,7 +106,13 @@ def main():
         final = {}
     cutover = final.get('token')
     source = replay.source_signature(store)
-    receipt = dict(store=store.identity, partition=partition, expected=etag, version=entry['id'], inputs=inputs, cutover=cutover, source=source)
+    receipt = dict(store=store.identity, partition=partition, expected=etag, version=entry['id'], inputs=inputs,
+                   cutover=cutover, source=source)
+    selected_candidate = os.environ.get('SHELFSCAN_CANDIDATE') if not options.candidate else None
+    if selected_candidate:
+        receipt['selected_candidate'] = selected_candidate
+    if started_from:
+        receipt['started_from'] = started_from
     if options.publish:
         document = json.loads(options.publish.read_text())
         rows = document.pop('rows')
@@ -93,7 +128,8 @@ def main():
     else:
         if final.get('source_signature') == source and not options.candidate and final.get('coverage') != replay.coverage(rows):
             args.error('Replay is missing spine coverage from the drained cutover')
-        fields = replay.publish(store, entry, rows, branch=options.candidate, by=options.by, inputs=inputs, expected=etag, cutover=cutover, source=source)
+        fields = replay.publish(store, entry, rows, branch=options.candidate, by=options.by, inputs=inputs, expected=etag, cutover=cutover, source=source, started_from=started_from,
+                                candidate_history=history, selected_candidate=selected_candidate)
         label = fields['candidate'] if options.candidate else compare.label_map(store, repo.all_runs(store))[entry['id']]
         print(f"Published {label}")
 

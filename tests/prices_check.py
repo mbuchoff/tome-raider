@@ -5,7 +5,7 @@ scan finds. Small made-up files; no shop data, no Claude calls.
 usage: python tests/prices_check.py"""
 import csv, json, os, sys, tempfile
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
-from shelfscan import refdata, rules
+from shelfscan import sale_prices, rules
 
 
 def check(name, got, want=True):
@@ -49,18 +49,18 @@ relisted = sheet('relisted.csv', ['Title', 'ebay link', 'Price', 'sell Date'], [
 ])
 odd = sheet('odd.csv', ['Title', 'Sold Price', 'Sale Date'], [['invısıble scarlet people 1st', '$95.00', 'Sep 9, 2025']])
 
-rows, version = refdata.load_prices([core, firsts, easton])
+rows, version = sale_prices.load_prices([core, firsts, easton])
 check('a sale an earlier file holds loads once', ([f.get('already_loaded') for f in version['files']], len(rows)), ([None, 1, 1], 13))
 merged = next(r for r in rows if r['title'] == 'Fahrenheit 451 Ray Bradbury Easton Press' and r['price'] == 300)
 check('and takes on what the later file knows', (merged['condition'], merged['signed'], merged['publisher'], merged['image'][-5:]),
       ('Sealed', True, 'Easton Press', '7.JPG'))
-rows2, _ = refdata.load_prices([listed, relisted])
+rows2, _ = sale_prices.load_prices([listed, relisted])
 check('different eBay item numbers are different sales', len(rows2), 2)
 check('the same sale twice in one file stays twice', sum(1 for r in rows if 'wise blood' in r['text']), 2)
 check('image links and Easton columns are read', [(r['image'][-5:], r['condition'], r['signed'], r['publisher']) for r in rows if r['image'][-5:] in ('3.JPG', '4.JPG')],
       [('3.JPG', 'Used', False, 'Easton Press'), ('4.JPG', 'Used', True, 'Easton Press')])
 
-ref = refdata.Reference(price_files=[core, firsts, easton, odd])
+ref = sale_prices.SalePrices(price_files=[core, firsts, easton, odd])
 check('sealed and new sales are left out, as rules.json says (the merged sealed sale too)',
       ([r['condition'] for r in ref.prices if 'easton press' in r['text']], ref.price_version.get('left_out_by_condition')), (['Used', 'Used'], 3))
 hits, _ = ref.comps('Ray Bradbury', 'Fahrenheit 451')
@@ -84,7 +84,7 @@ special = os.path.join(d, 'special.csv')
 with open(special, 'w', newline='', encoding='cp1252') as f:
     csv.writer(f).writerows([['Image Link', 'Title', 'Sold Price', 'Format', 'Sale Date', 'Publisher'],
                              ['', 'Night Harbor \u2013 illustrated, slipcase', '$140.00', 'Hardcover', 'Jan 17, 2026', 'Folio Society']])
-rows3, _ = refdata.load_prices([special])
+rows3, _ = sale_prices.load_prices([special])
 check('a cp1252 file loads, its dash intact', [(r['title'], r['publisher']) for r in rows3], [('Night Harbor \u2013 illustrated, slipcase', 'Folio Society')])
 check('and its publisher column says whose sale it is, though the title doesn\'t', rules.house_of_sale(rows3[0]), 'Folio Society')
 
@@ -95,7 +95,7 @@ with open(genres, 'w', newline='') as f:
     csv.writer(f).writerows([['Title', 'Sold Price', 'Sale Date', 'Category'],
                              ['Wuthering Heights, Emily Brontë, 1850 leather', '$4,000.00', 'Feb 2, 2024', 'Antiquarian'],
                              ['The Hollow Lantern by Orrin Vale, occult grimoire, numbered', '$180.00', 'Mar 3, 2025', 'Occult']])
-both = refdata.Reference(price_files=[core, genres])
+both = sale_prices.SalePrices(price_files=[core, genres])
 check('a title the main files have: their sales and Specialty Genres\'', sorted(h['price'] for h in both.comps('Emily Brontë', 'Wuthering Heights')[0]), [900.0, 4000.0])
 check('an author the main files have: their sales only', sorted({h['price'] for h in both.author_sales('Emily Brontë')}), [900.0])
 check('a title only the supplementary file has: its sales', [h['price'] for h in both.comps('Orrin Vale', 'The Hollow Lantern')[0]], [180.0])

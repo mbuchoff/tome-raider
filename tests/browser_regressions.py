@@ -17,15 +17,16 @@ from shelfscan import books, claude, pipeline, reader, replay, repo, reread, ver
 from shelfscan.store import Conflict
 from tools.promote_candidate import promote
 from tests.browser_fixture import read_shelf, refuse_provider, seed_run
+from tests.candidate_fixture import publish_candidate
 
 
 @contextmanager
-def running_app(home, name):
+def running_app(home, name, *, checkout=None):
     port = home / f'{name}.port'
     log = home / f'{name}.log'
     with log.open('w') as output:
         process = subprocess.Popen([sys.executable, '-m', 'tests.browser_fixture', str(port)],
-                                   stdout=output, stderr=subprocess.STDOUT)
+                                   cwd=checkout, stdout=output, stderr=subprocess.STDOUT)
         try:
             deadline = time.monotonic() + 12
             while time.monotonic() < deadline and process.poll() is None:
@@ -159,7 +160,7 @@ def paid_panel(browser, store, home, passcode):
         books.update(store, run, '1-1', mark_fields={'should_pull': None, 'note': ''})
 
 
-def candidate_promotion(page, store, home):
+def paid_candidate_reads_appear_in_runs_only_after_a_matching_release_and_complete_files(page, store, home):
     run = seed_run(store, '#d9e0dc', count=2, old=True)
     cid = run['capture_id']
     books.update(store, run, '1-1', mark_fields={'should_pull': False})
@@ -196,7 +197,7 @@ def candidate_promotion(page, store, home):
     entry = version.current()
     inputs = version.inputs(store, entry, verify_bytes=True)
     sibling = 'sibling-' + secrets.token_hex(4)
-    replay.publish(store, entry, {}, branch=sibling, inputs=inputs)
+    publish_candidate(store, dict(entry, id=sibling), {}, branch=sibling, inputs=inputs)
     try:
         promote(store, branch)
     except Conflict:
@@ -204,7 +205,7 @@ def candidate_promotion(page, store, home):
     else:
         raise AssertionError('Candidate promotion requires a corresponding release replay')
     assert reread.rows(store, partition)[key] == job
-    replay.publish(store, entry, {}, inputs=inputs)
+    replay.publish(store, entry, {}, inputs=inputs, selected_candidate=branch)
     rid = job['new_run']
     prefix = reread._candidate_prefix(partition, job, rid)
     completion_key = f'{prefix}/completion.json'
@@ -255,7 +256,7 @@ def candidate_promotion(page, store, home):
     books.update(store, run, '1-1', mark_fields={'should_pull': None, 'note': ''})
 
 
-def replay_publication(page, store):
+def compare_keeps_showing_the_previous_candidate_when_publishing_its_replacement_is_interrupted(page, store):
     run = seed_run(store, '#d4d4e3')
     cid, rid = run['capture_id'], run['id']
     marked = books.update(store, run, '1-1', mark_fields={'should_pull': False})
@@ -276,7 +277,7 @@ def replay_publication(page, store):
         expect(page.get_by_text(reason, exact=True)).to_be_visible()
         expect(page.get_by_role('region', name='Version flowcharts')).to_be_visible()
 
-    replay.publish(store, entry, rows('First generation'), branch=branch)
+    publish_candidate(store, entry, rows('First generation'), branch=branch)
     expect_generation('First generation')
     after = page.get_by_role('combobox', name='After')
     after.focus()
@@ -298,12 +299,12 @@ def replay_publication(page, store):
 
     with patch.object(store.tables, 'write_batch', side_effect=interrupt):
         try:
-            replay.publish(store, entry, rows('Interrupted generation'), branch=branch)
+            publish_candidate(store, entry, rows('Interrupted generation'), branch=branch)
         except InterruptedError:
             pass
         else:
             raise AssertionError('Expected the synthetic interruption')
     expect_generation('First generation')
-    replay.publish(store, entry, rows('Second generation'), branch=branch)
+    publish_candidate(store, entry, rows('Second generation'), branch=branch)
     expect_generation('Second generation')
     books.update(store, run, '1-1', mark_fields={'should_pull': None, 'note': ''})

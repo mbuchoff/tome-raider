@@ -7,19 +7,19 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from shelfscan import books, flowchart, refsets, repo, version
+from shelfscan import books, flowchart, sale_files, repo, version
 from shelfscan.store import Conflict, LocalStore
 from tests import emulator
 
 
 class TableChecks(unittest.TestCase):
-    def test_reference_sets_reject_names_with_path_separators_or_reserved_characters(self):
+    def test_sales_data_set_names_cannot_contain_path_separators_or_reserved_characters(self):
         with tempfile.TemporaryDirectory(dir=Path('var').resolve()) as root:
             store = emulator.store() if os.getenv('SHELFSCAN_TEST_AZURITE') == '1' else LocalStore(Path(root, 'store'))
             store.tables.create()
             for key in ('../runs', 'nested/set', '.', 'invalid?', 'invalid\\name'):
                 with self.subTest(key=key), self.assertRaises(ValueError):
-                    store.tables.create_partition('refsets', key, {'valid': {'order': 0}})
+                    store.tables.create_partition('salesdata', key, {'valid': {'order': 0}})
 
     def test_a_note_reuses_the_book_when_a_saved_mark_loses_its_acknowledgement(self):
         with tempfile.TemporaryDirectory(dir=Path('var').resolve()) as root:
@@ -83,16 +83,16 @@ class TableChecks(unittest.TestCase):
             self.assertIsNotNone(saved['star'])
 
     @unittest.skipUnless(os.getenv('SHELFSCAN_TEST_AZURITE') == '1', 'requires Azurite')
-    def test_concurrent_registrations_under_the_same_reference_set_name_keep_only_one_submissions_files(self):
+    def test_concurrent_sales_data_registrations_with_one_name_save_one_file_list_and_refuse_the_other(self):
         storage = emulator.store()
         key = 'fixture-' + secrets.token_hex(5)
         rows = [[dict(name=f'{prefix}-sales.csv', order=0, kind='sales', sha256='sample'),
                  dict(name=f'{prefix}-catalogue.json', order=1, kind='catalogue', sha256='sample')]
                 for prefix in ('east', 'west')]
         with ThreadPoolExecutor(2) as workers:
-            attempts = [workers.submit(refsets.register, emulator.store(), key, files) for files in rows]
+            attempts = [workers.submit(sale_files.register, emulator.store(), key, files) for files in rows]
         self.assertEqual(sum(isinstance(attempt.exception(), Conflict) for attempt in attempts), 1)
-        self.assertIn(refsets.read(storage, key), rows)
+        self.assertIn(sale_files.read(storage, key), rows)
 
     def test_answer_note_and_star_share_a_book_across_runs(self):
         with tempfile.TemporaryDirectory(dir=Path('var').resolve()) as root:

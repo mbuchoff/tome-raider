@@ -6,7 +6,7 @@ from pathlib import Path
 
 from flask import Blueprint, abort, current_app, render_template, request, send_from_directory, url_for
 
-from . import books, compare, flowchart, images, repo, reread, version
+from . import books, compare, conversations, flowchart, images, repo, reread, version
 from .store import Conflict, NotFound
 
 PAGES = Path(version.HERE, 'pages')
@@ -106,12 +106,13 @@ def run_rows():
         cats = {p.get('category') for p in photos} | {cat for p in photos for cat in (p.get('overrides') or {}).values()}
         placed, _ = scope.placements.get(run['id'], ({}, set()))
         scans = scope.scans(run) if placed else {}
-        marks = {book: records[(cid, book)]['mark'] for book in placed if records[(cid, book)]['mark']}
+        feedback = {book: records[(cid, book)] for book in placed if (cid, book) in records}
+        marks = {book: row['mark'] for book, row in feedback.items() if row['mark']}
         disagrees = sum(mark['should_pull'] != (scans[placed[book]]['outcome'] in ('pull', 'lead'))
                         for book, mark in marks.items() if 'should_pull' in mark)
         out.append({k: run[k] for k in fields} | dict(capture=cid, photos=len(photos), cats=sorted(c for c in cats if c),
                    marked=len(marks), disagrees=disagrees, starred=run['id'] in starred,
-                   books_starred=sum(bool(records[(cid, book)]['star']) for book in placed)))
+                   books_starred=sum(bool(row['star']) for row in feedback.values())))
     return {'runs': out}
 
 
@@ -129,7 +130,7 @@ def run_view(rid):
     run = _get_run(rid)
     cid = run['capture_id']
     capture = repo.load_capture(storage, cid)
-    records = books.feedback(storage, cid)
+    records = books.placement_records(storage, cid)
     placed, _ = books.placed(storage, run, records)
     scan_books = {sid: book for book, sid in placed.items()}
     scans = []
@@ -159,7 +160,10 @@ def run_view(rid):
             scan['reason_worked_out'] = True
     run.update(marked=sum(bool(records[(cid, book)]['mark']) for book in placed),
                starred=rid in _run_stars(storage), books_starred=sum(scan['starred'] for scan in scans))
-    response = {'run': run, 'photos': photos, 'spine_scans': scans,
+    order_at, created, run_id = repo._when(run)
+    response = {'run': run, 'order': [order_at.isoformat(timespec='microseconds'),
+                                     created.isoformat(timespec='microseconds'), run_id],
+                'photos': photos, 'spine_scans': scans,
                 'paths': {key: value for key, value in paths.items() if key != 'visits'} if paths else paths}
     selected = next((scan for scan in source_scans if scan['id'] == request.args.get('spine')), None)
     if selected is not None and run['version'] in flowchart.revisions():
@@ -183,15 +187,13 @@ def _body(required, optional=()):
     return data
 
 
-@bp.post('/runs/stars')
-def set_run_star():
-    data = _body(('run_id', 'starred'))
-    if not isinstance(data['starred'], bool):
+def _run_star(rid, starred):
+    if not isinstance(starred, bool):
         abort(400)
     storage = store()
     with storage.mutate():
-        rid = _get_run(data['run_id'])['id']
-        if data['starred']:
+        rid = _get_run(rid)['id']
+        if starred:
             try:
                 storage.tables.put('stars', 'run', rid, {'at': repo.now_iso('microseconds')}, create=True)
             except Conflict:
@@ -199,6 +201,18 @@ def set_run_star():
         else:
             storage.tables.delete('stars', 'run', rid)
     return {'ok': True, 'stars': _run_stars(storage)}
+
+
+@bp.route('/runs/<rid>/star', methods=('PUT', 'DELETE'))
+def run_star(rid):
+    return _run_star(rid, request.method == 'PUT')
+
+
+# Keep the three older feedback requests until the next deploy for pages already open.
+@bp.post('/runs/stars')
+def set_run_star():
+    data = _body(('run_id', 'starred'))
+    return _run_star(data['run_id'], data['starred'])
 
 
 @bp.get('/marks.json')
@@ -226,34 +240,60 @@ def _book_change(data, **changes):
         abort(404)
 
 
-@bp.post('/marks')
-def set_mark():
-    data = _body(('run_id', 'spine_scan'), ('should_pull', 'note'))
-    changes = {k: data[k] for k in ('should_pull', 'note') if k in data}
+def _mark(rid, sid, changes):
     if not changes or (changes.get('should_pull') is not None and not isinstance(changes['should_pull'], bool)):
         abort(400)
     if 'note' in changes:
         if not isinstance(changes['note'], str) or len(changes['note']) > 500:
             abort(400)
         changes['note'] = changes['note'].strip()
-    result = _book_change(data, mark_fields=changes)
+    result = _book_change({'run_id': rid, 'spine_scan': sid}, mark_fields=changes)
     result.pop('starred')
     return result
+
+
+@bp.patch('/runs/<rid>/spine-scans/<sid>/mark')
+def mark(rid, sid):
+    return _mark(rid, sid, _body((), ('should_pull', 'note')))
+
+
+@bp.post('/marks')
+def set_mark():
+    data = _body(('run_id', 'spine_scan'), ('should_pull', 'note'))
+    return _mark(data.pop('run_id'), data.pop('spine_scan'), data)
+
+
+def _book_star(rid, sid, starred):
+    if not isinstance(starred, bool):
+        abort(400)
+    result = _book_change({'run_id': rid, 'spine_scan': sid}, starred=starred)
+    return {k: result[k] for k in ('ok', 'book', 'starred')}
+
+
+@bp.route('/runs/<rid>/spine-scans/<sid>/star', methods=('PUT', 'DELETE'))
+def book_star(rid, sid):
+    return _book_star(rid, sid, request.method == 'PUT')
 
 
 @bp.post('/books/stars')
 def set_book_star():
     data = _body(('run_id', 'spine_scan', 'starred'))
-    if not isinstance(data['starred'], bool):
-        abort(400)
-    result = _book_change(data, starred=data['starred'])
-    return {k: result[k] for k in ('ok', 'book', 'starred')}
+    return _book_star(data['run_id'], data['spine_scan'], data['starred'])
 
 
 @bp.get('/marked.json')
 def marked_books():
     storage = store()
-    scope = compare.Scope(storage, include_stars=True)
+    thread = request.args.get('conversation')
+    attached = set()
+    if thread:
+        try:
+            conversations.conversation(storage, thread)
+        except NotFound:
+            abort(404)
+        attached = {(ref['capture'], ref['book']) for ref in conversations.references(storage, thread)
+                    if ref['kind'] == 'book'}
+    scope = compare.Scope(storage, include_stars=True, include_books=attached)
     records, runs = scope.records, scope.runs
     selected = request.args.get('version') or None
     labels = compare.label_map(storage, runs)
@@ -279,13 +319,15 @@ def marked_books():
                 if run['version'] == current and run['status'] == 'done':
                     finished.setdefault(book, (run, scans[sid]))
         for book, (source, source_rid) in reference.items():
-            record = records[(cid, book)]
+            record = records.get((cid, book))
+            if record is None:
+                continue
             for vid in seen[book]:
                 if vid and record['mark']:
                     counts[vid] += 1
             candidates = [pair for key, pair in seen[book].items() if key in selected_group]
             run_scan = max(candidates, key=lambda pair: repo._when(pair[0]), default=None) if selected_group else seen[book].get(selected)
-            if not run_scan or (only_marked and not record['mark']):
+            if not run_scan or (only_marked and not record['mark'] and (cid, book) not in attached):
                 continue
             run, scan = run_scan
             current_run, current_scan = finished.get(book, (None, None))

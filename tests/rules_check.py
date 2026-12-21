@@ -10,7 +10,7 @@ os.environ['SHELFSCAN_HOME'] = tempfile.mkdtemp()
 for k in ('AZURE_STORAGE_CONNECTION_STRING',): os.environ.pop(k, None)
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 from PIL import Image
-from shelfscan import reader, refdata, rules
+from shelfscan import reader, sale_prices, rules
 
 
 def check(name, got, want=True):
@@ -62,7 +62,7 @@ easton = sheet('easton.csv', ['Title', 'Condition', 'Signed', 'Publisher', 'Sold
     ['Fahrenheit 451 Ray Bradbury Easton Press 1998', 'Used', 'Yes', 'Easton Press', '$330.00', 'Aug 12, 2024'],
     ['Fahrenheit 451 signed by Ray Bradbury Easton Press with COA', 'Like New', 'Yes', 'Easton Press', '$360.00', 'Jun 17, 2026'],
 ])
-ref = refdata.Reference(price_files=[core, easton])
+ref = sale_prices.SalePrices(price_files=[core, easton])
 
 
 def book(title, author='', **kw):
@@ -76,7 +76,7 @@ check('"Potter?" alone values nothing by any Potter', ref.author_comps('Potter?'
 check('"Charles Lane" finds no Cooper, Clint or John Lane', ref.author_comps('Charles Lane?'), [])
 a = rules.assess(book('Istar of Babylon', 'Potter?', look='antique'), 'extreme', ref, 0)
 check('Istar of Babylon: no value from Beatrix Potter or Harry Potter', (a['value'], a['basis']), (None, ''))
-check('T. Harry Williams is not Tennessee Williams', refdata.same_person('Tennessee Williams', 'T. Harry Williams'), False)
+check('Matching author names keeps T. Harry Williams and Tennessee Williams separate', sale_prices.same_person('Tennessee Williams', 'T. Harry Williams'), False)
 
 # books about a person
 a = rules.assess(book('Sinclair Lewis', 'Mark Schorer', imprint='McGraw-Hill'), 'cheap', ref, 50)
@@ -99,7 +99,7 @@ a = rules.assess(book('The Prophet', 'Kahlil Gibran', imprint='Knopf'), 'cheap',
 check('The Prophet, no sign of the 1923 first: not valued from $1,400-$2,500 firsts', (a['value'], a['decision'] == 'pull'), (None, False))
 a = rules.assess(book('The Prophet', 'Kahlil Gibran', imprint='Knopf', marks='first edition stated', look='old'), 'cheap', ref, 50)
 check('marked first edition on the copy: valued from them', a['value'] is not None and a['value'] >= 1000)
-cheap = refdata.Reference(price_files=[sheet('prophet.csv', ['Title', 'Sale Price', 'Sale Date'], [
+cheap = sale_prices.SalePrices(price_files=[sheet('prophet.csv', ['Title', 'Sale Price', 'Sale Date'], [
     ['The Prophet, Kahlil Gibran, 1923 first edition, Knopf', '$2,500.00', 'Jan 1, 2025'],
     ['The Prophet, Kahlil Gibran, first edition 1923 later printing', '$120.00', 'Feb 1, 2025'],
     ['The Prophet, Kahlil Gibran, first edition, 1931 printing', '$90.00', 'Mar 1, 2025'],
@@ -146,7 +146,7 @@ check('with the set note, from sets of its own edition (the $800 set of first ed
       [c for c in a['checks'] if 'partial set' in c], ['Complete sets sold for a median of $400; a partial set is worth much less'])
 
 # whole names on the title path, middle names and initials (made-up authors and titles)
-names = refdata.Reference(price_files=[sheet('names.csv', ['Title', 'Sale Price', 'Sale Date'], [
+names = sale_prices.SalePrices(price_files=[sheet('names.csv', ['Title', 'Sale Price', 'Sale Date'], [
     ['The Quiet Orchard by Jane Smith, 1950 first edition', '$300.00', 'Jun 1, 2025'],
     ['The Quiet Orchard, John Smith, 1950', '$80.00', 'Jul 1, 2025'],
     ['The Quiet Orchard, Smith, 1951, cloth', '$60.00', 'Aug 1, 2025'],
@@ -174,7 +174,7 @@ check('"Single Signature" (a binding term) is not', rules.is_signed({'title': 'S
 check('first-edition wordings', [bool(rules.FIRST_EDITION_SALE.search(t)) for t in
       ('First Retail Edition, First Print', 'First UK Retail Edition', '1st Print 1984', 'First US Printing', 'Second Printing 1960')],
       [True, True, True, True, False])
-retail = refdata.Reference(price_files=[sheet('retail.csv', ['Title', 'Sale Price', 'Sale Date'], [
+retail = sale_prices.SalePrices(price_files=[sheet('retail.csv', ['Title', 'Sale Price', 'Sale Date'], [
     ['Glass Harbor, Ray Bradbury, 1953 First Retail Edition, First Print', '$700.00', 'Jan 1, 2025'],
     ['Glass Harbor, Ray Bradbury, 1960s printing', '$40.00', 'Feb 1, 2025']])])
 a = rules.assess(book('Glass Harbor', 'Ray Bradbury', look='old'), 'cheap', retail, 30)
@@ -183,12 +183,12 @@ check('set wordings', [bool(rules.SET_LISTING.search(t)) for t in
       ('The Long War in 6 first edition volumes', 'Border Trilogy, first editions', 'Franklin Library Signed First Editions', 'Some Novel, first edition',
        'Some Novel, First Editions Library facsimile')],
       [True, True, False, False, False])
-sets = refdata.Reference(price_files=[sheet('sets.csv', ['Title', 'Sale Price', 'Sale Date'], [
+sets = sale_prices.SalePrices(price_files=[sheet('sets.csv', ['Title', 'Sale Price', 'Sale Date'], [
     ['A Set of Nine, Joseph Conrad, 1908 first edition', '$300.00', 'Jan 1, 2025']])])
 a = rules.assess(book('A Set of Nine', 'Joseph Conrad', look='antique'), 'rare', sets, 75)
 check('a title with "set" in it is one book, not a partial set', (a['value'], [c for c in a['checks'] if 'partial set' in c]), (300.0, []))
 
-multi = refdata.Reference(price_files=[sheet('multi.csv', ['Title', 'Sale Price', 'Sale Date'], [
+multi = sale_prices.SalePrices(price_files=[sheet('multi.csv', ['Title', 'Sale Price', 'Sale Date'], [
     ['The Long Winter War, Hugh Marsh, Complete First Edition 1931-1936', '$400.00', 'Jan 1, 2025'],
     ['The Long Winter War, Hugh Marsh, volume 2, first edition 1932', '$40.00', 'Feb 1, 2025']])])
 war = dict(look='old', notes={'first': 'Four vols, London: Harrap, 1931-36.', 'confidence': 'high'})
@@ -198,7 +198,7 @@ check('a range alone dates one book otherwise', bool(rules.SET_LISTING.search('T
 check('"Harpers" on the spine is Harper & Brothers in the notes', rules.same_imprint('Harpers', {'first': '1904, Harper & Brothers, London'}), True)
 
 # specialty publishers: a Modern Library or Folio copy is valued only from its publisher's sales, an ordinary copy from neither
-houses = refdata.Reference(price_files=[sheet('houses.csv', ['Title', 'Sale Price', 'Sale Date', 'Publisher'], [
+houses = sale_prices.SalePrices(price_files=[sheet('houses.csv', ['Title', 'Sale Price', 'Sale Date', 'Publisher'], [
     ['Quiet Meridian, Ada Wexford, Modern Library 1950', '$40.00', 'Jan 1, 2025', ''],
     ['Quiet Meridian, Ada Wexford, Modern Library', '$50.00', 'Feb 1, 2025', ''],
     ['Quiet Meridian by Ada Wexford, illustrated, slipcase', '$150.00', 'Mar 1, 2025', 'Folio Society'],
@@ -219,7 +219,7 @@ a = rules.assess(book('Long Thaw', 'Ada Wexford', imprint='Modern Library', look
 check("a Modern Library \"1st edition\" is Modern Library's first printing, not the work's first from another publisher", a['value'], 75.0)
 
 # a book first published well after the latest year in its author's sales: no value from the author's other books
-late = refdata.Reference(price_files=[sheet('late.csv', ['Title', 'Sale Price', 'Sale Date'], [
+late = sale_prices.SalePrices(price_files=[sheet('late.csv', ['Title', 'Sale Price', 'Sale Date'], [
     ['Copper Moon by Hollis Prentiss, 1895 first edition', '$200.00', 'Jan 1, 2025'], ['Glass Tide, Hollis Prentiss, 1902', '$180.00', 'Feb 1, 2025'],
     ['Hollis Prentiss, The Iron Orchard, 1910', '$220.00', 'Mar 1, 2025']])])
 def prentiss(first): return book('Late Harvest', 'Hollis Prentiss', notes={'first': f'{first}, Harrap, London', 'confidence': 'high'})
@@ -232,7 +232,7 @@ check('and says why', any('23 years after the latest year' in x for x in a['sign
 check('one within the years still does', rules.assess(prentiss(1915), 'extreme', late, 0)['basis'], "this author's other books (a rough guide)")
 
 # a book about someone gets no author-wide value on extremely rare and signed shelves
-about = refdata.Reference(price_files=[sheet('about.csv', ['Title', 'Sale Price', 'Sale Date'], [
+about = sale_prices.SalePrices(price_files=[sheet('about.csv', ['Title', 'Sale Price', 'Sale Date'], [
     ['Winter Novel by Mark Schorer, 1950', '$200.00', 'Jan 1, 2025'], ['Spring Stories by Mark Schorer, 1952', '$220.00', 'Feb 1, 2025'],
     ['Autumn Essays by Mark Schorer, 1955', '$240.00', 'Mar 1, 2025'], ['Summer Poems, Mark Schorer, signed, 1956', '$600.00', 'Apr 1, 2025']])])
 a = rules.assess(book('Sinclair Lewis', 'Mark Schorer', notes={'about': 'Sinclair Lewis', 'confidence': 'high'}), 'extreme', about, 0)
@@ -243,7 +243,7 @@ a = rules.assess(book('Harvest Moon', 'Mark Schorer'), 'extreme', about, 0)
 check('a book of his own still gets the rough value', a['basis'], "this author's other books (a rough guide)")
 
 # a title on its own: two sales must share a word besides the title's, and one sale won't value a trimmed title
-alone = refdata.Reference(price_files=[sheet('alone.csv', ['Title', 'Sale Price', 'Sale Date'], [
+alone = sale_prices.SalePrices(price_files=[sheet('alone.csv', ['Title', 'Sale Price', 'Sale Date'], [
     ['Lighthouse Keepers, Hollis Prentiss, 1931', '$150.00', 'Jan 1, 1965'],
     ['Lighthouse Keepers of Maine, Ada Wexford, 1902', '$150.00', 'Feb 1, 1966'],
     ['Copper Weathervanes, Orrin Blake, 1910', '$120.00', 'Jan 1, 1966'],
@@ -260,7 +260,7 @@ a = rules.assess(book('Fahrenheit 451', 'Ray Bradbury', look='modern', notes={'f
 check('notes: sentences about signed copies left out', (a['notes']['first'], a['notes']['points']), ('1953, Ballantine;', 'Price $1.50 on the jacket.'))
 
 # the 29 October evening fixes, from tracing the marks the rules still disagreed with
-fixes = refdata.Reference(price_files=[sheet('fixes.csv', ['Title', 'Sale Price', 'Sale Date'], [
+fixes = sale_prices.SalePrices(price_files=[sheet('fixes.csv', ['Title', 'Sale Price', 'Sale Date'], [
     ["Orrin Blake / The Tin Lantern; Harbor Nights; Low Tide 1st Edition 1922", '$150.00', 'Jan 1, 2025'],
     ['Orrin Blake, The Tin Lantern, 1930s printing', '$40.00', 'Feb 1, 2025'],
     ['4 FRANKLIN LIBRARY LEATHER Paine RIGHTS OF MAN Hollis Prentiss Collected Plays SEA WOLF', '$90.00', 'Mar 1, 2025'],
@@ -278,16 +278,16 @@ check('a limited, numbered story collection is kept, like a fine-press one', a['
 a = rules.assess(book('The Lost Stories', 'Orrin Blake', look='modern', form='story collection'), 'extreme', fixes, 0)
 check('an ordinary one is still left out', a['reason'], 'collection or anthology not on the whitelist')
 check('"red-lettered" is no lettered edition', fixes.rx['collectible_marks'].search('red-lettered black spine'), None)
-fel = refdata.Reference(price_files=[sheet('fel.csv', ['Title', 'Sale Price', 'Sale Date'], [
+fel = sale_prices.SalePrices(price_files=[sheet('fel.csv', ['Title', 'Sale Price', 'Sale Date'], [
     ['Harbor Nights, Hollis Prentiss, First Edition Library FEL 1931', '$160.00', 'Jan 1, 2025'],
     ['Harbor Nights by Hollis Prentiss, Grosset & Dunlap 1935', '$40.00', 'Feb 1, 2025']])])
 check('a First Edition Library facsimile values no real copy', [h['price'] for h in rules.assess(book('Harbor Nights', 'Hollis Prentiss'), 'rare', fel, 30)['comps']], [40.0])
-fel_only = refdata.Reference(price_files=[sheet('fel_only.csv', ['Title', 'Sale Price', 'Sale Date'], [
+fel_only = sale_prices.SalePrices(price_files=[sheet('fel_only.csv', ['Title', 'Sale Price', 'Sale Date'], [
     ['Harbor Nights, Hollis Prentiss, First Edition Library FEL 1931', '$160.00', 'Jan 1, 2025'],
     ['Low Tide, Hollis Prentiss, 1931 first edition in a FEL dust jacket', '$120.00', 'Feb 1, 2025']])])
 check('not even when it is the only sale', rules.assess(book('Harbor Nights', 'Hollis Prentiss'), 'rare', fel_only, 30)['comps'], [])
 check('a real first in a facsimile jacket still counts', [h['price'] for h in rules.assess(book('Low Tide', 'Hollis Prentiss'), 'rare', fel_only, 30)['comps']], [120.0])
-bundles = refdata.Reference(price_files=[sheet('bundles.csv', ['Title', 'Sale Price', 'Sale Date'], [
+bundles = sale_prices.SalePrices(price_files=[sheet('bundles.csv', ['Title', 'Sale Price', 'Sale Date'], [
     ['Orrin Blake 3 Books The Tin Lantern Copper Weathervanes Low Tide', '$90.00', 'Jan 1, 2025'],
     ['Easton Press bundle of three: Dry Wells, The Tin Lantern, Odd Hours', '$150.00', 'Feb 1, 2025'],
     ['The Tin Lantern and Its Sequel, Orrin Blake, 2 books in 1', '$30.00', 'Mar 1, 2025']])])
@@ -297,14 +297,14 @@ check('a set of one work is no bundle: the set rules handle it', rules.several_b
 check('"First Edn" and a reissue\'s "First (1st) Harrow Press Edition" are first-edition wordings; a first book-club edition is not',
       [bool(rules.FIRST_EDITION_SALE.search(t)) for t in ('Low Tide, First Edn, First Issue', 'Low Tide - First ( 1st ) Harrow Press Edition 1948',
                                                           'Low Tide, First Book Club Edition')], [True, True, False])
-reissue = refdata.Reference(price_files=[sheet('reissue.csv', ['Title', 'Sale Price', 'Sale Date'], [
+reissue = sale_prices.SalePrices(price_files=[sheet('reissue.csv', ['Title', 'Sale Price', 'Sale Date'], [
     ['Low Tide by Hollis Prentiss - First ( 1st ) Harrow Press Edition 1948', '$695.00', 'Jan 1, 2025'],
     ['Low Tide, Hollis Prentiss, 1950 printing', '$60.00', 'Feb 1, 2025']])])
 a = rules.assess(book('Low Tide', 'Hollis Prentiss'), 'rare', reissue, 30)
 check("so a reissue's $695 first doesn't value a copy with nothing to say it is one", [h['price'] for h in a['comps']], [60.0])
 
 # the bookshop's paperback and book-club list: its sales value only paperbacks and book-club copies
-kinds = refdata.Reference(price_files=[
+kinds = sale_prices.SalePrices(price_files=[
     sheet('ordinary.csv', ['Title', 'Sale Price', 'Sale Date'], [['Copper Weathervanes, Orrin Blake, 1950', '$60.00', 'Jan 1, 2025']]),
     sheet('kinds.csv', ['Image Link', 'Title', 'Book Type', 'Sold Price', 'Sale Date'], [
         ['', 'Copper Weathervanes Orrin Blake Book Club Edition 1951', 'Book Club Edition', '$80.00', 'Feb 1, 2025'],
@@ -335,7 +335,7 @@ check('two spines asked about, one dated', reader.date_copies(fake, im, spines, 
 check('a range read either way round, with its clues', spines[0]['printed'], {'from': 1955, 'to': 1965, 'clues': 'green cloth, Prentice house logo'})
 check("one it can't tell is marked as tried", spines[1]['printed'], {})
 check('the prompt says what was read from each spine', '1. Harbor Nights; Hollis Prentiss' in fake.prompt and '2. Low Tide' in fake.prompt)
-years = refdata.Reference(price_files=[sheet('years.csv', ['Title', 'Sale Price', 'Sale Date'], [
+years = sale_prices.SalePrices(price_files=[sheet('years.csv', ['Title', 'Sale Price', 'Sale Date'], [
     ['Harbor Nights, Hollis Prentiss, 1925 first edition', '$400.00', 'Jan 1, 2025'],
     ['Harbor Nights, Hollis Prentiss, 1931', '$300.00', 'Feb 1, 2025'],
     ['Harbor Nights, Hollis Prentiss, 1958 reissue', '$40.00', 'Mar 1, 2025'],
@@ -344,7 +344,7 @@ check('undated, an old-looking copy counts every sale', rules.assess(book('Harbo
 a = rules.assess(dict(spines[0]), 'rare', years, 30)
 check('printed 1955-1965: only the 1958 and 1961 sales', [h['price'] for h in a['comps']], [50.0, 40.0])
 check('and says why', any(s.startswith('looks printed 1955–1965 (green cloth, Prentice house logo), so 2 sales not dated to those years') for s in a['signals']))
-vellum = refdata.Reference(price_files=[sheet('vellum.csv', ['Title', 'Sale Price', 'Sale Date'], [
+vellum = sale_prices.SalePrices(price_files=[sheet('vellum.csv', ['Title', 'Sale Price', 'Sale Date'], [
     ['Harbor Nights, Hollis Prentiss, 1925 first edition', '$400.00', 'Jan 1, 2025'],
     ['Harbor Nights, Hollis Prentiss, deluxe vellum edition', '$900.00', 'Feb 1, 2025']])])
 a = rules.assess(dict(spines[0]), 'rare', vellum, 30)
@@ -353,7 +353,7 @@ check('an undated sale still counts for a copy whose years are unknown', rules.a
 a = rules.assess(book('Harbor Nights', 'Hollis Prentiss', spine_text='Harbor Nights / Prentiss / 1927'), 'rare', vellum, 30)
 check('a year on the spine counts as known years too', (a['value'], [h['price'] for h in a['comps']]), (400.0, [400.0]))
 check('and says why', any(s.startswith('the spine says 1927, so 1 sale not dated to those years left out') for s in a['signals']))
-older = refdata.Reference(price_files=[sheet('older.csv', ['Title', 'Sale Price', 'Sale Date'], [
+older = sale_prices.SalePrices(price_files=[sheet('older.csv', ['Title', 'Sale Price', 'Sale Date'], [
     ['Harbor Nights, incunable leaf, printed 1497, woodcut', '$395.00', 'Jan 1, 2025']])])     # found on its title alone
 check('found on the title alone', rules.assess(book('Harbor Nights', 'Hollis Prentiss', look='antique'), 'rare', older, 30)['value'], 395.0)
 a = rules.assess(book('Harbor Nights', 'Hollis Prentiss', look='antique', notes={'first': '1925, Harrap, London', 'confidence': 'high'}), 'rare', older, 30)
@@ -368,7 +368,7 @@ check('an ISBN on the spine: printed 1966 or later, so none of these sales', (a[
 # signed copies (the bookshop, 8 November 2026): a signed shelf or a signed label on the spine is valued from signed sales of
 # its title, else from its unsigned sales, which a signed copy always outsells; a copy not clearly signed is never pulled for
 # a title that sold only signed
-signed = refdata.Reference(price_files=[sheet('signed.csv', ['Title', 'Signed?', 'Sale Price', 'Sale Date'], [
+signed = sale_prices.SalePrices(price_files=[sheet('signed.csv', ['Title', 'Signed?', 'Sale Price', 'Sale Date'], [
     ['Copper Bay by Ada Wren, first edition 1951', 'No', '$80.00', 'Jan 1, 2025'], ['Copper Bay, Ada Wren, 1951 first edition', 'No', '$90.00', 'Feb 1, 2025'],
     ['Ada Wren / Copper Bay / first printing 1951', 'No', '$100.00', 'Mar 1, 2025'],
     ['Copper Bay SIGNED by Ada Wren 1951 first edition', 'Yes', '$400.00', 'Apr 1, 2025'], ['Copper Bay, Ada Wren, inscribed 1951', 'No', '$500.00', 'May 1, 2025'],
@@ -429,7 +429,7 @@ check("one the note calls a book-club copy: valued from its book-club sales", (a
 # a modern leatherbound copy that names no publisher (8 November 2026): most are Easton Press or Franklin Library, in one of
 # several editions, so it is valued only from the sales whose listing photos show its edition (edition_check)
 photo = 'https://i.ebayimg.com/images/g/{}/s-l1600.jpg'
-leather = refdata.Reference(price_files=[sheet('leather.csv', ['Title', 'Condition', 'Signed', 'Publisher', 'Sold Price', 'Sale Date', 'Image Link'], [
+leather = sale_prices.SalePrices(price_files=[sheet('leather.csv', ['Title', 'Condition', 'Signed', 'Publisher', 'Sold Price', 'Sale Date', 'Image Link'], [
     ['The Salt Road Ada Wren Easton Press Collector Edition', 'Used', 'No', 'Easton Press', '$150.00', 'Apr 1, 2026', photo.format('EAST1aaaaaaa')],
     ['The Salt Road Ada Wren Easton Press Deluxe Limited', 'Used', 'No', 'Easton Press', '$600.00', 'May 1, 2026', photo.format('EAST2bbbbbbb')],
     ['The Salt Road Ada Wren Franklin Library leather', 'Used', 'No', 'Franklin Library', '$90.00', 'Jun 1, 2026',
@@ -474,7 +474,7 @@ for name, kw in (('an old leatherbound copy', dict(salt, look='old')), ('one who
 
 # an ordinary copy valued from first-edition sales: its spine is compared with their photos, for a line on the card; the
 # value doesn't change (8 November 2026)
-firsts = refdata.Reference(price_files=[sheet('firsts.csv', ['Title', 'Sale Price', 'Sale Date', 'Image Link'], [
+firsts = sale_prices.SalePrices(price_files=[sheet('firsts.csv', ['Title', 'Sale Price', 'Sale Date', 'Image Link'], [
     ['The Iron Gate, Orrin Blake, first edition 1952, Scribner', '$400.00', 'Apr 1, 2025', photo.format('FIRS1aaaaaaa')],
     ['Orrin Blake The Iron Gate 1st edition, 1st printing', '$300.00', 'May 1, 2025', photo.format('FIRS2bbbbbbb')],
     ['The Iron Gate by Orrin Blake, first edition', '$250.00', 'Jun 1, 2025', photo.format('FIRS3ccccccc')],
@@ -509,7 +509,7 @@ check('a copy that is not listed is not compared', want_firsts, [])
 
 # a hardcover without its jacket, read as a paperback: titles that sell as hardcovers get a close-up of their binding (the
 # bookshop, 19 November 2026: Moonraker and a UK Harry Potter, both hardcovers the app skipped as paperbacks)
-bound = refdata.Reference(price_files=[sheet('bound.csv', ['Title', 'Sale Price', 'Sale Date'], [
+bound = sale_prices.SalePrices(price_files=[sheet('bound.csv', ['Title', 'Sale Price', 'Sale Date'], [
     ['Orrin Blake The Glass Harbor 1958 first edition hardcover', '$400.00', 'Jan 1, 2025'],
     ['The Glass Harbor by Orrin Blake 1958', '$250.00', 'Feb 1, 2025'],
     ['The Salt Road, Orrin Blake, paperback', '$150.00', 'Mar 1, 2025'],

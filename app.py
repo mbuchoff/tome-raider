@@ -17,11 +17,11 @@ Settings (environment variables):
 import datetime, hmac, math, mimetypes, os, queue, secrets, shutil, threading, time
 from flask import Flask, Response, abort, redirect, render_template, request, session, url_for
 from werkzeug.utils import secure_filename
-from shelfscan import anthologies_web, books, credit, images, pipeline, repo, reread, runs_web, version
+from shelfscan import anthologies_web, books, conversations_web, credit, images, live, pipeline, repo, reread, runs_web, version
 from shelfscan import index as capture_index
 from shelfscan.claude import Claude
 from shelfscan.rules import CATEGORIES
-from shelfscan.store import Conflict, MIGRATING, NotFound, open_store
+from shelfscan.store import CONSOLIDATION, Conflict, MIGRATING, NotFound, open_store, rollout_owner
 
 HOME = os.environ.get('SHELFSCAN_HOME') or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'var')
 JOBS, CACHE, WORK = os.path.join(HOME, 'jobs'), os.path.join(HOME, 'cache'), os.path.join(HOME, 'work')
@@ -66,6 +66,9 @@ app.config.update(STORE=store, SCAN_HOME=HOME, DAILY_CAP=DAILY_CAP, PHOTO_CAP=PH
                   QUEUE_REREAD=lambda partition: work.put((None, partition)))
 app.register_blueprint(runs_web.bp)
 app.register_blueprint(anthologies_web.bp)
+app.register_blueprint(conversations_web.bp)
+# Build the local token client once at startup so the first live request can use it.
+live.client()
 
 
 def recent_captures(n=25):
@@ -104,7 +107,15 @@ def run_shop_work(cid, rid, claude):
 
 def recover_work():
     """Read durable work when the queue is empty, including after a lost queue item."""
-    if store.exists(MIGRATING):
+    try:
+        maintenance = store.get_json(MIGRATING)[0]
+    except NotFound:
+        maintenance = None
+    if store.exists(CONSOLIDATION):
+        raise Conflict('Capture consolidation is awaiting recovery')
+    if rollout_owner(store, maintenance):
+        return
+    if maintenance is not None:
         raise Conflict('The staged store is awaiting activation')
     waiting = [run for run in reversed(repo.all_runs(store)) if run['status'] in (*repo.WAITING, 'blocked') and not run.get('paid_job')]
     try:
@@ -209,7 +220,8 @@ def storage_conflict(exc):
 def health():
     revision = (version.baseline() or {}).get('sha', '')
     expected = request.args.get('version')
-    if expected is not None and (expected != revision or not ready.is_set()):
+    live_stopping = request.args.get('live') == 'off' and os.environ.get('SHELFSCAN_WEB_PUBSUB') != 'off'
+    if live_stopping or (expected is not None and (expected != revision or not ready.is_set())):
         return 'starting', 503
     return 'ok', 200, {'X-Shelfscan-Commit': revision}
 
@@ -320,14 +332,14 @@ def capture_page(cid):
 
 def run_parts(cid, runs, run):
     """What the runs section (_runs.html) needs besides the runs, and the page's refresh while any run is under way."""
-    from shelfscan import refsets
+    from shelfscan import sale_files
     present = {v['id']: v['label'] for v in runs_web.versions(store)}
     entry = next((v for v in version.entries() if run and v['id'] == run.get('version')), None)
     try:
-        references = refsets.read(store, entry['reference']) if entry else []
+        sales = sale_files.read(store, version.sales_data_id(entry)) if entry else []
     except NotFound:
-        references = []
-    return dict(version_labels=present, current_version=version.current()['id'], reference_rows=references,
+        sales = []
+    return dict(version_labels=present, current_version=version.current()['id'], sales_rows=sales,
                 busy=any(r['status'] in ('queued', 'running') for r in runs), new_run_url=url_for('new_run', cid=cid),
                 run_arg={'run': run['id']} if run and request.args.get('run') else {},
                 results_url=run and url_for('run_results', cid=cid, rid=run['id']), credit=credit.remaining(HOME, ADMIN_KEY))
@@ -342,7 +354,7 @@ def image_page(cid, n):
     if not 1 <= n <= len(capture['photos']): abort(404)
     runs, run, results = chosen_run(cid)
     ph = next((p for p in (results or {}).get('photos', []) if p['file'] == capture['photos'][n - 1]['file']), None)
-    records = books.feedback(store, cid) if ph else {}
+    records = books.placement_records(store, cid) if ph else {}
     mapped, _ = books.placed(store, run, records) if ph else ({}, set())
     by_scan = {sid: book for book, sid in mapped.items()}
     spines = [

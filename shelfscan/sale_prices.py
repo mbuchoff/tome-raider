@@ -1,6 +1,6 @@
-"""Reference data: the static price file, frequent and watch-list authors, and the rule lists in rules.json.
+"""Read Sales data with the frequent and watch-list authors and the lists in rules.json.
 
-The running app pins each version to a reference set. The shop's sold listings stay in the private store.
+Each Version pins a Sales data set. The shop's sold listings stay in the private store.
 
 A sale found in an earlier file with the same title, price and date is loaded once. Files with a Condition column (Easton
 Press and Franklin Library) lose the conditions rules.json leaves out (sold_conditions_left_out); a Signed column marks
@@ -281,7 +281,7 @@ def title_rx(t, short_ok=False):
     return re.compile(r'\b' + r"[\s\W]+".join(re.escape(x).replace("'", "[’']?") for x in w) + r'\b', re.I)
 
 
-class Reference:
+class SalePrices:
     def __init__(self, data_dir=DATA, price_files=None, *, supplementary=None, title_supplementary=True, catalogue=None):
         self.data_dir = data_dir
         paths = price_files if price_files is not None else [os.path.join(data_dir, f) for f in DEFAULT_PRICE_FILES]

@@ -44,8 +44,8 @@
 <dl>
   <dt>Claude cost</dt><dd>${{ '%.3f' % (results.cost.spent if results.cost is defined else 0) }}{% if results.cost is defined and results.cost.tokens is defined %} for {{ results.cost.calls }} calls ({{ '{:,}'.format(results.cost.tokens.input) }} input and {{ '{:,}'.format(results.cost.tokens.output) }} output tokens){% endif %}; cap ${{ '%.2f' % (run.cap or 0) }}{% if results.cost is defined and results.cost.cached_calls %}; {{ results.cost.cached_calls }} saved responses reused{% endif %}</dd>
   <dt>Time</dt><dd>{{ results.seconds }} seconds</dd>
-  {% if reference_rows %}
-  <dt>Reference set</dt><dd>{% for f in reference_rows %}{{ f.name }} ({{ '{:,}'.format(f.rows) }} {{ 'works' if f.kind == 'catalogue' else 'sales' }}{% if f.first_sale is defined %}, {{ f.first_sale }} to {{ f.last_sale }}{% endif %}){{ ', ' if not loop.last else '' }}{% endfor %}</dd>
+  {% if sales_rows %}
+  <dt>Sales data</dt><dd>{% for f in sales_rows %}{{ f.name }} ({{ '{:,}'.format(f.rows) }} {{ 'works' if f.kind == 'catalogue' else 'sales' }}{% if f.first_sale is defined %}, {{ f.first_sale }} to {{ f.last_sale }}{% endif %}){{ ', ' if not loop.last else '' }}{% endfor %}</dd>
   {% endif %}
 </dl>
 {% if results_url %}<p class="small"><a href="{{ results_url }}">Download the full results (JSON)</a>, including every spine as read.</p>{% endif %}

@@ -24,6 +24,9 @@ async function versionFlowcharts(before, after, versions, drawing, drawings, cha
   const shared = left && right && (left === right || JSON.stringify(left) === JSON.stringify(right));
   return `<section class="panel" aria-labelledby="version-flowcharts">
     <h2 id="version-flowcharts">Version flowcharts</h2>
+    ${[...new Map([before, after].filter(side => side.candidate && !versions.has(side.started_from))
+      .map(side => [side.candidate, side])).values()].map(side =>
+        `<p>${escape(side.candidate)}: Starting release unknown.</p>`).join('')}
     ${renderChanges(changes, left, right)}
     ${shared
       ? `<h3>${heading('Before', before)} / ${heading('After', after)}</h3>${renderFlowchart(left, {changes})}`
@@ -200,7 +203,7 @@ export async function renderCompare(view, versions, drawing) {
     failures.hidden = !job.failed;
     rereadButton.textContent = job.state === 'not started' ? 'Start paid rerun' : 'Resume paid rerun';
     rereadButton.hidden = !job.deployable;
-    rereadButton.disabled = ['running', 'done', 'paused: version', 'paused: ledger'].includes(job.state);
+    rereadButton.disabled = ['running', 'done', 'invalidated', 'paused: version', 'paused: ledger'].includes(job.state);
     clearTimeout(timer);
     if (['running', 'paused: ledger'].includes(job.state)) timer = setTimeout(refresh, 1800);
     const next = `${job.state}/${job.done}/${job.to_read}`;

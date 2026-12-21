@@ -4,3 +4,4 @@
 .top .brand { font-weight: 750; white-space: nowrap; text-decoration: none; }
 .top a[aria-current="page"] { background: #245747; color: #fff; }
 .top a:focus-visible { outline: 3px solid #835110; outline-offset: 3px; }
+[data-conversation-count] { background: #fff1d8; color: #682e06; border-radius: .8rem; padding: .02rem .35rem; font-size: .85em; font-weight: 700; }

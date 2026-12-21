@@ -156,7 +156,7 @@ def status(store, partition, home, limit, photo_cap):
             state = 'not started'
 
     credited, estimates = _pricing(groups, runs, entry, photo_cap, credit_runs=not candidate and deployable)
-    if not deployable:
+    if not deployable or state == 'invalidated':
         estimates = []
     try:
         spent = credit.strict_daily_spend(home)
@@ -164,7 +164,7 @@ def status(store, partition, home, limit, photo_cap):
             state = 'ready' if spent < limit else 'paused: limit'
     except ValueError:
         spent = limit
-        if state not in ('paused: version', 'done'):
+        if state not in ('paused: version', 'done', 'invalidated'):
             state = 'paused: ledger'
     total = _totals(groups)
     quote = None
@@ -194,6 +194,8 @@ def start(store, partition, home, limit, photo_cap, *, branch=None, quote=None):
         raw, etag = replay.publication(store, partition)
         existing = decode(raw, JOB_JSON) if raw else None
         revised = bool(branch and existing and existing['version'] != entry['id'])
+        if existing and existing['state'] == 'invalidated' and not revised:
+            raise Conflict('This paid reread was closed because its priced sources changed')
         if existing and existing['state'] == 'running' and not revised:
             raise Conflict('A reread is already running')
         if not branch and any(row.get('state') == 'running' and row.get('version') == entry['id']
@@ -216,8 +218,12 @@ def start(store, partition, home, limit, photo_cap, *, branch=None, quote=None):
                                  made=repo.now_iso('microseconds'), candidate=branch, generations=[],
                                  fingerprint=entry['fingerprint'], flowchart=entry['flowchart'],
                                  changes=entry['changes'],
-                                 reference=entry['reference'], inputs=inputs,
+                                 sales_data=version.sales_data_id(entry), inputs=inputs,
                                  source_commit=(version.baseline() or {}).get('sha'), photo_cap=photo_cap, limit=limit)
+        if branch and not existing:
+            publication = replay.about(store, replay.candidate_key(branch))
+            if publication and publication.get('version') == entry['id'] and publication.get('inputs') == inputs:
+                about['started_from'] = publication.get('started_from')
         if new_scope:
             basis = _pricing_basis(store)
             runs = repo.all_runs(store)
@@ -254,7 +260,7 @@ def _outcomes(store, group, new_run, new_scans, paths, job_key):
     """Save outcomes for the source spine scans, plus independently found new spines."""
     cid = group['capture']
     by_new = {s['id']: s for s in new_scans}
-    reference = books.sources(store, cid, books.feedback(store, cid))
+    reference = books.sources(store, cid, books.placement_records(store, cid))
     placed, ambiguous_books = books.match(
         {book: (scan, rid == new_run['id']) for book, (scan, rid) in reference.items()}, new_scans)
     out, used = {}, set(placed.values())
@@ -361,6 +367,45 @@ def work(store, partition, home, limit, photo_cap, claude, work_root):
                 claude.before_charge = original
 
 
+def _sources_match(group, captures, runs):
+    cid = group['capture']
+    capture = captures.get(cid)
+    return (capture and group['photos'] == [photo['sha256'] for photo in capture['photos']]
+            and all((runs.get(rid) or {}).get('capture_id') == cid for rid in group['source_runs']))
+
+
+def retire_invalid(store, partition):
+    if not partition.startswith('rerun:'):
+        raise ValueError('Choose a paid reread partition')
+    with store.mutate(scope=partition), store.mutate() as write:
+        raw, etag = replay.publication(store, partition)
+        if not raw:
+            raise NotFound('Paid reread is unavailable')
+        about = decode(raw, JOB_JSON)
+        if about['state'] == 'invalidated':
+            return
+        if about['state'] == 'running':
+            raise Conflict('Stop and settle the running reread before closing it')
+        groups = rows(store, partition, about)
+        unfinished = {key: group for key, group in groups.items() if group['state'] != 'done'}
+        runs = {run['id']: run for run in repo.all_runs(store)}
+        captures = {capture['id']: capture for capture in repo.captures(store)}
+        if not unfinished or any(_sources_match(group, captures, runs) for group in unfinished.values()):
+            raise Conflict('The reread still has valid work or has already finished')
+        reason = 'The priced captures or source runs changed'
+        for key, group in unfinished.items():
+            run = runs.get(group.get('new_run'))
+            if (run and run.get('paid_job') == partition
+                    and run['status'] in (*repo.WAITING, 'running', 'paused', 'blocked')):
+                write()
+                repo.save_run(store, dict(run, status='stopped', finished=repo.now_iso(), progress=reason))
+            groups[key] = dict(group, state='invalidated', error=reason)
+            write()
+            _set(store, partition, key, groups[key])
+        write()
+        _set(store, partition, 'about', dict(about, **_totals(groups), state='invalidated', error=reason), match=etag)
+
+
 def _work(store, partition, home, limit, photo_cap, claude, work_root, about, groups, write, guard):
     entry = version.current()
     candidate = partition.startswith('rerun:candidate:')
@@ -394,8 +439,7 @@ def _work(store, partition, home, limit, photo_cap, claude, work_root, about, gr
             continue
         cid = group['capture']
         capture = capture_rows.get(cid)
-        if not capture or group['photos'] != [p['sha256'] for p in capture['photos']] or any(
-                (runs.get(rid) or {}).get('capture_id') != cid for rid in group['source_runs']):
+        if not _sources_match(group, capture_rows, runs):
             groups[key] = dict(group, state='failed', error='The priced capture or source runs changed')
             with write():
                 _set(store, partition, key, groups[key])

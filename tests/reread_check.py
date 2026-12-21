@@ -6,9 +6,11 @@ import time
 import unittest
 from unittest.mock import patch
 
-from shelfscan import books, flowchart, pipeline, refsets, replay, repo, reread, version
-from shelfscan.refdata import DATA
+from shelfscan import books, flowchart, pipeline, sale_files, replay, repo, reread, version
+from shelfscan.sale_prices import DATA
 from shelfscan.store import Conflict, LocalStore
+from tests.candidate_fixture import publish_candidate
+from tools import deploy_preflight
 from tools.promote_candidate import promote
 
 
@@ -22,9 +24,9 @@ class RereadTests(unittest.TestCase):
         self.store = LocalStore(self.home / 'store')
         self.ledger = self.home / 'spend.jsonl'
         self.partition = 'rerun:' + version.current()['id']
-        self.store.put_bytes('reference/test-sales.csv', b'Title,Sold Price\nSynthetic title,30\n')
-        self.store.put_json('reference/test-catalogue.json', {'works': []})
-        refsets.write(self.store, version.current()['reference'],
+        self.store.put_bytes('sales-data/test-sales.csv', b'Title,Sold Price\nSynthetic title,30\n')
+        self.store.put_json('sales-data/test-catalogue.json', {'works': []})
+        sale_files.write(self.store, version.sales_data_id(version.current()),
                       [('test-sales.csv', 'sales'), ('test-catalogue.json', 'catalogue')], self.home / 'cache', data_dir=DATA)
         self.readings = [{'title': 'A sample book', 'author': 'K. Example', 'shelf': 1,
                           'x0': 10, 'y0': 5, 'x1': 30, 'y1': 150}]
@@ -60,6 +62,32 @@ class RereadTests(unittest.TestCase):
     def start(self, quote):
         return reread.start(self.store, self.partition, self.home, 10, 2, quote=quote)
 
+    def test_paid_rereads_record_the_starting_release_only_from_a_candidate_replay_with_matching_inputs(self):
+        release = version.current()
+
+        def read(storage, capture, run, _client, _work, _write_bytes, write_json):
+            results = {'photos': [{'file': capture['photos'][0]['file'], 'readings': self.readings}]}
+            write_json('results.json', results)
+            write_json('paths.json', flowchart.freeze(capture['photos'], results, release['flowchart']))
+            return {'status': 'done', 'finished': repo.now_iso('microseconds')}
+
+        for branch, matches in (('matching-paid', True), ('changed-paid', False)):
+            entry = dict(release, id=branch)
+            with self.subTest(branch=branch), patch.object(version, 'current', return_value=entry):
+                actual = version.inputs(self.store, entry, verify_bytes=True)
+                inputs = actual if matches else dict(actual, logic='changed')
+                expected = release['id'] if matches else None
+                publish_candidate(self.store, entry, {}, branch=branch, inputs=inputs, started_from=release['id'])
+                partition = 'rerun:' + replay.candidate_key(branch)
+                quote = reread.status(self.store, partition, self.home, 10, 2)['quote']
+                self.assertTrue(reread.start(self.store, partition, self.home, 10, 2, branch=branch, quote=quote))
+                self.assertEqual(reread.partitions(self.store)[partition].get('started_from'), expected)
+                with patch.object(pipeline, 'read_capture', side_effect=read) as reader:
+                    reread.work(self.store, partition, self.home, 10, 2, None, self.home / 'work')
+                self.assertEqual(reader.call_count, 2)
+                saved = reread.partitions(self.store)[partition]
+                self.assertEqual((saved['state'], saved.get('started_from')), ('done', expected))
+
     def test_marking_a_book_in_another_capture_requires_a_new_quote_before_starting_paid_rereads(self):
         initial = self.status()
         self.assertEqual(initial['to_read'], 2)
@@ -74,6 +102,27 @@ class RereadTests(unittest.TestCase):
         self.assertFalse(reread.partitions(self.store))
         self.assertEqual(repo.all_runs(self.store), runs_before)
         self.assertEqual(self.ledger.read_text(), spend_before)
+
+    def test_retiring_a_paid_reread_that_cannot_resume_unblocks_rollout_and_keeps_its_finished_results(self):
+        def charged(storage, cid, rid, *_):
+            self.record_spend(10)
+            return self.finish(storage, cid, rid)
+
+        self.start(self.status()['quote'])
+        with patch.object(pipeline, 'run_stored', side_effect=charged):
+            reread.work(self.store, self.partition, self.home, 10, 2, None, self.home / 'work')
+        [unfinished] = [row for row in reread.rows(self.store, self.partition).values() if row['state'] != 'done']
+        with self.assertRaisesRegex(Conflict, 'valid work'):
+            reread.retire_invalid(self.store, self.partition)
+        with self.assertRaisesRegex(Conflict, self.partition):
+            deploy_preflight.check_work(self.store)
+        before = reread.completed_results(self.store, self.partition, reread.partitions(self.store)[self.partition])
+        self.store.tables.delete('runs', 'run', unfinished['source_run'])
+        reread.retire_invalid(self.store, self.partition)
+        final = reread.partitions(self.store)[self.partition]
+        self.assertEqual(final['state'], 'invalidated')
+        self.assertEqual(reread.completed_results(self.store, self.partition, final), before)
+        deploy_preflight.check_work(self.store)
 
     def test_resumed_paid_rereads_count_finished_runs_with_the_quoted_settings_toward_completion(self):
         initial = self.status()

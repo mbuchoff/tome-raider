@@ -13,7 +13,7 @@ from the shop's photos, Open Library then the Internet Archive named the right a
 import collections, json, re, threading, time, urllib.parse, urllib.request
 from . import decision_log
 from .rules import PARTIAL, bare_title, clean, wants_author
-from .refdata import name_words, words
+from .sale_prices import name_words, words
 
 UA = 'TomeRaider/1.0 (+https://github.com/mbuchoff/tome-raider)'
 TIMEOUT = 15

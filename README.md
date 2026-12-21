@@ -34,7 +34,7 @@ The worker copies a capture's photos into a temporary folder on the app's disk, 
    - **Minimum value:** a book is flagged only if its matching sales clear the shelf's minimum.
    - **Category rules:** each shelf category has its own rule.
 
-   The rules, frequent authors and watch list live in `data/`. Each Version pins its sales files and catalogue by reference set.
+   The rules, frequent authors and watch list live in `data/`. Each Version pins its Sales files and Catalogue.
 
    **Bindings:** a hardcover without its dust jacket (pictorial boards, plain cloth) is easily read as a paperback at shelf scale, and a paperback is skipped before any later check could see it. So after a first pass of the rules, on rare and extremely rare shelves, a spine skipped as a paperback is looked at again when its author is known and its title, as a hardcover, would be valued from its own sales at or above the minimum, at least one of them not described as a paperback. Sonnet sees those spines enlarged (up to 24 per photo; under half a cent a photo in testing, plus the usual checks of any book it brings back) and says hardcover, paperback or unclear from how each is bound. A hardcover goes back through the rules as one, and then gets every check below that a pull or lead gets; the reading keeps the answer and the format first read (`binding`). The SME approved it on 23 November 2026.
 
@@ -68,77 +68,141 @@ during the reader's preflight checks. The spend ledger records charges.
 
 ## Storage
 
-Captures, Runs, Books, marks, stars, reference sets and Compare use tables. Uploaded photos, results, frozen paths,
-generated images and reference files use the paired blob store. See [DESIGN.md](DESIGN.md) for row keys and ownership.
+Captures, Runs, Books, marks, stars, sales data and Compare use tables. Uploaded photos, results, frozen paths,
+generated images and Sales files use the paired blob store. See [DESIGN.md](DESIGN.md) for row keys and ownership.
 
 With `AZURE_STORAGE_CONNECTION_STRING`, both backends use the same account and `SHELFSCAN_CONTAINER` selects the blob
 container. A local installation uses the folder `$SHELFSCAN_HOME/store` and its sibling `store-tables`.
 
 ## Run locally
 
-Use Python 3.12 and a scratch store. Keep store copies and reference files outside the public checkout.
+Use Python 3.12 and a scratch store. Keep store copies and Sales files outside the public checkout.
 
 ```sh
 python3.12 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 unset AZURE_STORAGE_CONNECTION_STRING
-export SHELFSCAN_HOME="$PWD/var/local-review"
-.venv/bin/python -m tools.copy_tables --source /path/to/legacy-copy --local "$SHELFSCAN_HOME/store" --create
+export SHELFSCAN_HOME=/path/to/private/local-review
+legacy=/path/to/private/legacy-copy
+current="$SHELFSCAN_HOME/store"
+.venv/bin/python -m tools.copy_tables --source "$legacy" --local "$current" --create --final-copy
+.venv/bin/python -m tools.replay --local "$current"
+.venv/bin/python -m tools.copy_tables --local "$current" --activate
 SHELFSCAN_PASSCODE=local-review SHELFSCAN_INSECURE_COOKIE=1 \
   .venv/bin/gunicorn --bind 127.0.0.1:8765 --workers 1 --threads 8 app:app
 ```
 
-A migrated store is read-only until you finish the launch replay and activation steps below. Browsing and free replay work
-without an Anthropic key. To run a photo from the CLI, supply the Version's local reference store and a separate output
+Use a drained legacy copy that includes the pinned Sales data files. The copy, free replay, and activation above
+prepare a writable local store. Browsing and free replay work without an Anthropic key. To run a photo from the CLI, supply the Version's local Sales data store and a separate output
 directory. The CLI uses listing photos from the selected local archive. It skips a comparison when the archive has no
 usable listing photos.
 
 ```sh
-.venv/bin/python cli.py photo.jpg --category rare --reference-store "$SHELFSCAN_HOME/store" --out var/scan
+.venv/bin/python cli.py photo.jpg --category rare --sales-data-store "$SHELFSCAN_HOME/store" --out var/scan
 .venv/bin/python -m tools.replay --local "$SHELFSCAN_HOME/store"
 ```
 
-## Versions, reference sets and deployments
+## Conversations
+
+The SME can open Conversations from the top bar or use a Discuss link next to a Run, an Outcome or a Flowchart.
+Discussing an Outcome attaches both the marked Book and the Run that produced it. Adding a Reference to an
+open conversation keeps the draft. Send a Message when you want the Agent to answer. Closed conversations can
+be reopened or deleted. Deleting a conversation leaves its Candidates in Compare.
+
+The Agent uses the paired Azure storage connection on the Mac. Use `--local /path/to/store` to work against a
+scratch store instead. The commands print JSON. Reading here leaves the SME's unread count alone.
+
+```sh
+python -m tools.talk --azure
+python -m tools.talk --azure list --all
+python -m tools.talk --azure show CONVERSATION_ID
+python -m tools.talk --azure show CONVERSATION_ID --photos --steps --books
+python -m tools.talk --azure reply CONVERSATION_ID --after MESSAGE_TIME --text "Reply text" --candidate BRANCH
+```
+
+The last command previews the answer and reports the current candidate scores and books awaiting replay. A preview
+uses one saved release for all its candidate scores. The app uses its deployed release catalogue. During rollout,
+the preview can see the newly saved replay before the app reloads. The rollout gate holds replies until the app is healthy.
+Use the exact message time from `show`. Use `--at` or `--after` on `show` to read one message or the messages
+after that time. Private photos, spine crops, paths and book lists requested from `show` go under ignored
+`var/conversations/`. A later command removes those copies when the conversation is deleted.
+
+Get approval before publishing a candidate to live Compare or sending a reply. Confirm the preview and score, then
+run the reply from a clean checkout at `origin/main` with `--send`. Use `--candidate` or `--drop` with a candidate's
+branch name to attach or remove it. If a newer SME message arrived, read it before replying. For immediate delivery
+to open app pages, load `SHELFSCAN_WEB_PUBSUB` from the private `web-pubsub.md` into the CLI's environment. Keep
+the connection string out of command history and process arguments. Replies remain saved during a live outage.
+
+The app uses Azure Web PubSub for reply notices. A page reports an unread reply once it has been visible on screen.
+Opening a conversation in the app can clear the SME's number. A reply's text can take up to about a minute to load
+when the app is asleep.
+
+## Candidate replays
+
+On the candidate branch, append one Version and give it a detailed drawing in `data/flowchart-revisions.json`. The
+free replay records the release where the branch left `origin/main`. A replacement under the same candidate name
+keeps the Version id. Publishing a chosen candidate as a release uses its same id and effective inputs, with
+`SHELFSCAN_CANDIDATE` set to the chosen branch during deploy.
+
+```sh
+# From the main checkout, read a private copy outside the public repository.
+python -m tools.export_store /private/path/to/store-export
+# From the candidate checkout, score against the copy.
+python -m tools.replay --local /private/path/to/store-export/store --candidate BRANCH
+python -m tools.push_candidate CONVERSATION_ID
+```
+
+The push command reads the conversation and checks the candidate branch name. For each unpublished commit it checks
+the message, the changed lines, and the paths of changed files, including both paths of a rename. It looks for
+attached Book titles and six-word sequences from the SME. It also runs the public repository check.
+If it cannot complete the check or finds a match, ask before pushing. Keep shop data out of public Git, including
+mark notes, photo ids, titles from other books and text from other conversations.
+
+## Versions, sales data and deployments
 
 - Append a Version in `data/versions.json` when decisions can change. A new or removed flowchart box increments the
   whole number. Changes inside a box increment the minor number. Restore earlier rules by giving them a new Version.
-- Store reference files under new names, register their roles and order using
-  `python -m tools.reference_set SET --file sales:NAME --file supplementary:NAME --file catalogue:NAME`,
-  and point the Version at the resulting set. Published drawings, version ids and reference assignments are immutable.
+- Store Sales files under new names, register their roles and order using
+  `python -m tools.sales_data SET --file sales:NAME --file supplementary:NAME --file catalogue:NAME`,
+  and point the Version's `sales_data` at its id. Published drawings, Version ids and Sales data assignments are immutable.
 - Use `python -m tests.versions_check` to verify the rule fingerprint. The check prints the new fingerprint for a
   version entry when the rules change. A comment-only tidy-up can update the newest entry’s fingerprint.
-- Run `python -m tools.replay --candidate BRANCH` from the candidate's checkout to publish a free comparison.
+- After approval, run `python -m tools.replay --azure --candidate BRANCH` from the candidate's checkout to publish its
+  free comparison to the shop's Compare page.
   For a paid candidate, `python -m tools.replay --paid BRANCH` prints the estimate first. Add `--confirm-paid --quote QUOTE` using the returned quotation to start the priced work. Resume a saved job with
   `--confirm-paid` and its original limits. The Mac uses its separate daily ledger.
 - `deploy.sh` expects the resources to exist. It checks committed code, verifies a free replay against the pinned
-  reference set, and publishes the replay before sending the archive. It promotes compatible Mac rereads only after
-  the code deploy succeeds. The existing isolated Azure profile and private app settings files are required.
+  Sales data, and publishes the replay before sending the archive. It promotes compatible Mac rereads after the
+  code deploy succeeds. Set `AZURE_CONFIG_DIR` to the isolated Azure profile and `SHELFSCAN_PRIVATE_DIR` to the
+  folder with the private application settings files. The default private folder is the checkout's parent.
+- Run `./deploy.sh --missing-tables` with the paired Azure storage connection for the pre-deploy approval.
+  A forward deploy creates any missing `conversations`, `messages` and `references` tables. It requires
+  `web-pubsub.md`. Ask the shop to stop starting scans and paid rereads and to finish or resume pending work.
+  The deploy checks persisted work and puts the paired store into maintenance under the write lock before
+  preparing the replay. The current app already honors that gate. The deploy reopens writes after the expected
+  release reports healthy. Save the rollout owner printed by the deploy. If a deployment stops, keep the gate in
+  place. Once the original deployment has stopped, correct the failure and run
+  `./deploy.sh --resume-rollout "$owner"` under the forward deploy approval. It assigns a new owner, so a late
+  finish from the original invocation cannot reopen writes. To roll back instead, use the failed-forward
+  snapshot command below.
+- The preflight names blocking paid rereads. Resume valid work with its original approval and inputs. If every
+  unfinished group in a stopped job has lost its priced source, get approval to record that job as terminal, then
+  run `python -m tools.deploy_preflight retire-invalid-reread "$partition"` against the paired store. This preserves
+  finished results and checks the sources before retiring the work.
+- To switch off live updates with approval, run `SHELFSCAN_LIVE=off ./deploy.sh --settings-only`. This stops issuing
+  socket URLs, restarts the app, and closes existing connections in the dedicated hub using `web-pubsub.md`.
+  If closing connections fails, retry the off command once the service is available. Run the command without
+  `SHELFSCAN_LIVE` to restore live updates. Open or return to a page to reconnect and catch up.
 
-Rehearse against a local copy or Azurite first. For a local destination, replace `--azure` with
-`--local "$SHELFSCAN_HOME/store"` and add `--source /path/to/legacy-copy` to the copy and snapshot commands.
-Refresh the source copy after draining the legacy writers wherever those writers were running. Use the same source
-and destination throughout.
+Before the first deploy that reads Sales data from the new storage names, copy it with
+`python -m tools.migrate_sales_data --azure`. The command copies the old table and files without replacing any different
+destination records. It prints counts and checksums and stores a migration receipt. Run it against a private local store
+with `--local /path/to/store` to rehearse. The deploy verifies the new table and files against the receipt. Keep the old
+`reference/` folder while the pinned rollback build is available.
 
-For the v5 and v5.1 launch, use the copy, replay, activation, and deploy commands from the same launch checkout.
-For an approved in-place Azure switch, configure `AZURE_STORAGE_CONNECTION_STRING` and `SHELFSCAN_CONTAINER`
-for the same account and container. Start with the first copy. Then stop accepting legacy writes, drain queued and running
-Runs, and keep legacy writers stopped through activation and startup of the table app.
-
-```sh
-python -m tools.copy_tables --azure --create
-# Run the following commands after the legacy app has drained.
-python -m tools.copy_tables --azure --final-copy
-python -m tools.replay --azure --version binding-closeup --verify-own
-python -m tools.replay --azure --version specialty-genres-always
-python -m tools.copy_tables --azure --activate
-```
-
-Check the destination counts from the final copy. Activation verifies the Run artifacts and reads back both replay
-generations against that copy. After an interrupted activation, repeat the replay commands and activation.
-Repeat the final copy first if legacy writers resumed.
-
-For rollback, stop table writers and drain their active work. Save an inventory outside the checkout before starting
-the legacy build. The rollback launcher packages the pinned legacy revision `7ed136200708c814609c15ec70cfdf6d3b784bbf`.
+For rollback, ask users to save their drafts. Stop table writers and drain their active work.
+Save an inventory outside the checkout before starting the legacy build and ask users to reload pages opened
+before the rollback. The rollback launcher packages the pinned legacy revision `7ed136200708c814609c15ec70cfdf6d3b784bbf`.
 That build opens the legacy files left at the switch and writes rollback edits there. Table-only records become available
 again after returning to the table app.
 
@@ -149,16 +213,41 @@ python -m tools.copy_tables --azure --snapshot "$inventory"
 ./deploy.sh --rollback "$inventory"
 ```
 
-When returning to the table app, stop and drain the legacy writers again. Run these commands from the table checkout
-with the same paired store configuration and the saved inventory.
+If a stopped forward deployment still owns maintenance, use the owner it printed instead of taking an ordinary
+snapshot. The snapshot changes the rollout gate to the rollback interval under the same write lock.
+
+```sh
+python -m tools.copy_tables --azure --snapshot "$inventory" --from-rollout "$owner"
+./deploy.sh --rollback "$inventory"
+```
+
+When returning to the table app, stop and drain the legacy writers again. Use a private checkout of the current table
+app that contains the historical Git commits for the older Runs. Keep that archive out of any checkout that pushes to
+the public repository. Use the same paired store configuration and the saved inventory.
 
 ```sh
 python -m tools.copy_tables --azure --since "$inventory" --final-copy
-python -m tools.replay --azure --version binding-closeup --verify-own
-python -m tools.replay --azure --version specialty-genres-always
+python -m tools.replay --azure
 python -m tools.copy_tables --azure --activate
 ./deploy.sh
 ```
+
+To rehearse rollback locally, keep the `legacy` and `current` folders from the local setup above. Stop the local server and save
+a private inventory outside the checkout. Make the rehearsal edits in the same legacy folder, then stop its writers
+before running the second block. Use a table-app checkout with any historical commits needed by the replay.
+
+```sh
+inventory=/path/to/private/rollback-inventory.json
+.venv/bin/python -m tools.copy_tables --source "$legacy" --local "$current" --snapshot "$inventory"
+```
+
+```sh
+.venv/bin/python -m tools.copy_tables --source "$legacy" --local "$current" --since "$inventory" --final-copy
+.venv/bin/python -m tools.replay --local "$current"
+.venv/bin/python -m tools.copy_tables --local "$current" --activate
+```
+
+Restart the local server with the local Gunicorn command above and reload open pages.
 
 Set `SHELFSCAN_CANDIDATE` when releasing a chosen candidate. The release promotes only that candidate after the
 expected build reports ready.

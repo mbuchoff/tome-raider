@@ -3,10 +3,10 @@ treated like paperbacks and left out unless their title is on the whitelist.
 
 A book counts as one when the notes call classifies it so (the notes, from Opus with the book in front of it, have the
 last word either way), when its title or spine says so ("stories", "anthology", "omnibus", "five novels"...), or, failing
-the notes, when its title is a story collection or anthology found in the price file (reference/collections.json,
+the notes, when its title is a story collection or anthology found in the price file (sales-data/collections.json,
 classified once from listing titles). The whitelist comes from rules.json."""
 import re
-from .refdata import surnames
+from .sale_prices import surnames
 
 KINDS = ('story', 'anthology', 'omnibus')
 KIND_NAMES = {'story': 'story collection', 'anthology': 'anthology', 'omnibus': 'omnibus', 'poetry': 'poetry collection', 'essays': 'essays'}

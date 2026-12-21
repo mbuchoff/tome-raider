@@ -11,6 +11,17 @@ CONSOLIDATION = 'migration/consolidation.json'
 MIGRATING = 'migration/in-progress.json'
 
 
+def rollout_owner(store, marker):
+    if marker and marker.get('rollout') == store.identity:
+        return marker.get('owner')
+    return None
+
+
+def require_no_consolidation(store):
+    if store.exists(CONSOLIDATION):
+        raise Conflict('Finish Capture consolidation before changing the rollout or rollback interval')
+
+
 def _check_maintenance(store, maintenance):
     if not maintenance and (store.exists(CONSOLIDATION) or store.exists(MIGRATING)):
         raise Conflict('The store is undergoing maintenance')

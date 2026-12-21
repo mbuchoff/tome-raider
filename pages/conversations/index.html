@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Conversations · Tome Raider</title>
+  <link rel="stylesheet" href="/review-assets/review.css">
+  <link rel="stylesheet" href="/review-assets/top.css">
+  <link rel="stylesheet" href="/review-assets/conversations.css">
+  <script type="module" src="/review-assets/conversations.js"></script>
+</head>
+<body>
+{% include '_tabs.html' %}
+<main id="view">
+  <header class="conversation-bar">
+    <h1>Conversations</h1>
+    <a href="/conversations?new=1" class="primary">New conversation</a>
+  </header>
+  <p id="conversation-status" role="status"></p>
+  <p id="conversation-save-status" role="status"></p>
+  <div class="conversation-layout">
+    <nav class="panel conversation-list" aria-label="Conversations"></nav>
+    <section class="panel conversation-body" aria-label="Conversation">
+      <p>Loading…</p>
+    </section>
+    <aside class="panel conversation-references" aria-label="References" hidden></aside>
+  </div>
+</main>
+<dialog id="conversation-drawing" aria-labelledby="drawing-title">
+  <div class="conversation-bar">
+    <h2 id="drawing-title">Flowchart</h2>
+    <form method="dialog"><button type="submit">Close</button></form>
+  </div>
+  <div data-drawing></div>
+</dialog>
+</body>
+</html>

@@ -1,12 +1,12 @@
 """Rebuilds the list of story collections, anthologies, omnibuses, poetry and essay collections in the price file, for the
 Collections whitelist page: Sonnet reads every sale listing's title (about $1.20 for 11,000 listings; saved responses make a
-re-run free), and the works are saved under a new reference file name. Nothing is written to the repository.
+re-run free), and the works are saved under a new sales file name. Nothing is written to the repository.
 
 usage: python tools/classify_collections.py [--cap 1.50] [--local DIR]"""
 import argparse, collections, concurrent.futures as cf, datetime, json, os, re, statistics, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 from shelfscan.claude import SONNET, Budget, Claude
-from shelfscan.reference import open_reference
+from shelfscan.sales_data import open_sales_data
 from shelfscan.store import open_store
 
 PROMPT = """Below are eBay sold-listing titles for books, numbered. Find every listing whose book is a collection of several
@@ -64,10 +64,10 @@ if __name__ == '__main__':
     if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]+\.json', a.name):
         ap.error('--name must end in .json and contain no directories')
     store = open_store(a.local)
-    key = f'reference/{a.name}'
+    key = f'sales-data/{a.name}'
     if store.exists(key):
         ap.error('the catalogue filename already exists')
-    rows, budget = open_reference(store).prices, Budget(a.cap)
+    rows, budget = open_sales_data(store).prices, Budget(a.cap)
     ws = works(rows, classify(rows, Claude(a.cache), budget))
     store.put_json(key, {
         'made': datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'),

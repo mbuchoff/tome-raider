@@ -2,8 +2,8 @@
 import argparse
 from collections import defaultdict
 
-from shelfscan import books, repo, reread
-from shelfscan.store import CONSOLIDATION, NotFound, open_store
+from shelfscan import books, conversations, repo, reread
+from shelfscan.store import CONSOLIDATION, MIGRATING, Conflict, NotFound, open_store
 
 
 def backfill(store, write=True, log=print):
@@ -42,12 +42,15 @@ def _date(record):
 
 def _plan(store, keep, dup):
     for partition, about in reread.partitions(store).items():
+        if about.get('state') == 'invalidated':
+            continue
         if any(group['state'] != 'done' and group['capture'] in (keep, dup)
                for group in reread.rows(store, partition, about).values()):
             raise ValueError('Finish pending rereads for both Captures before consolidation')
     books.recover_feedback(store, keep)
     books.recover_feedback(store, dup)
-    kept, gone = books.feedback(store, keep), books.feedback(store, dup)
+    kept = books.placement_records(store, keep)
+    gone = books.placement_records(store, dup)
     runs = {run['id']: run for run in repo.all_runs(store)}
     if any(not repo.readable(run) and run['capture_id'] in (keep, dup) for run in runs.values()):
         raise ValueError('Finish pending Runs for both Captures before consolidation')
@@ -94,6 +97,7 @@ def _complete(store, plan, log):
         for name, table, partition in (('mark', 'marks', 'mark'), ('star', 'stars', 'book')):
             if record[name]:
                 store.tables.put(table, partition, f"{keep}_{record['target']}", record[name])
+    conversations.move_books(store, dup, keep, {book: fields['target'] for book, fields in plan['feedback'].items()})
     for book in plan['feedback']:
         store.tables.delete('marks', 'mark', f'{dup}_{book}')
         store.tables.delete('stars', 'book', f'{dup}_{book}')
@@ -113,6 +117,8 @@ def _merge(store, keep, dup, log):
 
 
 def _resume(store, log):
+    if store.exists(MIGRATING):
+        raise Conflict('Finish the rollout or rollback interval before consolidating Captures')
     try:
         plan = store.get_json(CONSOLIDATION)[0]
     except NotFound:

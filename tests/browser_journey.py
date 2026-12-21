@@ -9,11 +9,16 @@ from urllib.parse import parse_qs, urlencode, urlparse
 
 from playwright.sync_api import expect, sync_playwright
 
-from shelfscan import books, refsets, replay, repo, version
-from shelfscan.refdata import DATA
+from shelfscan import books, flowchart, sale_files, replay, repo, version
+from shelfscan.sale_prices import DATA
 from tests import emulator
 from tests.browser_fixture import seed_run
-from tests.browser_regressions import candidate_promotion, paid_panel, replay_publication, running_app, sign_in
+from tests.browser_regressions import (
+    compare_keeps_showing_the_previous_candidate_when_publishing_its_replacement_is_interrupted,
+    paid_candidate_reads_appear_in_runs_only_after_a_matching_release_and_complete_files,
+    paid_panel, running_app, sign_in,
+)
+from tests.candidate_fixture import publish_candidate
 
 
 def check_accessibility(page, axe):
@@ -32,9 +37,9 @@ def tab_to(page, link):
     raise AssertionError('The spine link was not reachable by Tab')
 
 
-def main_tabs_journey(page, store, axe):
+def main_navigation_highlights_the_open_section_and_leaves_all_tabs_unhighlighted_on_image_and_collections(page, store, axe):
     tabs = [('Scan', '/'), ('Runs', '/runs'), ('Flowcharts', '/flowcharts'),
-            ('Marked books', '/marked'), ('Compare', '/compare')]
+            ('Marked books', '/marked'), ('Compare', '/compare'), ('Conversations', '/conversations')]
     page.goto('/')
     origin = urlparse(page.url)
     header = page.get_by_role('banner')
@@ -62,10 +67,12 @@ def main_tabs_journey(page, store, axe):
     expect(main_tabs).to_have_count(0)
 
 
-def compare_flowcharts_journey(page, store, axe, before, after):
-    earlier = version.entries()[-3]
+def compare_shows_flowcharts_for_the_selected_versions_and_candidates(page, store, axe, before, after):
+    earlier = version.entry('author-and-edition-lookup')
+    distinct = version.entry('binding-closeup')
+    seed_run(store, '#ddd3b8', entry=earlier)
     candidate = dict(after, id='fixture-drawing', flowchart=earlier['flowchart'], changes=earlier['changes'])
-    replay.publish(store, candidate, {}, branch='fixture-drawing')
+    publish_candidate(store, candidate, {}, branch='fixture-drawing')
     run = seed_run(store, '#bed9c2')
     books.update(store, run, '1-1', mark_fields={'should_pull': False})
     for entry, outcome in ((before, 'skipped'), (after, 'lead')):
@@ -83,14 +90,22 @@ def compare_flowcharts_journey(page, store, axe, before, after):
     labels = {entry['id']: entry['label'] for entry in catalogue}
     expected = ['asran', *[entry['id'] for entry in reversed(catalogue)]]
     for menu in (before_menu, after_menu):
-        assert menu.locator('option').evaluate_all('options => options.map(option => option.value)')[:len(expected)] == expected
+        actual = menu.locator('option').evaluate_all('options => options.map(option => option.value)')
+        assert actual[:len(expected)] == expected, (actual, expected)
     unavailable = page.get_by_text(labels[earlier['id']] +
                                    " can't be scored: only the latest version, the one before it and candidates are replayed.",
                                    exact=True)
-    expect(page.get_by_text('1 → 0 correct out of 1', exact=True)).to_be_visible()
+    before_is_scorable = before['id'] in {entry['id'] for entry in version.entries()[-2:]}
+    if before_is_scorable:
+        expect(page.get_by_text('1 → 0 correct out of 1', exact=True)).to_be_visible()
+    else:
+        expect(page.get_by_text(labels[before['id']] + " can't be scored", exact=False)).to_be_visible()
     expect(unavailable).to_have_count(0)
     expect(page.get_by_role('heading', name='Scores by flowchart')).to_be_visible()
+    expect(charts).to_have_count(1)
 
+    before_menu.select_option(distinct['id'])
+    after_menu.select_option(before['id'])
     expect(charts).to_have_count(2)
     rules = charts.locator('[data-step="rules"] .box')
     expect(rules).to_have_count(2)
@@ -116,7 +131,7 @@ def compare_flowcharts_journey(page, store, axe, before, after):
     zoom.get_by_role('button', name='Fit to width').click()
     assert int(level.inner_text().rstrip('%')) <= initial
 
-    change = after['changes'][0]
+    change = before['changes'][0]
     overview.get_by_role('button', name=change['text'], exact=True).click()
     expect(rules.first).to_have_attribute('aria-expanded', 'true')
     expect(rules.last).to_have_attribute('aria-expanded', 'true')
@@ -129,11 +144,13 @@ def compare_flowcharts_journey(page, store, axe, before, after):
     expect(rules.first).to_have_attribute('aria-expanded', 'false')
     expect(charts.first.locator('[data-step="g_match"]')).to_have_count(0)
 
-    after_menu.select_option(before['id'])
-    expect(page.get_by_text('1 → 1 correct out of 1', exact=True)).to_be_visible()
+    before_menu.select_option(before['id'])
+    if before_is_scorable:
+        expect(page.get_by_text('1 → 1 correct out of 1', exact=True)).to_be_visible()
     expect(page.get_by_role('region', name='Paid rerun')).to_have_count(0)
     after_menu.select_option(after['id'])
-    expect(page.get_by_text('1 → 0 correct out of 1', exact=True)).to_be_visible()
+    if before_is_scorable:
+        expect(page.get_by_text('1 → 0 correct out of 1', exact=True)).to_be_visible()
 
     before_menu.select_option(earlier['id'])
     expect(charts).to_have_count(2)
@@ -161,6 +178,13 @@ def compare_flowcharts_journey(page, store, axe, before, after):
     after_menu.select_option(after['id'])
     expect(unavailable).to_have_count(1)
 
+    if after['id'] not in {entry['id'] for entry in version.entries()[-2:]}:
+        score_side = dict(after, id='fixture-score', flowchart=flowchart.presentation(after)['flowchart'])
+        publish_candidate(store, score_side, {f"{run['id']}_1-1": {'outcome': 'lead'}}, branch='fixture-score')
+        response = page.request.get('/compare.json?' + urlencode({'before': 'asran', 'after': 'candidate:fixture-score'}))
+        assert response.ok and 'score' in response.json()
+        page.reload()
+        after_menu.select_option('candidate:fixture-score')
     before_menu.focus()
     before_menu.select_option('asran')
     expect(overview.get_by_text(re.compile('As it ran.*mixes versions'))).to_be_visible()
@@ -273,13 +297,18 @@ def main():
         if not store.container.exists():
             store.container.create_container()
         store.tables.create()
-        store.put_bytes('reference/browser-fixture.csv', b'Title,Sold Price\nCloud Orchard by Ada Fox,90\n')
-        store.put_json('reference/browser-catalogue.json', {'works': []})
-        refsets.write(store, version.current()['reference'],
+        store.put_bytes('sales-data/browser-fixture.csv', b'Title,Sold Price\nCloud Orchard by Ada Fox,90\n')
+        store.put_json('sales-data/browser-catalogue.json', {'works': []})
+        sale_files.write(store, version.sales_data_id(version.current()),
                       [('browser-fixture.csv', 'sales'), ('browser-catalogue.json', 'catalogue')],
                       home / 'cache', data_dir=DATA)
-        earlier, before, after = version.entries()[-3:]
+        earlier = version.entry('binding-closeup')
+        before = version.entry('specialty-genres-always')
+        after = version.entry('sales-data-storage')
         seed_run(store, '#bdcbd3', entry=earlier)
+        for label, key in (('v4', 'author-and-edition-lookup'), ('v5', earlier['id']),
+                           ('v6', before['id']), ('v6.1', after['id'])):
+            store.tables.put('compare', 'labels', label, {'version': key})
         for entry in (before, after):
             replay.publish(store, entry, {})
 
@@ -288,11 +317,12 @@ def main():
             paid_panel(browser, store, home, passcode)
             with running_app(home, 'review') as root:
                 page = sign_in(browser, root, passcode)
-                candidate_promotion(page, store, home)
-                replay_publication(page, store)
+                paid_candidate_reads_appear_in_runs_only_after_a_matching_release_and_complete_files(page, store, home)
+                compare_keeps_showing_the_previous_candidate_when_publishing_its_replacement_is_interrupted(page, store)
                 feedback_journey(page, store, options.axe)
-                main_tabs_journey(page, store, options.axe)
-                compare_flowcharts_journey(page, store, options.axe, before, after)
+                main_navigation_highlights_the_open_section_and_leaves_all_tabs_unhighlighted_on_image_and_collections(
+                    page, store, options.axe)
+                compare_shows_flowcharts_for_the_selected_versions_and_candidates(page, store, options.axe, before, after)
             browser.close()
     print('Browser checks passed: paid resume, candidate promotion, interrupted replay, feedback, main tabs and Compare flowcharts')
 

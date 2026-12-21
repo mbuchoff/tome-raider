@@ -4,7 +4,6 @@ from functools import lru_cache
 
 from . import books, flowchart, repo, replay, version
 from .store import NotFound
-from .tables import decode
 
 AS_RAN = 'asran'
 PULLS = ('pull', 'lead')
@@ -27,11 +26,12 @@ def _observed(store, run, scan):
 
 
 class Scope:
-    def __init__(self, store, *, include_stars=False, runs=None):
+    def __init__(self, store, *, include_stars=False, runs=None, include_books=()):
         self.store = store
         self.runs = repo.all_runs(store) if runs is None else runs
-        feedback = books.feedback(store)
-        self.records = {key: row for key, row in feedback.items() if row['mark'] or include_stars}
+        anchors = books.placement_records(store)
+        self.records = {key: row for key, row in anchors.items()
+                        if row['mark'] or (include_stars and row['star']) or key in include_books}
         self.by_run = {run['id']: run for run in self.runs}
         self.captures = {capture['id']: capture for capture in repo.captures(store)}
         self.by_capture = defaultdict(list)
@@ -40,7 +40,7 @@ class Scope:
         self._scans = {}
         by_capture_record = defaultdict(dict)
         active = {cid for cid, _ in self.records}
-        for key, row in feedback.items():
+        for key, row in anchors.items():
             if key[0] in active:
                 by_capture_record[key[0]][key] = row
         for run in self.runs:
@@ -73,7 +73,7 @@ class Scope:
 
 
 def _published(store):
-    return {partition: decode(row, replay.ABOUT_JSON) for partition, _, row in store.tables.rows('compare', row_key='about')}
+    return replay.publications(store)
 
 
 def label_map(store, runs, published=None):
@@ -120,12 +120,15 @@ def sides(store, runs, pinned=None):
                     out.append(dict(id=key, label=f"{name} · rerun ({row.get('done', 0)} of {row.get('total', 0)})",
                                     kind='rerun', scorable=True, done=row.get('done', 0), made=row.get('made'), untested=[],
                                     version=row.get('version') or target, flowchart=row.get('flowchart'),
-                                    drawing=row.get('drawing'), changes=row.get('changes', [])))
+                                    drawing=row.get('drawing'), changes=row.get('changes', []),
+                                    started_from=row.get('started_from'),
+                                    candidate=row.get('candidate')))
         elif key.startswith('candidate:') and row.get('candidate') and row.get('made'):
             out.append(dict(id=key, label=f"candidate: {row['candidate']} · saved spine scans",
                             kind='replay', scorable=True, made=row['made'], untested=row.get('untested', []),
                             changes=row.get('changes', []), flowchart=row.get('flowchart'),
-                            drawing=row.get('drawing'), version=row.get('version', key)))
+                            drawing=row.get('drawing'), version=row.get('version', key),
+                            started_from=row.get('started_from'), candidate=row['candidate']))
     return out
 
 
@@ -138,9 +141,9 @@ def flowchart_changes(before, after):
     def is_candidate(side):
         return side['id'].startswith(('candidate:', 'rerun:candidate:'))
 
-    # A new candidate version branches from the latest released rules.
-    selected = sorted({positions.get(side['version'], len(entries) - 1) for side in (before, after)
-                       if side.get('version') in positions or is_candidate(side)})
+    sides = (before, after)
+    known = (side.get('started_from') if is_candidate(side) else side.get('version') for side in sides)
+    selected = sorted({positions[key] for key in known if key in positions})
     if len(selected) == 2:
         earlier, later = selected
         changes = [change for entry in entries[earlier + 1:later + 1] for change in entry['changes']]
@@ -293,11 +296,9 @@ def own_counts(scope):
             for id_ in {r['version'] for r in scope.runs} if id_}
 
 
-def compare(scope, before, after):
-    left = Side(scope, before, draw=True)
-    right = left if before == after else Side(scope, after, draw=True)
+def marked_comparison(scope, left, right):
     score = dict(before=0, after=0, of=0, fixed=0, broken=0, still_right=0, still_wrong=0, unscored=0)
-    marked, moved, reached = [], [], []
+    marked, reached = [], []
     apart = {k: [] for k in ('missing', 'new', 'ambiguous', 'awaiting')}
     for (cid, book), record in scope.records.items():
         mark = record['mark']
@@ -329,6 +330,14 @@ def compare(scope, before, after):
             steps = sorted(set(second.get('untested', [])) - set(first.get('untested', [])))
             if steps:
                 reached.append(dict(capture=cid, book=book, title=row['title'], steps=steps))
+    return score, marked, apart, reached
+
+
+def compare(scope, before, after):
+    left = Side(scope, before, draw=True)
+    right = left if before == after else Side(scope, after, draw=True)
+    score, marked, apart, reached = marked_comparison(scope, left, right)
+    moved = []
     for cid, runs in scope.by_capture.items():
         covered_photos = set()
         for run in runs:
